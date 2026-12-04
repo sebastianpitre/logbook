@@ -1,0 +1,201 @@
+// Detalle del pendiente: fotos de antes y después lado a lado, datos, acciones, línea de tiempo y comentarios.
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { api } from '../api.js';
+import { useApp, useEvento, leerLocal, guardarLocal } from '../estado.jsx';
+import { Cabecera } from '../Marco.jsx';
+import Icon from '../ui/Icon.jsx';
+import { CampoFotos, Cargando, Espera, Galeria, Modal, PillEstado, PillPrioridad, Semaforo, Vacio, fechaHora, idsFotos, fotosListas, lugarDe, pesos, numero, useAvisos } from '../ui/componentes.jsx';
+import { BotonesAccion, CamposCostos, materialesValidos, useAcciones, ICONO_ACCION } from '../ui/acciones.jsx';
+import { NOMBRE_ESTADO } from '@logica/constantes.js';
+import { duracion, ms } from '@logica/fechas.js';
+
+const TEXTO_ACCION = {
+  reportar: 'Reportó el daño', asignar: 'Asignó', tomar: 'Tomó el trabajo', iniciar: 'Inició el trabajo', esperar: 'Puso en espera', reanudar: 'Reanudó el trabajo',
+  terminar: 'Terminó el trabajo', verificar: 'Verificó el arreglo', reabrir: 'Reabrió', anular: 'Anuló', prioridad: 'Cambió la prioridad', costos: 'Actualizó materiales y costos',
+};
+
+export default function Detalle() {
+  const { id } = useParams();
+  const { usuario, ahora, prioridad } = useApp();
+  const avisar = useAvisos();
+  const [r, setR] = useState(null);
+  const [error, setError] = useState('');
+  const cargar = useCallback(() => api.get(`/api/reportes/${id}`).then((d) => { setR(d); setError(''); }).catch((e) => setError(e.message)), [id]);
+  useEffect(() => { setR(null); cargar(); }, [cargar]);
+  useEvento((e) => !e || (e.tipo === 'reporte' && e.id === Number(id)), cargar);
+  const [ejecutar, dialogo] = useAcciones(() => cargar());
+  const [comentario, setComentario] = useState('');
+  const [fotosCom, setFotosCom] = useState([]);
+  const [verFotosCom, setVerFotosCom] = useState(false);
+  const [nombre, setNombre] = useState(() => leerLocal('logbook:nombre-reportante', ''));
+  const [enviando, setEnviando] = useState(false);
+  const [editarCostos, setEditarCostos] = useState(false);
+
+  const eventos = useMemo(() => {
+    if (!r) return [];
+    const h = r.historial.map((x) => ({ ...x, clase: 'h' }));
+    const c = r.comentarios.map((x) => ({ ...x, clase: 'c' }));
+    return [...h, ...c].sort((a, b) => ms(a.creado) - ms(b.creado) || (a.clase === 'h' ? -1 : 1));
+  }, [r]);
+
+  if (error) return <><Cabecera titulo="Pendiente" volver="/" /><div className="contenido"><div className="panel"><Vacio icono="alerta" titulo="No se pudo abrir" texto={error} accion={<Link className="btn" to="/">Volver al tablero</Link>} /></div></div></>;
+  if (!r) return <><Cabecera titulo="Pendiente" volver="/" /><Cargando /></>;
+
+  const antes = r.fotos.filter((f) => f.tipo === 'antes').map((f) => f.id);
+  const despues = r.fotos.filter((f) => f.tipo === 'despues').map((f) => f.id);
+  const p = prioridad(r.prioridad);
+  const comentar = async () => {
+    if (usuario.compartido && !nombre.trim()) return avisar('Escriba su nombre.', 'error');
+    setEnviando(true);
+    try {
+      await api.post(`/api/reportes/${r.id}/comentarios`, { texto: comentario.trim(), fotos: idsFotos(fotosCom), ...(usuario.compartido ? { nombre: nombre.trim() } : {}) });
+      if (usuario.compartido) guardarLocal('logbook:nombre-reportante', nombre.trim());
+      setComentario(''); setFotosCom([]); setVerFotosCom(false);
+      await cargar();
+    } catch (e) { avisar(e.message, 'error'); } finally { setEnviando(false); }
+  };
+  const compartir = async () => {
+    const texto = `${r.codigo} · ${r.titulo}\n${lugarDe(r)}, ${r.unidad}\n${NOMBRE_ESTADO[r.estado]}${r.responsable ? ` · ${r.responsable}` : ''}\n${window.location.href}`;
+    try {
+      if (navigator.share) await navigator.share({ title: r.codigo, text: texto });
+      else { await navigator.clipboard.writeText(texto); avisar('Copiado. Péguelo en WhatsApp o donde necesite.'); }
+    } catch { /* cancelado */ }
+  };
+
+  return (
+    <>
+      <Cabecera titulo={r.codigo} sub={r.unidad} volver="/">
+        <button className="btn btn-icono btn-fantasma" onClick={compartir} aria-label="Compartir"><Icon n="copiar" /></button>
+      </Cabecera>
+      <div className="contenido estrecho">
+        <section className="panel panel-cuerpo detalle-cab" style={{ borderTop: `5px solid ${p?.color || 'var(--linea)'}` }}>
+          <h2>{r.titulo}</h2>
+          <Link to={`/ubicacion/${r.ubicacionId}`} className="fila" style={{ fontWeight: 700, textDecoration: 'none' }}>
+            <Icon n={r.ubicacionClase === 'habitacion' ? 'cama' : 'puerta'} t={18} />{lugarDe(r)}{r.ubicacionTipo ? ` · ${r.ubicacionTipo}` : ''}<Icon n="der" t={16} />
+          </Link>
+          <div className="fila envolver">
+            <PillPrioridad codigo={r.prioridad} />
+            <PillEstado estado={r.estado} />
+            <span className="pill"><Icon n={r.categoriaIcono} t={13} />{r.categoria}</span>
+            {r.fueraDeServicio && <span className={`pill ${['verificado', 'anulado'].includes(r.estado) ? '' : 'fuera'}`}><Icon n="bloqueo" t={12} />{['verificado', 'anulado'].includes(r.estado) ? 'Estuvo fuera de servicio' : 'Fuera de servicio'}</span>}
+            {r.vecesReabierto > 0 && <span className="pill"><Icon n="deshacer" t={12} />Reabierto {r.vecesReabierto} {r.vecesReabierto === 1 ? 'vez' : 'veces'}</span>}
+          </div>
+          <div className="fila envolver" style={{ gap: '.4rem 1rem' }}>
+            <Semaforo r={r} />
+            <Espera r={r} />
+            {r.origen === 'preventivo' && <span className="pill"><Icon n="repetir" t={12} />Preventivo</span>}
+            {r.origen === 'chequeo' && <span className="pill"><Icon n="lista" t={12} />Lista de chequeo</span>}
+          </div>
+          {r.descripcion && <p className="suave" style={{ whiteSpace: 'pre-wrap' }}>{r.descripcion}</p>}
+          {r.estado === 'en_espera' && r.esperaMotivo && <div className="banda alerta"><Icon n="pausa" />En espera: {r.esperaMotivo}</div>}
+          {r.estado === 'anulado' && <div className="banda"><Icon n="anular" />Anulado: {r.motivoAnulacion}</div>}
+        </section>
+
+        {r.acciones.length > 0 && <BotonesAccion reporte={r} acciones={r.acciones} onAccion={ejecutar} grande />}
+
+        <section className="panel panel-cuerpo">
+          <div className="antes-despues">
+            <div><h3>Antes</h3><Galeria ids={antes} grande vacio={r.origen === 'manual' ? 'Sin foto' : 'Creado sin foto'} /></div>
+            <div><h3>Después</h3><Galeria ids={despues} grande vacio={['terminado', 'verificado'].includes(r.estado) ? 'Sin foto' : 'Cuando se termine, aquí va la foto del arreglo'} /></div>
+          </div>
+          {r.notaCierre && <p style={{ marginTop: '.75rem' }}><strong>Lo que se hizo:</strong> {r.notaCierre}</p>}
+        </section>
+
+        <section className="panel panel-cuerpo">
+          <div className="datos">
+            <div><span>Reportado</span><strong>{fechaHora(r.creado)}</strong></div>
+            <div><span>Reportado por</span><strong>{r.reportadoPor || '—'}</strong></div>
+            <div><span>Responsable</span><strong>{r.responsable || 'Sin asignar'}</strong></div>
+            <div><span>Tiempo objetivo</span><strong>{numero(r.horasObjetivo, 1)} h</strong></div>
+            <div><span>{['terminado', 'verificado'].includes(r.estado) ? 'Tiempo de solución' : 'Tiempo transcurrido'}</span><strong>{duracion((r.terminadoEn ? ms(r.terminadoEn) : r.anuladoEn ? ms(r.anuladoEn) : ahora) - ms(r.creado))}</strong></div>
+            {r.iniciadoEn && <div><span>Inició</span><strong>{fechaHora(r.iniciadoEn)}</strong></div>}
+            {r.terminadoEn && <div><span>Terminó</span><strong>{fechaHora(r.terminadoEn)}</strong></div>}
+            {r.verificadoEn && <div><span>Verificado</span><strong>{fechaHora(r.verificadoEn)}{r.verificacionAuto ? ' (automático)' : ''}</strong></div>}
+            {r.capturadoEn && <div><span>Capturado sin señal</span><strong>{fechaHora(r.capturadoEn)}</strong></div>}
+            {r.equipo && <div><span>Equipo</span><strong>{r.equipo.tipo}{r.equipo.nombre ? ` · ${r.equipo.nombre}` : ''}</strong></div>}
+            {r.habitacionBloqueadaDesde && <div><span>Habitación bloqueada</span><strong className="texto-alta">{duracion(ahora - ms(r.habitacionBloqueadaDesde))}</strong></div>}
+          </div>
+        </section>
+
+        {(r.materiales.length > 0 || r.costoContratista > 0 || (r.puedeCostos && ['terminado', 'verificado'].includes(r.estado))) && (
+          <section className="panel">
+            <div className="panel-cab"><h2>Materiales y costos</h2>{r.puedeCostos && <button className="btn btn-chico" onClick={() => setEditarCostos(true)}><Icon n="editar" t={15} />Editar</button>}</div>
+            <div className="panel-cuerpo">
+              {!r.materiales.length && !r.costoContratista ? <p className="tenue peq">Sin materiales registrados.</p> : (
+                <table className="tabla">
+                  <tbody>
+                    {r.materiales.map((m) => <tr key={m.id}><td>{m.descripcion}</td><td className="der">{numero(m.cantidad, 2)} × {pesos(m.valorUnitario)}</td><td className="der">{pesos(m.cantidad * m.valorUnitario)}</td></tr>)}
+                    {r.costoContratista > 0 && <tr><td>Contratista: {r.contratista || 'externo'}</td><td /><td className="der">{pesos(r.costoContratista)}</td></tr>}
+                    <tr><td><strong>Total</strong></td><td /><td className="der"><strong>{pesos(r.costo)}</strong></td></tr>
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </section>
+        )}
+
+        <section className="panel">
+          <div className="panel-cab"><h2>Historial y comentarios</h2></div>
+          <div className="panel-cuerpo">
+            <ol className="linea-tiempo">
+              {eventos.map((e) => (e.clase === 'h' ? (
+                <li key={`h${e.id}`} className={e.accion === 'reabrir' || e.accion === 'anular' ? 'malo' : e.accion === 'verificar' || e.accion === 'terminar' ? 'bueno' : ''}>
+                  <span className="icono-evento"><Icon n={ICONO_ACCION[e.accion] || (e.accion === 'reportar' ? 'camara' : 'editar')} t={14} /></span>
+                  <div className="que">{TEXTO_ACCION[e.accion] || e.accion}{e.accion === 'asignar' && e.datos?.responsable ? ` a ${e.datos.responsable}` : ''}
+                    {e.accion === 'prioridad' && e.datos?.a ? `: ${prioridad(e.datos.de)?.nombre} → ${prioridad(e.datos.a)?.nombre}` : ''}
+                    {e.de && e.a && e.de !== e.a && <span className="tenue peq"> · {NOMBRE_ESTADO[e.de]} → {NOMBRE_ESTADO[e.a]}</span>}</div>
+                  <div className="cuando">{fechaHora(e.creado)} · {e.usuario || (e.datos?.automatico ? 'Sistema' : 'Sistema')}</div>
+                  {e.comentario && <div className="texto">{e.comentario}</div>}
+                </li>
+              ) : (
+                <li key={`c${e.id}`} className="comentario">
+                  <span className="icono-evento"><Icon n="chat" t={14} /></span>
+                  <div className="que">{e.usuario}</div>
+                  <div className="cuando">{fechaHora(e.creado)}</div>
+                  {e.texto && <div className="texto">{e.texto}</div>}
+                  {e.fotos.length > 0 && <div style={{ marginTop: '.4rem', maxWidth: 320 }}><Galeria ids={e.fotos} /></div>}
+                </li>
+              )))}
+            </ol>
+            <div className="pila-chica" style={{ borderTop: '1px solid var(--linea)', paddingTop: '.8rem' }}>
+              {usuario.compartido && <input className="entrada" placeholder="Su nombre" value={nombre} onChange={(e) => setNombre(e.target.value)} maxLength={80} aria-label="Su nombre" />}
+              <textarea className="entrada" rows={2} placeholder={usuario.rol === 'operador' ? 'Registrar un avance o comentario…' : 'Escribir un comentario…'} value={comentario} onChange={(e) => setComentario(e.target.value)} maxLength={1000} aria-label="Comentario" />
+              {verFotosCom && <CampoFotos fotos={fotosCom} setFotos={setFotosCom} max={3} min={0} etiqueta="Agregar foto" />}
+              <div className="fila-entre">
+                {!verFotosCom ? <button className="btn btn-fantasma btn-chico" onClick={() => setVerFotosCom(true)}><Icon n="camara" t={16} />Foto</button> : <span />}
+                <button className="btn btn-primario" disabled={enviando || (!comentario.trim() && !fotosCom.length) || (fotosCom.length > 0 && !fotosListas(fotosCom))} onClick={comentar}>
+                  <Icon n="chat" t={17} />{enviando ? 'Enviando…' : 'Comentar'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+      {dialogo}
+      {editarCostos && <EditarCostos r={r} onCerrar={() => setEditarCostos(false)} onListo={() => { setEditarCostos(false); cargar(); }} />}
+    </>
+  );
+}
+
+function EditarCostos({ r, onCerrar, onListo }) {
+  const avisar = useAvisos();
+  const [costos, setCostos] = useState({
+    materiales: r.materiales.map((m) => ({ descripcion: m.descripcion, cantidad: m.cantidad, valorUnitario: m.valorUnitario })),
+    contratista: r.contratista || '', costoContratista: r.costoContratista || '',
+  });
+  const [enviando, setEnviando] = useState(false);
+  const guardar = async () => {
+    setEnviando(true);
+    try {
+      await api.put(`/api/reportes/${r.id}/costos`, { materiales: materialesValidos(costos.materiales), contratista: costos.contratista.trim() || null, costoContratista: Number(costos.costoContratista) || 0 });
+      avisar('Costos guardados.'); onListo();
+    } catch (e) { avisar(e.message, 'error'); setEnviando(false); }
+  };
+  return (
+    <Modal titulo="Materiales y costos" descripcion={`${r.codigo} · ${r.titulo}`} onCerrar={onCerrar}
+      pie={<><button className="btn" onClick={onCerrar}>Cancelar</button><button className="btn btn-primario" disabled={enviando} onClick={guardar}>Guardar</button></>}>
+      <CamposCostos costos={costos} setCostos={setCostos} />
+    </Modal>
+  );
+}

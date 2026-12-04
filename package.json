@@ -1,0 +1,19 @@
+{
+  "name": "logbook",
+  "private": true,
+  "description": "Atajos para desarrollo: pruebas, lint, build y datos de prueba",
+  "type": "module",
+  "scripts": {
+    "test": "npm --prefix server test",
+    "lint": "eslint server web/src web/public/sw.js eslint.config.js",
+    "build": "npm --prefix web run build",
+    "demo": "npm --prefix server run demo"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "eslint": "^9.39.5",
+    "eslint-plugin-react": "^7.37.5",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.15.0"
+  }
+}

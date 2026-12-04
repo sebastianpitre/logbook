@@ -1,0 +1,301 @@
+import pg from 'pg';
+
+pg.types.setTypeParser(1082, (v) => v); // date → 'AAAA-MM-DD' sin zona horaria
+pg.types.setTypeParser(20, (v) => Number(v)); // bigint → number
+pg.types.setTypeParser(1700, (v) => (v == null ? null : Number(v))); // numeric → number
+
+export function crearPool(url) {
+  return new pg.Pool({ connectionString: url, max: 10 });
+}
+
+export async function tx(pool, fn) {
+  const c = await pool.connect();
+  try {
+    await c.query('begin');
+    const r = await fn(c);
+    await c.query('commit');
+    return r;
+  } catch (e) {
+    await c.query('rollback').catch(() => {});
+    throw e;
+  } finally {
+    c.release();
+  }
+}
+
+// Migración idempotente: se ejecuta en cada arranque. Nunca borra datos: solo crea lo que falta.
+// Nada se borra físicamente (no hay "on delete cascade" sobre datos de negocio): se desactiva.
+export const ESQUEMA = `
+create table if not exists unidades (
+  id serial primary key,
+  nombre text not null,
+  sigla text not null unique,
+  activa boolean not null default true,
+  consecutivo int not null default 0,
+  creado timestamptz not null default now()
+);
+
+create table if not exists usuarios (
+  id serial primary key,
+  cedula text not null unique,
+  nombre text not null,
+  rol text not null check (rol in ('gerencia','jefe','operador','admin','recepcion')),
+  clave_hash text not null,
+  activo boolean not null default true,
+  compartido boolean not null default false,
+  debe_cambiar_clave boolean not null default true,
+  todas_unidades boolean not null default false,
+  ultimo_ingreso timestamptz,
+  creado timestamptz not null default now()
+);
+
+create table if not exists usuario_unidades (
+  usuario_id int not null references usuarios(id) on delete cascade,
+  unidad_id int not null references unidades(id),
+  primary key (usuario_id, unidad_id)
+);
+
+create table if not exists sesiones (
+  id text primary key,
+  usuario_id int not null references usuarios(id) on delete cascade,
+  expira timestamptz not null,
+  creado timestamptz not null default now()
+);
+create index if not exists sesiones_usuario on sesiones(usuario_id);
+
+-- Habitaciones y áreas comparten tabla (clase = habitacion | area)
+create table if not exists ubicaciones (
+  id serial primary key,
+  unidad_id int not null references unidades(id),
+  clase text not null check (clase in ('habitacion','area')),
+  nombre text not null,
+  tipo text,
+  activa boolean not null default true,
+  orden int not null default 0,
+  creado timestamptz not null default now()
+);
+create unique index if not exists ubicaciones_nombre on ubicaciones(unidad_id, clase, lower(nombre));
+
+create table if not exists categorias (
+  id serial primary key,
+  nombre text not null unique,
+  icono text not null default 'mas',
+  activa boolean not null default true,
+  orden int not null default 0
+);
+
+create table if not exists prioridades (
+  codigo text primary key,
+  nombre text not null,
+  color text not null,
+  horas_objetivo numeric not null check (horas_objetivo > 0),
+  orden int not null,
+  uso text
+);
+
+create table if not exists equipos (
+  id serial primary key,
+  unidad_id int not null references unidades(id),
+  ubicacion_id int references ubicaciones(id),
+  tipo text not null,
+  nombre text,
+  marca text,
+  modelo text,
+  serie text,
+  fecha_compra date,
+  garantia_hasta date,
+  notas text,
+  activo boolean not null default true,
+  creado timestamptz not null default now()
+);
+
+create table if not exists preventivos (
+  id serial primary key,
+  unidad_id int not null references unidades(id),
+  ubicacion_id int not null references ubicaciones(id),
+  equipo_id int references equipos(id),
+  categoria_id int not null references categorias(id),
+  titulo text not null,
+  descripcion text,
+  prioridad text not null references prioridades(codigo),
+  cada int not null default 1 check (cada > 0),
+  unidad_tiempo text not null default 'meses' check (unidad_tiempo in ('dias','semanas','meses')),
+  proxima date not null,
+  responsable_id int references usuarios(id),
+  activo boolean not null default true,
+  ultima_generacion date,
+  creado timestamptz not null default now()
+);
+
+create table if not exists reportes (
+  id serial primary key,
+  unidad_id int not null references unidades(id),
+  numero int not null,
+  codigo text not null unique,
+  ubicacion_id int not null references ubicaciones(id),
+  categoria_id int not null references categorias(id),
+  equipo_id int references equipos(id),
+  titulo text not null,
+  descripcion text,
+  prioridad text not null references prioridades(codigo),
+  horas_objetivo numeric not null,
+  estado text not null check (estado in ('reportado','asignado','en_proceso','en_espera','terminado','verificado','reabierto','anulado')),
+  fuera_de_servicio boolean not null default false,
+  origen text not null default 'manual' check (origen in ('manual','preventivo','chequeo')),
+  preventivo_id int references preventivos(id),
+  reportado_por int references usuarios(id),
+  nombre_reportante text,
+  responsable_id int references usuarios(id),
+  creado timestamptz not null default now(),
+  capturado_en timestamptz,
+  asignado_en timestamptz,
+  iniciado_en timestamptz,
+  espera_desde timestamptz,
+  espera_motivo text,
+  segundos_espera int not null default 0,
+  terminado_en timestamptz,
+  nota_cierre text,
+  verificado_en timestamptz,
+  verificado_por int references usuarios(id),
+  verificacion_auto boolean not null default false,
+  anulado_en timestamptz,
+  motivo_anulacion text,
+  veces_reabierto int not null default 0,
+  aviso_vencido_en timestamptz,
+  contratista text,
+  costo_contratista numeric not null default 0,
+  actualizado timestamptz not null default now(),
+  unique (unidad_id, numero)
+);
+create index if not exists reportes_unidad_estado on reportes(unidad_id, estado);
+create index if not exists reportes_responsable on reportes(responsable_id) where responsable_id is not null;
+create index if not exists reportes_ubicacion on reportes(ubicacion_id);
+create index if not exists reportes_creado on reportes(creado);
+
+create table if not exists comentarios (
+  id serial primary key,
+  reporte_id int not null references reportes(id),
+  usuario_id int references usuarios(id),
+  nombre_actor text,
+  texto text not null default '',
+  creado timestamptz not null default now()
+);
+create index if not exists comentarios_reporte on comentarios(reporte_id);
+
+create table if not exists reporte_fotos (
+  id serial primary key,
+  reporte_id int references reportes(id),
+  comentario_id int references comentarios(id),
+  tipo text check (tipo in ('antes','despues','comentario')),
+  archivo text not null,
+  miniatura text,
+  bytes int not null default 0,
+  subido_por int references usuarios(id),
+  creado timestamptz not null default now()
+);
+create index if not exists fotos_reporte on reporte_fotos(reporte_id);
+
+create table if not exists reporte_historial (
+  id serial primary key,
+  reporte_id int not null references reportes(id),
+  usuario_id int references usuarios(id),
+  nombre_actor text,
+  accion text not null,
+  de_estado text,
+  a_estado text,
+  comentario text,
+  datos jsonb not null default '{}',
+  creado timestamptz not null default now()
+);
+create index if not exists historial_reporte on reporte_historial(reporte_id);
+
+-- Cada vez que una habitación queda fuera de servicio por un pendiente (hasta = null: sigue bloqueada)
+create table if not exists bloqueos (
+  id serial primary key,
+  ubicacion_id int not null references ubicaciones(id),
+  reporte_id int not null references reportes(id),
+  desde timestamptz not null default now(),
+  hasta timestamptz
+);
+create index if not exists bloqueos_abiertos on bloqueos(ubicacion_id) where hasta is null;
+
+create table if not exists materiales (
+  id serial primary key,
+  reporte_id int not null references reportes(id),
+  descripcion text not null,
+  cantidad numeric not null default 1,
+  valor_unitario numeric not null default 0,
+  usuario_id int references usuarios(id),
+  creado timestamptz not null default now()
+);
+create index if not exists materiales_reporte on materiales(reporte_id);
+
+create table if not exists suscripciones_push (
+  id serial primary key,
+  usuario_id int not null references usuarios(id) on delete cascade,
+  endpoint text not null unique,
+  p256dh text not null,
+  auth text not null,
+  creado timestamptz not null default now()
+);
+
+create table if not exists notificaciones (
+  id serial primary key,
+  usuario_id int not null references usuarios(id) on delete cascade,
+  reporte_id int references reportes(id),
+  tipo text not null,
+  titulo text not null,
+  texto text,
+  leida boolean not null default false,
+  creado timestamptz not null default now()
+);
+create index if not exists notificaciones_usuario on notificaciones(usuario_id, creado desc);
+
+create table if not exists ajustes (
+  clave text primary key,
+  valor jsonb not null
+);
+
+create table if not exists auditoria (
+  id bigserial primary key,
+  usuario_id int references usuarios(id),
+  ip text,
+  accion text not null,
+  detalle jsonb not null default '{}',
+  creado timestamptz not null default now()
+);
+create index if not exists auditoria_creado on auditoria(creado desc);
+
+create table if not exists listas_chequeo (
+  id serial primary key,
+  nombre text not null,
+  categoria_id int references categorias(id),
+  prioridad text not null default 'normal' references prioridades(codigo),
+  clase text not null default 'habitacion' check (clase in ('habitacion','area','ambas')),
+  orden int not null default 0,
+  activo boolean not null default true
+);
+
+create table if not exists chequeos (
+  id serial primary key,
+  ubicacion_id int not null references ubicaciones(id),
+  usuario_id int references usuarios(id),
+  nombre_actor text,
+  resultados jsonb not null,
+  reportes int[] not null default '{}',
+  creado timestamptz not null default now()
+);
+create index if not exists chequeos_ubicacion on chequeos(ubicacion_id, creado desc);
+`;
+
+export async function migrar(db) {
+  // Un candado evita que dos arranques simultáneos migren a la vez
+  const c = await db.connect();
+  try {
+    await c.query('select pg_advisory_lock(84125)');
+    await c.query(ESQUEMA);
+  } finally {
+    await c.query('select pg_advisory_unlock(84125)').catch(() => {});
+    c.release();
+  }
+}

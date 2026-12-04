@@ -1,0 +1,53 @@
+// Consultas y transformaciones compartidas por los módulos del servidor.
+import { AJUSTES_POR_DEFECTO } from './logic/constantes.js';
+
+export const SQL_REPORTE = `
+select r.*, u.sigla, u.nombre as unidad_nombre, ub.nombre as ubicacion, ub.clase as ubicacion_clase, ub.tipo as ubicacion_tipo,
+       c.nombre as categoria, c.icono as categoria_icono,
+       resp.nombre as responsable, rep.nombre as reportado_por_nombre, rep.compartido as reportado_compartido,
+       (select f.id from reporte_fotos f where f.reporte_id = r.id and f.tipo = 'antes' order by f.id limit 1) as foto_id,
+       (select count(*) from comentarios k where k.reporte_id = r.id)::int as n_comentarios,
+       coalesce((select sum(m.cantidad * m.valor_unitario) from materiales m where m.reporte_id = r.id), 0) + r.costo_contratista as costo
+  from reportes r
+  join unidades u on u.id = r.unidad_id
+  join ubicaciones ub on ub.id = r.ubicacion_id
+  join categorias c on c.id = r.categoria_id
+  left join usuarios resp on resp.id = r.responsable_id
+  left join usuarios rep on rep.id = r.reportado_por`;
+
+export function mapReporte(r) {
+  const reportadoPor = r.nombre_reportante
+    ? (r.reportado_por_nombre && r.reportado_compartido ? `${r.nombre_reportante} (${r.reportado_por_nombre})` : r.nombre_reportante)
+    : r.reportado_por_nombre || (r.origen === 'preventivo' ? 'Mantenimiento preventivo' : null);
+  return {
+    id: r.id, codigo: r.codigo, numero: r.numero, unidadId: r.unidad_id, sigla: r.sigla, unidad: r.unidad_nombre,
+    ubicacionId: r.ubicacion_id, ubicacion: r.ubicacion, ubicacionClase: r.ubicacion_clase, ubicacionTipo: r.ubicacion_tipo,
+    categoriaId: r.categoria_id, categoria: r.categoria, categoriaIcono: r.categoria_icono, equipoId: r.equipo_id,
+    titulo: r.titulo, descripcion: r.descripcion, prioridad: r.prioridad, horasObjetivo: Number(r.horas_objetivo),
+    estado: r.estado, fueraDeServicio: r.fuera_de_servicio, origen: r.origen, preventivoId: r.preventivo_id,
+    reportadoPorId: r.reportado_por, reportadoPor, responsableId: r.responsable_id, responsable: r.responsable,
+    creado: r.creado, capturadoEn: r.capturado_en, asignadoEn: r.asignado_en, iniciadoEn: r.iniciado_en,
+    esperaDesde: r.espera_desde, esperaMotivo: r.espera_motivo, segundosEspera: r.segundos_espera,
+    terminadoEn: r.terminado_en, notaCierre: r.nota_cierre, verificadoEn: r.verificado_en, verificacionAuto: r.verificacion_auto,
+    anuladoEn: r.anulado_en, motivoAnulacion: r.motivo_anulacion, vecesReabierto: r.veces_reabierto,
+    fotoId: r.foto_id ?? null, nComentarios: r.n_comentarios ?? 0, costo: Number(r.costo ?? 0),
+    contratista: r.contratista, costoContratista: Number(r.costo_contratista ?? 0), actualizado: r.actualizado,
+  };
+}
+
+export async function leerAjustes(db) {
+  const { rows } = await db.query(`select valor from ajustes where clave = 'general'`);
+  return { ...AJUSTES_POR_DEFECTO, ...(rows[0]?.valor || {}) };
+}
+
+/** Usuarios activos con alguno de los roles y acceso a la unidad. */
+export async function usuariosDeUnidad(db, unidadId, roles) {
+  const { rows } = await db.query(
+    `select u.id, u.nombre, u.rol from usuarios u
+      where u.activo and u.rol = any($2)
+        and (u.rol = 'gerencia' or u.todas_unidades or exists (select 1 from usuario_unidades x where x.usuario_id = u.id and x.unidad_id = $1))
+      order by u.nombre`, [unidadId, roles]);
+  return rows;
+}
+
+export const entero = (v) => (v == null || v === '' ? null : Number.isInteger(Number(v)) ? Number(v) : null);

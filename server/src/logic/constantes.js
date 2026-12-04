@@ -1,0 +1,76 @@
+// Catálogos fijos de Logbook. Lo usan el servidor y la web (alias @logica).
+
+export const ROLES = ['gerencia', 'jefe', 'operador', 'admin', 'recepcion'];
+export const NOMBRE_ROL = {
+  gerencia: 'Gerencia',
+  jefe: 'Jefe de mantenimiento',
+  operador: 'Operador de mantenimiento',
+  admin: 'Administrador de motel',
+  recepcion: 'Recepción',
+};
+
+export const ESTADOS = ['reportado', 'asignado', 'en_proceso', 'en_espera', 'terminado', 'verificado', 'reabierto', 'anulado'];
+export const NOMBRE_ESTADO = {
+  reportado: 'Reportado',
+  asignado: 'Asignado',
+  en_proceso: 'En proceso',
+  en_espera: 'En espera',
+  terminado: 'Terminado',
+  verificado: 'Verificado',
+  reabierto: 'Reabierto',
+  anulado: 'Anulado',
+};
+/** Trabajo pendiente (falta hacer algo de mantenimiento). */
+export const PENDIENTES = ['reportado', 'asignado', 'en_proceso', 'en_espera', 'reabierto'];
+/** Todo lo que no está cerrado: pendientes + terminados por verificar. */
+export const ABIERTOS = [...PENDIENTES, 'terminado'];
+export const CERRADOS = ['verificado', 'anulado'];
+
+export const PRIORIDADES_INICIALES = [
+  { codigo: 'muy_urgente', nombre: 'Muy urgente', color: '#C62828', horas: 4, orden: 1,
+    uso: 'Riesgo para personas, sin agua o energía, fuga grave, habitación fuera de servicio' },
+  { codigo: 'urgente', nombre: 'Urgente', color: '#E06A00', horas: 24, orden: 2,
+    uso: 'Afecta la comodidad o la operación, pero la habitación se puede usar' },
+  { codigo: 'normal', nombre: 'Normal', color: '#D9A400', horas: 72, orden: 3,
+    uso: 'Daño menor que no afecta la venta' },
+  { codigo: 'puede_esperar', nombre: 'Puede esperar', color: '#7A8494', horas: 360, orden: 4,
+    uso: 'Mejoras, pintura, detalles estéticos' },
+];
+
+export const CATEGORIAS_INICIALES = [
+  { nombre: 'Eléctrico', icono: 'rayo' },
+  { nombre: 'Plomería', icono: 'gota' },
+  { nombre: 'Aire acondicionado', icono: 'copo' },
+  { nombre: 'Jacuzzi o sauna', icono: 'jacuzzi' },
+  { nombre: 'TV y señal', icono: 'tv' },
+  { nombre: 'Cerrajería', icono: 'llave' },
+  { nombre: 'Carpintería', icono: 'martillo' },
+  { nombre: 'Pintura', icono: 'rodillo' },
+  { nombre: 'Mobiliario', icono: 'cama' },
+  { nombre: 'Electrodomésticos y equipos', icono: 'enchufe' },
+  { nombre: 'Otro', icono: 'mas' },
+];
+export const ICONOS_CATEGORIA = ['rayo', 'gota', 'copo', 'jacuzzi', 'tv', 'llave', 'martillo', 'rodillo', 'cama', 'enchufe', 'llama', 'escudo', 'mas'];
+
+export const AREAS_INICIALES = ['Recepción', 'Lavandería', 'Cocina', 'Parqueadero', 'Pasillos', 'Cuarto de máquinas', 'Tanques', 'Fachada', 'Oficinas'];
+export const TIPOS_HABITACION = ['Sencilla', 'Jacuzzi', 'Suite', 'Doble', 'Temática', 'Otra'];
+
+export const MOTIVOS_ESPERA = ['Repuesto', 'Proveedor externo', 'Autorización', 'Otro'];
+
+export const TIPOS_EQUIPO = ['Aire acondicionado', 'TV', 'Motobomba', 'Calentador', 'Jacuzzi', 'Sauna', 'Extintor', 'Planta eléctrica', 'Otro'];
+
+export const AJUSTES_POR_DEFECTO = {
+  horasVerificacionAuto: 48,
+};
+
+/** Código visible del pendiente: ALD-0001. */
+export const codigoReporte = (sigla, numero) => `${sigla}-${String(numero).padStart(4, '0')}`;
+
+/** Sigla de unidad: 2 a 5 letras o números, en mayúscula. */
+export const siglaValida = (s) => /^[A-Z0-9]{2,5}$/.test(String(s || ''));
+
+/** Cédula colombiana (o de extranjería): solo dígitos, entre 5 y 12. Acepta puntos y espacios al escribirla. */
+export function limpiarCedula(c) {
+  return String(c ?? '').replace(/[.\s,-]/g, '').trim();
+}
+export const cedulaValida = (c) => /^\d{5,12}$/.test(limpiarCedula(c));

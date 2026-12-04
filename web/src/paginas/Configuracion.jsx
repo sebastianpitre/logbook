@@ -1,0 +1,203 @@
+// Configuración según el rol: mi cuenta, unidades, habitaciones y áreas, categorías, tiempos, usuarios e importación.
+import { lazy, Suspense, useEffect, useState } from 'react';
+import { NavLink, Navigate, useParams } from 'react-router-dom';
+import { api } from '../api.js';
+import { useApp } from '../estado.jsx';
+import { Cabecera } from '../Marco.jsx';
+import Icon from '../ui/Icon.jsx';
+import { Cargando, Modal, useAvisos } from '../ui/componentes.jsx';
+import { FormClave } from './CambiarClave.jsx';
+import { estadoPush, activarPush, desactivarPush } from '../pwa.js';
+
+const Usuarios = lazy(() => import('./config/Usuarios.jsx'));
+const Ubicaciones = lazy(() => import('./config/Ubicaciones.jsx'));
+const Importar = lazy(() => import('./config/Importar.jsx'));
+
+const SECCIONES = [
+  { k: 'cuenta', t: 'Mi cuenta' },
+  { k: 'unidades', t: 'Unidades', permiso: 'unidades' },
+  { k: 'ubicaciones', t: 'Habitaciones y áreas', permiso: 'ubicaciones' },
+  { k: 'usuarios', t: 'Usuarios', permiso: 'usuarios' },
+  { k: 'categorias', t: 'Categorías', permiso: 'catalogos' },
+  { k: 'tiempos', t: 'Tiempos objetivo', permiso: 'catalogos' },
+  { k: 'importar', t: 'Importar Excel', permiso: 'catalogos' },
+];
+
+export default function Configuracion() {
+  const { seccion = 'cuenta' } = useParams();
+  const { puede } = useApp();
+  const visibles = SECCIONES.filter((s) => !s.permiso || puede(s.permiso));
+  const actual = visibles.find((s) => s.k === seccion);
+  if (!actual) return <Navigate to="/configuracion" replace />;
+  const C = { cuenta: Cuenta, unidades: Unidades, ubicaciones: Ubicaciones, usuarios: Usuarios, categorias: Categorias, tiempos: Tiempos, importar: Importar }[actual.k];
+  return (
+    <>
+      <Cabecera titulo="Configuración" sub={actual.t} />
+      <div className="contenido">
+        {visibles.length > 1 && (
+          <nav className="pestanas" aria-label="Secciones">
+            {visibles.map((s) => <NavLink key={s.k} to={s.k === 'cuenta' ? '/configuracion' : `/configuracion/${s.k}`} end className={() => (s.k === actual.k ? 'activo' : '')}>{s.t}</NavLink>)}
+          </nav>
+        )}
+        <Suspense fallback={<Cargando />}><C /></Suspense>
+      </div>
+    </>
+  );
+}
+
+function Cuenta() {
+  const { usuario, nombreRol, tema, setTema } = useApp();
+  const avisar = useAvisos();
+  const [push, setPush] = useState(null);
+  useEffect(() => { estadoPush().then(setPush); }, []);
+  const cambiarPush = async () => {
+    try {
+      if (push?.estado === 'activo') { await desactivarPush(); avisar('Avisos desactivados en este dispositivo.'); }
+      else { await activarPush(); avisar('Avisos activados en este dispositivo.'); }
+      setPush(await estadoPush());
+    } catch (e) { avisar(e.message, 'error'); }
+  };
+  return (
+    <div className="rejilla-informe">
+      <section className="panel panel-cuerpo pila">
+        <div><h2>{usuario.nombre}</h2><p className="tenue">{nombreRol} · cédula {usuario.cedula}</p>
+          <p className="peq suave" style={{ marginTop: 4 }}>{usuario.todas ? 'Todas las unidades' : usuario.unidadesDetalle?.map((u) => u.nombre).join(', ')}</p></div>
+        <div className="fila envolver">
+          <span className="negrita peq">Tema</span>
+          <div className="segmentado">
+            <button aria-pressed={tema === 'claro'} onClick={() => setTema('claro')}><Icon n="sol" t={15} /> Claro</button>
+            <button aria-pressed={tema === 'oscuro'} onClick={() => setTema('oscuro')}><Icon n="luna" t={15} /> Oscuro</button>
+          </div>
+        </div>
+        <div className="pila-chica">
+          <span className="negrita peq">Avisos en este dispositivo</span>
+          {!push ? null : push.estado === 'no-soportado' ? <p className="peq suave">{push.motivo}</p>
+            : push.estado === 'bloqueado' ? <p className="peq suave">Bloqueados en el navegador. Actívelos en los permisos del sitio.</p>
+              : <button className={`btn ${push.estado === 'activo' ? '' : 'btn-primario'}`} onClick={cambiarPush}><Icon n="campana" />{push.estado === 'activo' ? 'Desactivar avisos' : 'Activar avisos'}</button>}
+        </div>
+      </section>
+      <section className="panel panel-cuerpo pila">
+        <h2>Cambiar contraseña</h2>
+        <FormClave />
+      </section>
+    </div>
+  );
+}
+
+function Unidades() {
+  const { catalogo, cargarCatalogo } = useApp();
+  const avisar = useAvisos();
+  const [editar, setEditar] = useState(null);
+  const guardar = async (u) => {
+    try {
+      if (u.id) await api.put(`/api/unidades/${u.id}`, { nombre: u.nombre, sigla: u.sigla, activa: u.activa });
+      else await api.post('/api/unidades', { nombre: u.nombre, sigla: u.sigla });
+      avisar(u.id ? 'Unidad guardada.' : 'Unidad creada con sus áreas comunes.');
+      setEditar(null); cargarCatalogo();
+    } catch (e) { avisar(e.message, 'error'); }
+  };
+  return (
+    <section className="panel">
+      <div className="panel-cab"><div><h2>Unidades de negocio</h2><p>Cada motel tiene su sigla: los pendientes se numeran ALD-0001, HOL-0001…</p></div>
+        <button className="btn btn-primario" onClick={() => setEditar({ nombre: '', sigla: '', activa: true })}><Icon n="mas" />Nueva</button></div>
+      <ul className="lista-simple panel-cuerpo">
+        {catalogo.unidades.map((u) => (
+          <li key={u.id} className={u.activa ? '' : 'inactivo'}>
+            <span className="codigo" style={{ minWidth: '3.5rem' }}>{u.sigla}</span><span className="crece negrita">{u.nombre}</span>
+            {!u.activa && <span className="pill">Inactiva</span>}
+            <button className="btn btn-chico" onClick={() => setEditar(u)}><Icon n="editar" t={15} />Editar</button>
+          </li>
+        ))}
+        {!catalogo.unidades.length && <li className="tenue">Todavía no hay unidades. Cree la primera.</li>}
+      </ul>
+      {editar && <FormUnidad u={editar} onCerrar={() => setEditar(null)} onGuardar={guardar} />}
+    </section>
+  );
+}
+
+function FormUnidad({ u, onCerrar, onGuardar }) {
+  const [d, setD] = useState(u);
+  return (
+    <Modal titulo={u.id ? 'Editar unidad' : 'Nueva unidad'} onCerrar={onCerrar}
+      pie={<><button className="btn" onClick={onCerrar}>Cancelar</button><button className="btn btn-primario" disabled={d.nombre.trim().length < 2 || !/^[A-Za-z0-9]{2,5}$/.test(d.sigla)} onClick={() => onGuardar(d)}>Guardar</button></>}>
+      <label className="campo"><span>Nombre</span><input className="entrada" value={d.nombre} onChange={(e) => setD({ ...d, nombre: e.target.value })} placeholder="Motel Aladdin" maxLength={80} /></label>
+      <label className="campo"><span>Sigla</span><input className="entrada" value={d.sigla} onChange={(e) => setD({ ...d, sigla: e.target.value.toUpperCase() })} placeholder="ALD" maxLength={5} style={{ textTransform: 'uppercase' }} />
+        <small>2 a 5 letras o números. {u.id ? 'Si la cambia, los números ya creados conservan la sigla anterior.' : ''}</small></label>
+      {u.id && <label className="casilla-check"><input type="checkbox" checked={d.activa} onChange={(e) => setD({ ...d, activa: e.target.checked })} />Activa (desactivarla la oculta de los formularios; el historial se conserva)</label>}
+    </Modal>
+  );
+}
+
+function Categorias() {
+  const { catalogo, cargarCatalogo } = useApp();
+  const avisar = useAvisos();
+  const [editar, setEditar] = useState(null);
+  const guardar = async (c) => {
+    try {
+      if (c.id) await api.put(`/api/categorias/${c.id}`, { nombre: c.nombre, icono: c.icono, activa: c.activa });
+      else await api.post('/api/categorias', { nombre: c.nombre, icono: c.icono });
+      setEditar(null); cargarCatalogo(); avisar('Categoría guardada.');
+    } catch (e) { avisar(e.message, 'error'); }
+  };
+  return (
+    <section className="panel">
+      <div className="panel-cab"><h2>Categorías de daño</h2><button className="btn btn-primario" onClick={() => setEditar({ nombre: '', icono: 'mas', activa: true })}><Icon n="mas" />Nueva</button></div>
+      <ul className="lista-simple panel-cuerpo">
+        {catalogo.categorias.map((c) => (
+          <li key={c.id} className={c.activa ? '' : 'inactivo'}><Icon n={c.icono} /><span className="crece negrita">{c.nombre}</span>{!c.activa && <span className="pill">Inactiva</span>}
+            <button className="btn btn-chico" onClick={() => setEditar(c)}><Icon n="editar" t={15} />Editar</button></li>
+        ))}
+      </ul>
+      {editar && (
+        <FormCategoria c={editar} iconos={catalogo.iconos} onCerrar={() => setEditar(null)} onGuardar={guardar} />
+      )}
+    </section>
+  );
+}
+function FormCategoria({ c, iconos, onCerrar, onGuardar }) {
+  const [d, setD] = useState(c);
+  return (
+    <Modal titulo={c.id ? 'Editar categoría' : 'Nueva categoría'} onCerrar={onCerrar}
+      pie={<><button className="btn" onClick={onCerrar}>Cancelar</button><button className="btn btn-primario" disabled={d.nombre.trim().length < 2} onClick={() => onGuardar(d)}>Guardar</button></>}>
+      <label className="campo"><span>Nombre</span><input className="entrada" value={d.nombre} onChange={(e) => setD({ ...d, nombre: e.target.value })} maxLength={50} /></label>
+      <div className="campo"><span>Ícono</span>
+        <div className="categorias" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(52px, 1fr))' }}>
+          {iconos.map((i) => <button key={i} aria-pressed={d.icono === i} style={{ minHeight: 52 }} onClick={() => setD({ ...d, icono: i })} aria-label={i}><Icon n={i} t={24} /></button>)}
+        </div>
+      </div>
+      {c.id && <label className="casilla-check"><input type="checkbox" checked={d.activa} onChange={(e) => setD({ ...d, activa: e.target.checked })} />Activa</label>}
+    </Modal>
+  );
+}
+
+function Tiempos() {
+  const { catalogo, cargarCatalogo } = useApp();
+  const avisar = useAvisos();
+  const [horas, setHoras] = useState(() => Object.fromEntries(catalogo.prioridades.map((p) => [p.codigo, p.horasObjetivo])));
+  const [auto, setAuto] = useState(catalogo.ajustes.horasVerificacionAuto ?? 48);
+  const guardar = async () => {
+    try {
+      for (const p of catalogo.prioridades) if (Number(horas[p.codigo]) !== p.horasObjetivo) await api.put(`/api/prioridades/${p.codigo}`, { horasObjetivo: Number(horas[p.codigo]) });
+      if (Number(auto) !== catalogo.ajustes.horasVerificacionAuto) await api.put('/api/ajustes', { horasVerificacionAuto: Number(auto) });
+      await cargarCatalogo(); avisar('Tiempos guardados. Aplican a los pendientes que se reporten desde ahora.');
+    } catch (e) { avisar(e.message, 'error'); }
+  };
+  return (
+    <section className="panel">
+      <div className="panel-cab"><div><h2>Tiempos objetivo</h2><p>En horas corridas desde el reporte. Cambiarlos no altera los pendientes ya reportados.</p></div></div>
+      <div className="panel-cuerpo pila">
+        {catalogo.prioridades.map((p) => (
+          <label key={p.codigo} className="fila-entre" style={{ borderLeft: `5px solid ${p.color}`, paddingLeft: '.7rem' }}>
+            <span><strong>{p.nombre}</strong><span className="tenue peq" style={{ display: 'block' }}>{p.uso}</span></span>
+            <span className="fila"><input className="entrada" type="number" min="0.5" max="8760" step="0.5" style={{ width: 96 }} value={horas[p.codigo]} onChange={(e) => setHoras({ ...horas, [p.codigo]: e.target.value })} />h</span>
+          </label>
+        ))}
+        <label className="fila-entre" style={{ borderTop: '1px solid var(--linea)', paddingTop: '.9rem' }}>
+          <span><strong>Verificación automática</strong><span className="tenue peq" style={{ display: 'block' }}>Si nadie verifica un trabajo terminado en este tiempo, se verifica solo y queda anotado.</span></span>
+          <span className="fila"><input className="entrada" type="number" min="1" max="720" style={{ width: 96 }} value={auto} onChange={(e) => setAuto(e.target.value)} />h</span>
+        </label>
+        <div><button className="btn btn-primario" onClick={guardar}>Guardar tiempos</button></div>
+      </div>
+    </section>
+  );
+}

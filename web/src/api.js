@@ -1,0 +1,39 @@
+// Cliente de la API. Toda escritura lleva la cabecera propia (protección CSRF).
+export class ErrorApi extends Error {
+  constructor(status, mensaje, detalle) { super(mensaje); this.status = status; this.detalle = detalle; }
+}
+/** Sin conexión (el celular no tiene señal o el servidor no responde). */
+export const esSinConexion = (e) => e instanceof ErrorApi && e.status === 0;
+
+async function pedir(metodo, url, cuerpo, { formulario = null } = {}) {
+  const opciones = { method: metodo, credentials: 'same-origin', headers: { 'x-logbook': '1' } };
+  if (formulario) opciones.body = formulario;
+  else if (cuerpo !== undefined) { opciones.headers['Content-Type'] = 'application/json'; opciones.body = JSON.stringify(cuerpo); }
+  let r;
+  try { r = await fetch(url, opciones); } catch { throw new ErrorApi(0, 'Sin conexión con el servidor. Revise su señal e intente de nuevo.'); }
+  const tipo = r.headers.get('content-type') || '';
+  const datos = tipo.includes('application/json') ? await r.json() : await r.text();
+  if (!r.ok) {
+    if (r.status === 401 && !url.includes('/auth/')) window.dispatchEvent(new CustomEvent('logbook:sesion-vencida'));
+    if (r.status === 428) window.dispatchEvent(new CustomEvent('logbook:cambiar-clave'));
+    if (r.status >= 502 && r.status <= 504) throw new ErrorApi(0, 'El servidor no responde. Intente en un momento.');
+    throw new ErrorApi(r.status, datos?.error || 'No se pudo completar la acción.', datos?.detalle);
+  }
+  return datos;
+}
+
+export const api = {
+  get: (u) => pedir('GET', u),
+  post: (u, c = {}) => pedir('POST', u, c),
+  put: (u, c = {}) => pedir('PUT', u, c),
+  /** Sube una foto ya comprimida (JPEG) con su miniatura. Devuelve { id }. */
+  foto: ({ archivo, miniatura }) => {
+    const f = new FormData();
+    f.append('archivo', archivo, 'foto.jpg');
+    if (miniatura) f.append('miniatura', miniatura, 'mini.jpg');
+    return pedir('POST', '/api/fotos', undefined, { formulario: f });
+  },
+};
+
+export const qs = (o) => new URLSearchParams(Object.entries(o).filter(([, v]) => v != null && v !== '' && v !== false)).toString();
+export const urlFoto = (id, mini = false) => `/api/fotos/${id}${mini ? '?m=1' : ''}`;

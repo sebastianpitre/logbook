@@ -1,0 +1,43 @@
+# Logbook: base de datos + aplicación. La aplicación solo escucha en 127.0.0.1:8083 (8082 es de Alfil):
+# el nginx del servidor es la única puerta de entrada. NUNCA use "docker compose down -v": borra la base de datos y las fotos.
+name: logbook
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: logbook
+      POSTGRES_USER: logbook
+      POSTGRES_PASSWORD: ${DB_CLAVE:?Defina DB_CLAVE en .env}
+      TZ: America/Bogota
+    volumes:
+      - datos:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U logbook -d logbook"]
+      interval: 5s
+      retries: 10
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://logbook:${DB_CLAVE}@db:5432/logbook
+      ADMIN_USUARIO: ${ADMIN_USUARIO:-gerencia}
+      ADMIN_CLAVE: ${ADMIN_CLAVE:?Defina ADMIN_CLAVE en .env}
+      COOKIE_SEGURA: ${COOKIE_SEGURA:-1}
+      DETRAS_DE_PROXY: ${DETRAS_DE_PROXY:-1}
+      VAPID_PUBLICA: ${VAPID_PUBLICA:-}
+      VAPID_PRIVADA: ${VAPID_PRIVADA:-}
+      VAPID_CONTACTO: ${VAPID_CONTACTO:-https://logbook.ocloudev.lat}
+    volumes:
+      - fotos:/datos/fotos
+    ports:
+      - "127.0.0.1:${PUERTO:-8083}:3000"
+
+volumes:
+  datos:
+  fotos:

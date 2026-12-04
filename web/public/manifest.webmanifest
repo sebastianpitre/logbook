@@ -1,0 +1,21 @@
+{
+  "name": "Logbook · Mantenimiento de moteles",
+  "short_name": "Logbook",
+  "description": "Daños, pendientes y reparaciones de los moteles (Ocloudev).",
+  "lang": "es-CO",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#14222C",
+  "theme_color": "#14222C",
+  "icons": [
+    { "src": "/iconos/icono-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/iconos/icono-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/iconos/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Reportar daño", "short_name": "Reportar", "url": "/reportar", "icons": [{ "src": "/iconos/icono-192.png", "sizes": "192x192" }] },
+    { "name": "Mis tareas", "url": "/mis-tareas" }
+  ]
+}

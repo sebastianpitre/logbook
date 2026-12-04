@@ -1,0 +1,131 @@
+// Estado global: sesión, catálogo (guardado en el celular para usarlo sin señal), unidad elegida, tema,
+// eventos en vivo, notificaciones y reloj para los semáforos.
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { api } from './api.js';
+import { NOMBRE_ROL } from '@logica/constantes.js';
+import { P } from '@logica/permisos.js';
+
+const Ctx = createContext(null);
+export const useApp = () => useContext(Ctx);
+
+export function leerLocal(k, d = null) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } }
+export function guardarLocal(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* sin almacenamiento */ } }
+
+export function temaInicial() {
+  const t = leerLocal('logbook:tema');
+  if (t) return t;
+  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'oscuro' : 'claro';
+}
+
+const CATALOGO_VACIO = { unidades: [], categorias: [], prioridades: [], ubicaciones: [], ajustes: {}, motivosEspera: [], tiposHabitacion: [], tiposEquipo: [], iconos: [] };
+
+export function ProveedorApp({ children }) {
+  const [usuario, setUsuario] = useState(undefined);
+  const [catalogo, setCatalogo] = useState(() => leerLocal('logbook:catalogo', CATALOGO_VACIO));
+  const [unidadSel, setUnidadSelRaw] = useState(() => leerLocal('logbook:unidad', null));
+  const [tema, setTemaRaw] = useState(temaInicial);
+  const [noLeidas, setNoLeidas] = useState(0);
+  const [enLinea, setEnLinea] = useState(() => navigator.onLine);
+  const [ahora, setAhora] = useState(Date.now());
+
+  useEffect(() => { document.documentElement.dataset.tema = tema; guardarLocal('logbook:tema', tema); }, [tema]);
+  useEffect(() => { const t = setInterval(() => setAhora(Date.now()), 30000); return () => clearInterval(t); }, []);
+  useEffect(() => {
+    const on = () => setEnLinea(true), off = () => setEnLinea(false);
+    window.addEventListener('online', on); window.addEventListener('offline', off);
+    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); };
+  }, []);
+
+  const cargarSesion = useCallback(async () => {
+    try {
+      const r = await api.get('/api/auth/yo');
+      setUsuario(r.usuario);
+      guardarLocal('logbook:usuario', r.usuario);
+    } catch (e) {
+      // Sin señal: se trabaja con la última sesión conocida (el servidor valida al volver la conexión)
+      if (e.status === 0 && leerLocal('logbook:usuario')) setUsuario({ ...leerLocal('logbook:usuario'), sinConexion: true });
+      else setUsuario(null);
+    }
+  }, []);
+
+  const cargarCatalogo = useCallback(async () => {
+    const c = await api.get('/api/catalogo');
+    setCatalogo(c);
+    guardarLocal('logbook:catalogo', c);
+    setUnidadSelRaw((u) => (u && !c.unidades.some((x) => x.id === u) ? null : u));
+  }, []);
+
+  const cargarNoLeidas = useCallback(() => {
+    api.get('/api/notificaciones').then((r) => setNoLeidas(r.noLeidas)).catch(() => {});
+  }, []);
+
+  useEffect(() => { cargarSesion(); }, [cargarSesion]);
+  useEffect(() => {
+    if (usuario && !usuario.debeCambiar && !usuario.sinConexion) { cargarCatalogo().catch(() => {}); cargarNoLeidas(); }
+  }, [usuario, cargarCatalogo, cargarNoLeidas]);
+  useEffect(() => {
+    const vencida = () => setUsuario(null);
+    const cambiar = () => setUsuario((u) => (u ? { ...u, debeCambiar: true } : u));
+    window.addEventListener('logbook:sesion-vencida', vencida);
+    window.addEventListener('logbook:cambiar-clave', cambiar);
+    return () => { window.removeEventListener('logbook:sesion-vencida', vencida); window.removeEventListener('logbook:cambiar-clave', cambiar); };
+  }, []);
+  // Al volver la señal se revisa la sesión de nuevo
+  useEffect(() => { if (enLinea && usuario?.sinConexion) cargarSesion(); }, [enLinea, usuario, cargarSesion]);
+
+  // Eventos en vivo (SSE): el tablero se actualiza solo
+  useEffect(() => {
+    if (!usuario || usuario.debeCambiar || usuario.sinConexion) return undefined;
+    let fuente, reintento, cerrado = false;
+    const conectar = () => {
+      fuente = new EventSource('/api/eventos');
+      for (const tipo of ['reporte', 'catalogo', 'notificacion']) {
+        fuente.addEventListener(tipo, (e) => {
+          const d = JSON.parse(e.data);
+          if (tipo === 'catalogo') cargarCatalogo().catch(() => {});
+          if (tipo === 'notificacion') { setNoLeidas((n) => n + 1); }
+          window.dispatchEvent(new CustomEvent('logbook:evento', { detail: d }));
+        });
+      }
+      fuente.onopen = () => window.dispatchEvent(new CustomEvent('logbook:conectado'));
+      fuente.onerror = () => { fuente.close(); if (!cerrado) reintento = setTimeout(conectar, 5000); };
+    };
+    conectar();
+    // Al volver a la app (celular bloqueado, otra pestaña) se refresca todo
+    const visible = () => { if (document.visibilityState === 'visible') { window.dispatchEvent(new CustomEvent('logbook:conectado')); cargarNoLeidas(); } };
+    document.addEventListener('visibilitychange', visible);
+    return () => { cerrado = true; fuente?.close(); clearTimeout(reintento); document.removeEventListener('visibilitychange', visible); };
+  }, [usuario, cargarCatalogo, cargarNoLeidas]);
+
+  const setUnidadSel = (id) => { setUnidadSelRaw(id); guardarLocal('logbook:unidad', id); };
+
+  const valor = useMemo(() => {
+    const rol = usuario?.rol;
+    const unidadesActivas = catalogo.unidades.filter((u) => u.activa);
+    const prioridadPorCodigo = Object.fromEntries(catalogo.prioridades.map((p) => [p.codigo, p]));
+    const ordenPrioridad = Object.fromEntries(catalogo.prioridades.map((p) => [p.codigo, p.orden]));
+    return {
+      usuario, setUsuario, cargarSesion, catalogo, cargarCatalogo, unidadSel, setUnidadSel, tema, setTema: setTemaRaw,
+      noLeidas, setNoLeidas, cargarNoLeidas, enLinea, ahora,
+      rol, nombreRol: NOMBRE_ROL[rol], puede: (permiso) => !!rol && !!P[permiso]?.(rol),
+      unidadesActivas,
+      unidad: (id) => catalogo.unidades.find((u) => u.id === id),
+      prioridad: (c) => prioridadPorCodigo[c],
+      ordenPrioridad,
+      categoria: (id) => catalogo.categorias.find((x) => x.id === id),
+      ubicacion: (id) => catalogo.ubicaciones.find((x) => x.id === id),
+    };
+  }, [usuario, catalogo, unidadSel, tema, noLeidas, enLinea, ahora, cargarSesion, cargarCatalogo, cargarNoLeidas]);
+  return <Ctx.Provider value={valor}>{children}</Ctx.Provider>;
+}
+
+/** Ejecuta `fn` cuando llega un evento en vivo que cumple el filtro (o al reconectarse). */
+export function useEvento(filtro, fn) {
+  useEffect(() => {
+    const h = (e) => { if (filtro(e.detail)) fn(e.detail); };
+    const r = () => fn(null);
+    window.addEventListener('logbook:evento', h);
+    window.addEventListener('logbook:conectado', r);
+    return () => { window.removeEventListener('logbook:evento', h); window.removeEventListener('logbook:conectado', r); };
+  });
+}

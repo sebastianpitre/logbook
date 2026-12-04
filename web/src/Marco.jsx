@@ -1,0 +1,125 @@
+import { useEffect, useState } from 'react';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { useApp } from './estado.jsx';
+import { api } from './api.js';
+import Icon from './ui/Icon.jsx';
+import { useAvisos } from './ui/componentes.jsx';
+
+// Menú por rol. `permiso` usa las reglas de @logica/permisos.js
+const ENLACES = [
+  { a: '/', n: 'tablero', t: 'Tablero', fin: true },
+  { a: '/mis-tareas', n: 'tareas', t: 'Mis tareas', permiso: 'misTareas' },
+  { a: '/reportar', n: 'camara', t: 'Reportar daño' },
+  { a: '/fuera-de-servicio', n: 'bloqueo', t: 'Fuera de servicio' },
+  { sep: true },
+  { a: '/configuracion', n: 'ajustes', t: 'Configuración' },
+  { a: '/ayuda', n: 'ayuda', t: 'Ayuda' },
+];
+
+export function Logo({ t = 36 }) {
+  return <img src="/logbook.svg" width={t} height={t} alt="" />;
+}
+
+function Menu({ alNavegar }) {
+  const { usuario, nombreRol, puede, tema, setTema, setUsuario, noLeidas } = useApp();
+  const nav = useNavigate();
+  const avisar = useAvisos();
+  const salir = async () => {
+    await api.post('/api/auth/logout').catch(() => {});
+    setUsuario(null); nav('/ingresar'); avisar('Sesión cerrada.');
+  };
+  return (
+    <>
+      <NavLink to="/" className="marca" onClick={alNavegar}>
+        <Logo />
+        <span><strong>Logbook</strong><small>Mantenimiento · Ocloudev</small></span>
+      </NavLink>
+      <nav className="nav" aria-label="Menú principal">
+        {ENLACES.filter((e) => e.sep || !e.permiso || puede(e.permiso)).map((e, i) => (e.sep ? <div key={i} className="nav-sep" /> : (
+          <NavLink key={e.a} to={e.a} end={e.fin} onClick={alNavegar} className={({ isActive }) => (isActive ? 'activo' : '')}>
+            <Icon n={e.n} />{e.t}
+            {e.a === '/notificaciones' && noLeidas > 0 && <span className="cuenta">{noLeidas}</span>}
+          </NavLink>
+        )))}
+      </nav>
+      <div className="barra-pie">
+        <div className="quien">{usuario.nombre}</div>
+        <div className="rol">{nombreRol}{usuario.unidadesDetalle?.length && !usuario.todas ? ` · ${usuario.unidadesDetalle.map((u) => u.sigla).join(', ')}` : ''}</div>
+        <div className="fila" style={{ marginTop: '.75rem' }}>
+          <button className="btn btn-chico" onClick={() => setTema(tema === 'oscuro' ? 'claro' : 'oscuro')} aria-label={tema === 'oscuro' ? 'Usar tema claro' : 'Usar tema oscuro'}>
+            <Icon n={tema === 'oscuro' ? 'sol' : 'luna'} t={15} />{tema === 'oscuro' ? 'Claro' : 'Oscuro'}
+          </button>
+          <button className="btn btn-chico" onClick={salir}><Icon n="salir" t={15} />Salir</button>
+        </div>
+      </div>
+    </>
+  );
+}
+
+export default function Marco() {
+  const { puede, noLeidas, enLinea } = useApp();
+  const [cajon, setCajon] = useState(false);
+  const loc = useLocation();
+  useEffect(() => { setCajon(false); window.scrollTo?.(0, 0); }, [loc.pathname]);
+  const segundo = puede('misTareas') ? { a: '/mis-tareas', n: 'tareas', t: 'Mis tareas' } : { a: '/fuera-de-servicio', n: 'bloqueo', t: 'F. de servicio' };
+
+  return (
+    <div className="marco">
+      <aside className="barra"><Menu /></aside>
+      <main className="principal">
+        {!enLinea && <div className="sin-senal" role="status"><Icon n="sinsenal" t={16} />Sin señal: lo que reporte se guarda en el celular</div>}
+        <Outlet context={{ abrirMenu: () => setCajon(true) }} />
+      </main>
+      <nav className="abajo" aria-label="Navegación">
+        <NavLink to="/" end className={({ isActive }) => (isActive ? 'activo' : '')}><Icon n="tablero" t={22} />Tablero</NavLink>
+        <NavLink to={segundo.a} className={({ isActive }) => (isActive ? 'activo' : '')}><Icon n={segundo.n} t={22} />{segundo.t}</NavLink>
+        <NavLink to="/reportar" className="reportar" aria-label="Reportar daño"><span className="circulo"><Icon n="camara" t={28} /></span><span className="texto">Reportar daño</span></NavLink>
+        <NavLink to="/notificaciones" className={({ isActive }) => (isActive ? 'activo' : '')}>
+          <Icon n="campana" t={22} />Avisos{noLeidas > 0 && <span className="burbuja">{noLeidas > 99 ? '99+' : noLeidas}</span>}
+        </NavLink>
+        <button onClick={() => setCajon(true)} aria-label="Más opciones"><Icon n="menu" t={22} />Más</button>
+      </nav>
+      {cajon && (
+        <div className="cajon" onClick={(e) => { if (e.target === e.currentTarget) setCajon(false); }}>
+          <div className="cajon-panel" role="dialog" aria-label="Menú"><Menu alNavegar={() => setCajon(false)} /></div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Encabezado de cada pantalla: título, selector de unidad, acciones y campanita (computador). */
+export function Cabecera({ titulo, sub, children, volver }) {
+  const nav = useNavigate();
+  const { noLeidas } = useApp();
+  return (
+    <header className="cabecera">
+      {volver && <button className="btn btn-fantasma btn-icono" onClick={() => (window.history.length > 1 ? nav(-1) : nav(volver))} aria-label="Volver"><Icon n="izq" /></button>}
+      <div className="crece">
+        <h1>{titulo}</h1>
+        {sub && <div className="sub">{sub}</div>}
+      </div>
+      <div className="acciones">
+        {children}
+        <NavLink to="/notificaciones" className="btn btn-icono btn-fantasma campanita solo-escritorio" aria-label={`Avisos${noLeidas ? `: ${noLeidas} sin leer` : ''}`}>
+          <Icon n="campana" />{noLeidas > 0 && <span className="punto-rojo">{noLeidas > 99 ? '99+' : noLeidas}</span>}
+        </NavLink>
+      </div>
+    </header>
+  );
+}
+
+/** Selector de unidad (motel): una o todas. */
+export function SelectorUnidad({ valor, onCambio, todas = true, compacto = false }) {
+  const { unidadesActivas } = useApp();
+  if (unidadesActivas.length <= 1) return null;
+  return (
+    <label className="fila">
+      <span className="oculto-visual">Unidad</span>
+      <select className="entrada" style={{ width: 'auto', fontWeight: 700, minHeight: compacto ? 38 : 44, maxWidth: '46vw' }} value={valor ?? ''} onChange={(e) => onCambio(e.target.value ? Number(e.target.value) : null)}>
+        {todas && <option value="">{compacto ? 'Todas' : 'Todas las unidades'}</option>}
+        {unidadesActivas.map((u) => <option key={u.id} value={u.id}>{compacto ? u.sigla : u.nombre}</option>)}
+      </select>
+    </label>
+  );
+}

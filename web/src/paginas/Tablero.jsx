@@ -1,0 +1,169 @@
+// Tablero de pendientes: tarjetas ordenadas por prioridad y antigüedad, filtros, búsqueda y tiempo real.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { api, qs } from '../api.js';
+import { useApp, useEvento } from '../estado.jsx';
+import { Cabecera, SelectorUnidad } from '../Marco.jsx';
+import Icon from '../ui/Icon.jsx';
+import { Cargando, Modal, TarjetaReporte, Vacio } from '../ui/componentes.jsx';
+import { ESTADOS, NOMBRE_ESTADO } from '@logica/constantes.js';
+import { semaforo } from '@logica/tiempos.js';
+
+// Vistas rápidas (chips). `filtro` se aplica en la web sobre lo que devuelve el servidor.
+const VISTAS = [
+  { k: 'abiertos', t: 'Abiertos', q: { estado: 'abiertos' } },
+  { k: 'sin', t: 'Sin asignar', q: { estado: 'pendientes', responsable: 'sin' } },
+  { k: 'vencidos', t: 'Vencidos', q: { estado: 'pendientes' }, filtro: (r, ahora) => semaforo(r, ahora)?.estado === 'vencido' },
+  { k: 'espera', t: 'En espera', q: { estado: 'en_espera' } },
+  { k: 'verificar', t: 'Por verificar', q: { estado: 'terminado' } },
+  { k: 'fuera', t: 'Fuera de servicio', q: { estado: 'abiertos', fuera: '1' } },
+  { k: 'cerrados', t: 'Cerrados', q: { estado: 'cerrados', orden: 'recientes' } },
+  { k: 'todos', t: 'Todos', q: { estado: 'todos', orden: 'recientes' } },
+];
+const CAMPOS = ['estado', 'prioridad', 'categoria', 'ubicacion', 'responsable', 'reportadoPor', 'desde', 'hasta'];
+
+export default function Tablero() {
+  const { unidadSel, setUnidadSel, catalogo, ahora, ordenPrioridad } = useApp();
+  const [params, setParams] = useSearchParams();
+  const vista = VISTAS.find((v) => v.k === params.get('vista')) || VISTAS[0];
+  const filtros = Object.fromEntries(CAMPOS.map((c) => [c, params.get(c) || '']));
+  const nFiltros = CAMPOS.filter((c) => filtros[c]).length;
+  const [texto, setTexto] = useState(params.get('q') || '');
+  const [datos, setDatos] = useState(null);
+  const [error, setError] = useState('');
+  const [verFiltros, setVerFiltros] = useState(false);
+  const [nuevos, setNuevos] = useState(new Set());
+  const anteriores = useRef(null);
+
+  const consulta = useMemo(() => ({ ...vista.q, ...Object.fromEntries(Object.entries(filtros).filter(([, v]) => v)), unidad: unidadSel, q: params.get('q') }),
+    [params, unidadSel]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const cargar = useCallback(async () => {
+    try {
+      const r = await api.get(`/api/reportes?${qs(consulta)}`);
+      // Resalta lo que llegó en vivo
+      if (anteriores.current) {
+        const antes = anteriores.current;
+        const n = new Set(r.filas.filter((x) => !antes.has(`${x.id}|${x.actualizado}`)).map((x) => x.id));
+        if (n.size) { setNuevos(n); setTimeout(() => setNuevos(new Set()), 2000); }
+      }
+      anteriores.current = new Set(r.filas.map((x) => `${x.id}|${x.actualizado}`));
+      setDatos(r); setError('');
+    } catch (e) { setError(e.message); }
+  }, [consulta]);
+  useEffect(() => { anteriores.current = null; setDatos(null); cargar(); }, [cargar]);
+  const espera = useRef(null);
+  useEvento((e) => !e || e.tipo === 'reporte', () => { clearTimeout(espera.current); espera.current = setTimeout(cargar, 300); });
+
+  // Búsqueda con pausa al escribir
+  useEffect(() => {
+    const t = setTimeout(() => {
+      if ((params.get('q') || '') === texto.trim()) return;
+      setParams((p) => { const n = new URLSearchParams(p); if (texto.trim()) n.set('q', texto.trim()); else n.delete('q'); return n; }, { replace: true });
+    }, 350);
+    return () => clearTimeout(t);
+  }, [texto]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const fijar = (cambios) => setParams((p) => {
+    const n = new URLSearchParams(p);
+    for (const [k, v] of Object.entries(cambios)) { if (v) n.set(k, v); else n.delete(k); }
+    return n;
+  }, { replace: true });
+
+  const filas = useMemo(() => {
+    const l = (datos?.filas || []).filter((r) => !vista.filtro || vista.filtro(r, ahora));
+    return l;
+  }, [datos, vista, ahora]);
+  const resumen = useMemo(() => {
+    const c = {};
+    for (const r of filas) c[r.prioridad] = (c[r.prioridad] || 0) + 1;
+    return { porPrioridad: c, vencidos: filas.filter((r) => semaforo(r, ahora)?.estado === 'vencido').length };
+  }, [filas, ahora]);
+
+  return (
+    <>
+      <Cabecera titulo="Pendientes" sub={datos ? `${filas.length}${datos.total > filas.length && !vista.filtro ? ` de ${datos.total}` : ''} ${vista.t.toLowerCase()}` : ' '}>
+        <SelectorUnidad valor={unidadSel} onCambio={setUnidadSel} compacto />
+        <Link to="/reportar" className="btn btn-primario solo-escritorio"><Icon n="camara" />Reportar daño</Link>
+      </Cabecera>
+      <div className="contenido">
+        <div className="fila">
+          <label className="crece" style={{ position: 'relative' }}>
+            <span className="oculto-visual">Buscar</span>
+            <Icon n="buscar" t={18} style={{ position: 'absolute', left: 12, top: 13, color: 'var(--tinta-3)' }} />
+            <input className="entrada" type="search" placeholder="Buscar por número, título o habitación" value={texto} onChange={(e) => setTexto(e.target.value)} style={{ paddingLeft: 38 }} />
+          </label>
+          <button className="btn" onClick={() => setVerFiltros(true)} aria-label="Filtros">
+            <Icon n="filtro" />{nFiltros > 0 ? <span>Filtros ({nFiltros})</span> : <span className="solo-escritorio">Filtros</span>}
+          </button>
+        </div>
+        <div className="chips" role="toolbar" aria-label="Vistas rápidas">
+          {VISTAS.map((v) => (
+            <button key={v.k} className="chip" aria-pressed={v.k === vista.k} onClick={() => fijar({ vista: v.k === 'abiertos' ? '' : v.k })}>{v.t}</button>
+          ))}
+        </div>
+        {filas.length > 0 && vista.k !== 'cerrados' && vista.k !== 'todos' && (
+          <div className="chips" aria-label="Resumen por prioridad">
+            {catalogo.prioridades.filter((p) => resumen.porPrioridad[p.codigo]).map((p) => (
+              <button key={p.codigo} className="chip" aria-pressed={filtros.prioridad === p.codigo} onClick={() => fijar({ prioridad: filtros.prioridad === p.codigo ? '' : p.codigo })}
+                style={{ borderColor: p.color }}><span className="punto" style={{ width: 9, height: 9, borderRadius: '50%', background: p.color, display: 'inline-block' }} />{p.nombre}<span className="cuenta">{resumen.porPrioridad[p.codigo]}</span></button>
+            ))}
+            {resumen.vencidos > 0 && <span className="chip" style={{ color: 'var(--alta)', borderColor: 'var(--alta)', cursor: 'default' }}><Icon n="reloj" t={15} />{resumen.vencidos} vencidos</span>}
+          </div>
+        )}
+        {error && <div className="banda peligro"><Icon n="alerta" />{error}</div>}
+        {!datos && !error ? <Cargando /> : filas.length === 0 ? (
+          <div className="panel"><Vacio titulo={nFiltros || params.get('q') ? 'Nada coincide con la búsqueda' : vista.k === 'abiertos' ? 'Todo al día' : 'No hay pendientes aquí'}
+            texto={vista.k === 'abiertos' && !nFiltros ? 'No hay daños pendientes. Cuando alguien reporte uno, aparecerá aquí al instante.' : null}
+            accion={vista.k === 'abiertos' ? <Link to="/reportar" className="btn btn-primario"><Icon n="camara" />Reportar daño</Link> : null} /></div>
+        ) : (
+          <div className="lista-tarjetas">
+            {[...filas].sort((a, b) => (vista.q.orden === 'recientes' ? 0 : (ordenPrioridad[a.prioridad] ?? 9) - (ordenPrioridad[b.prioridad] ?? 9) || new Date(a.creado) - new Date(b.creado)))
+              .map((r) => <TarjetaReporte key={r.id} r={r} nueva={nuevos.has(r.id)} />)}
+          </div>
+        )}
+        {datos && datos.total > (datos.filas?.length || 0) && <p className="tenue peq" style={{ textAlign: 'center' }}>Se muestran los primeros {datos.filas.length}. Use los filtros para ver el resto.</p>}
+      </div>
+      {verFiltros && <Filtros filtros={filtros} onCerrar={() => setVerFiltros(false)} onAplicar={(f) => { fijar(f); setVerFiltros(false); }} filas={datos?.filas || []} />}
+    </>
+  );
+}
+
+function Filtros({ filtros, onCerrar, onAplicar, filas }) {
+  const { catalogo, unidadSel, setUnidadSel } = useApp();
+  const [f, setF] = useState(filtros);
+  const [responsables, setResponsables] = useState([]);
+  useEffect(() => { api.get(`/api/responsables?${qs({ unidad: unidadSel })}`).then(setResponsables).catch(() => {}); }, [unidadSel]);
+  const ubicaciones = catalogo.ubicaciones.filter((u) => !unidadSel || u.unidadId === unidadSel);
+  const reportadores = [...new Map(filas.filter((r) => r.reportadoPorId).map((r) => [r.reportadoPorId, r.reportadoPor])).entries()];
+  const sel = (k, opciones, vacio = 'Todos') => (
+    <select className="entrada" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })}>
+      <option value="">{vacio}</option>
+      {opciones.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+    </select>
+  );
+  const limpio = Object.fromEntries(Object.keys(f).map((k) => [k, '']));
+  return (
+    <Modal titulo="Filtros" onCerrar={onCerrar}
+      pie={<><button className="btn" onClick={() => onAplicar(limpio)}>Quitar filtros</button><button className="btn btn-primario" onClick={() => onAplicar(f)}>Aplicar</button></>}>
+      {catalogo.unidades.length > 1 && (
+        <label className="campo"><span>Unidad</span>
+          <select className="entrada" value={unidadSel ?? ''} onChange={(e) => setUnidadSel(e.target.value ? Number(e.target.value) : null)}>
+            <option value="">Todas</option>
+            {catalogo.unidades.map((u) => <option key={u.id} value={u.id}>{u.nombre}</option>)}
+          </select>
+        </label>
+      )}
+      <div className="rejilla-campos">
+        <label className="campo"><span>Estado</span>{sel('estado', ESTADOS.map((e) => [e, NOMBRE_ESTADO[e]]), 'Según la vista')}</label>
+        <label className="campo"><span>Prioridad</span>{sel('prioridad', catalogo.prioridades.map((p) => [p.codigo, p.nombre]))}</label>
+        <label className="campo"><span>Categoría</span>{sel('categoria', catalogo.categorias.map((c) => [c.id, c.nombre]), 'Todas')}</label>
+        <label className="campo"><span>Ubicación</span>{sel('ubicacion', ubicaciones.map((u) => [u.id, `${u.clase === 'habitacion' ? 'Hab. ' : ''}${u.nombre}${catalogo.unidades.length > 1 && !unidadSel ? ` (${catalogo.unidades.find((x) => x.id === u.unidadId)?.sigla})` : ''}`]), 'Todas')}</label>
+        <label className="campo"><span>Responsable</span>{sel('responsable', [['sin', 'Sin asignar'], ...responsables.map((p) => [p.id, p.nombre])])}</label>
+        <label className="campo"><span>Reportado por</span>{sel('reportadoPor', reportadores)}</label>
+        <label className="campo"><span>Desde</span><input className="entrada" type="date" value={f.desde} onChange={(e) => setF({ ...f, desde: e.target.value })} /></label>
+        <label className="campo"><span>Hasta</span><input className="entrada" type="date" value={f.hasta} onChange={(e) => setF({ ...f, hasta: e.target.value })} /></label>
+      </div>
+    </Modal>
+  );
+}

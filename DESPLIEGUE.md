@@ -1,0 +1,69 @@
+# Despliegue de Logbook en el servidor de Ocloudev
+
+Logbook se monta igual que Alfil y el POS: **detrás del nginx del sistema**. No levanta nginx propio ni usa los puertos 80/443.
+
+```
+internet ──► Cloudflare (HTTPS) ──► nginx del sistema (80/443)
+                                      ├─► *.ocloudev.lat            catálogo (comodín)
+                                      ├─► admin / jhscristoenmi     POS   (127.0.0.1:8081)
+                                      ├─► alfil.ocloudev.lat        Alfil (127.0.0.1:8082)
+                                      └─► logbook.ocloudev.lat      Logbook (127.0.0.1:8083)  ← bloque propio, nombre explícito
+```
+
+## Primera vez (un solo comando)
+
+```bash
+git clone https://github.com/sebastianpitre/logbook.git ~/logbook && cd ~/logbook && sudo ./logbook.sh instalar
+```
+
+Al terminar muestra la dirección, el usuario `gerencia` y su clave inicial (también quedan en `~/logbook/.env`). Al entrar, el sistema pide cambiarla.
+
+`instalar` hace todo esto:
+
+1. Crea `.env` con claves aleatorias (base de datos, clave inicial de gerencia) y las **claves VAPID** de los avisos push (con `openssl`). Si `.env` ya existe, no lo toca.
+2. Revisa que el puerto **8083** esté libre (8082 es de Alfil) y levanta los contenedores (`docker compose up -d --build`). La app escucha solo en `127.0.0.1:8083`.
+3. Crea `/etc/nginx/sites-available/logbook` con `server_name logbook.ocloudev.lat` (explícito, **sin** `default_server`), lo enlaza en `sites-enabled`, corre `nginx -t` y **solo si dice «syntax is ok»** hace `systemctl reload nginx`. Si falla, deja todo como estaba y no recarga.
+4. El bloque de nginx lleva `proxy_set_header Host $host`, la IP real con `map $http_cf_connecting_ip`, `X-Forwarded-For` sobrescrito, `proxy_buffering off` (eventos en vivo) y `client_max_body_size 10m` (fotos).
+5. Si el POS o Alfil ya atienden HTTPS en el origen (tienen `ssl_certificate` en `ocloud-pos.conf` o `alfil.conf`), Logbook reutiliza ese certificado; si no, escucha en 80 y Cloudflare pone el HTTPS.
+6. Programa el **respaldo diario** a las 3:17 a. m. (`/etc/cron.d/logbook`), que conserva los últimos 14.
+
+Un solo nivel de subdominio: `logbook.ocloudev.lat` sí, `algo.logbook.ocloudev.lat` no (el certificado de Cloudflare no lo cubre; el script lo rechaza).
+
+## Actualizar (cada vez que haya cambios en GitHub)
+
+```bash
+cd ~/logbook && sudo ./logbook.sh actualizar
+```
+
+Hace `git pull`, un respaldo, reconstruye y espera a que responda. Las tablas y columnas nuevas se crean solas al arrancar (migraciones idempotentes en `server/src/db.js`): **no se pierden datos**.
+
+## Otros comandos
+
+| Comando | Qué hace |
+|---|---|
+| `sudo ./logbook.sh estado` | Contenedores, si responde, dónde está publicado, versión y respaldos |
+| `sudo ./logbook.sh logs` | Registros en vivo de la aplicación |
+| `sudo ./logbook.sh respaldo` | Base de datos **y fotos** en `~/logbook/respaldos/logbook-AAAAMMDD-HHMMSS.tar.gz` (se guardan los 14 más recientes) |
+| `sudo ./logbook.sh restaurar respaldos/logbook-….tar.gz` | Vuelve a un respaldo (pide escribir RESTAURAR y respalda antes) |
+| `sudo ./logbook.sh clave 1065000111` | Nueva clave aleatoria para un usuario (deberá cambiarla al entrar) |
+| `sudo ./logbook.sh consola` | Consola de PostgreSQL |
+| `sudo ./logbook.sh demo` | BORRA todo y carga datos ficticios (pide escribir BORRAR y respalda antes) |
+
+## Lo que no se debe hacer
+
+- `docker compose down -v`: **borra la base de datos y las fotos**. Para apagar: `docker compose stop`.
+- Levantar contenedores en los puertos 80 o 443.
+- Poner `default_server` en el bloque de Logbook o quitar `proxy_set_header Host $host`.
+- Recargar nginx sin que `nginx -t` diga «syntax is ok».
+- Cambiar `DB_CLAVE` en `.env` después de instalar (la base ya quedó con la clave original).
+- Editar `/etc/nginx/sites-available/logbook` a mano: se regenera con `instalar`.
+
+## Dónde quedan los datos
+
+- Base de datos: volumen de Docker `logbook_datos`.
+- Fotos: volumen `logbook_fotos` (dentro del contenedor, `/datos/fotos`). Nunca son públicas: la app las entrega solo a quien tiene permiso sobre esa unidad.
+- Respaldos: `~/logbook/respaldos/` (cada archivo trae `base.dump` y `fotos.tar`).
+
+## En el PC (Windows con Git Bash, o Linux)
+
+Copie `.env.example` como `.env`, ponga `COOKIE_SEGURA=0` y `DETRAS_DE_PROXY=0`, y luego `docker compose up -d --build`. Abra http://localhost:8083.

@@ -1,0 +1,294 @@
+#!/usr/bin/env bash
+# Logbook: instalar, actualizar, respaldar y restaurar en el servidor con un solo comando.
+# Se monta igual que Alfil y el POS: detrás del nginx del sistema, escuchando solo en 127.0.0.1:8083.
+#
+#   sudo ./logbook.sh instalar            primera vez: .env con claves, contenedores, nginx (logbook.ocloudev.lat) y respaldo diario
+#   sudo ./logbook.sh actualizar          git pull + respaldo + reconstruir (las tablas nuevas se crean solas, sin perder datos)
+#   sudo ./logbook.sh respaldo            base de datos + fotos en respaldos/ (se guardan los 14 más recientes)
+#   sudo ./logbook.sh restaurar <archivo> vuelve a un respaldo (pide confirmación y respalda antes)
+#   sudo ./logbook.sh estado | logs | clave <cédula> | consola | demo
+set -euo pipefail
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$DIR"
+DOMINIO="${DOMINIO:-ocloudev.lat}"
+NOMBRE="${LOGBOOK_DOMINIO:-logbook.$DOMINIO}"
+PUERTO_FIJO=8083
+NGINX_CONF="/etc/nginx/sites-available/logbook"
+NGINX_ENLACE="/etc/nginx/sites-enabled/logbook"
+CRON="/etc/cron.d/logbook"
+GUARDAR=14
+COMPOSE=(docker compose)
+
+ok()    { printf '\033[32m✔ %s\033[0m\n' "$*"; }
+aviso() { printf '\033[33m! %s\033[0m\n' "$*"; }
+error() { printf '\033[31m✘ %s\033[0m\n' "$*" >&2; exit 1; }
+paso()  { printf '\n\033[1m%s\033[0m\n' "$*"; }
+
+valor_env() { grep -E "^$1=" .env 2>/dev/null | tail -1 | cut -d= -f2-; }
+puerto()    { local p; p="$(valor_env PUERTO)"; echo "${p:-$PUERTO_FIJO}"; }
+aleatorio() { tr -dc 'A-Za-z0-9' </dev/urandom | head -c "${1:-24}" || true; }
+b64url()    { base64 -w0 | tr '+/' '-_' | tr -d '='; }
+
+requiere_root()   { [[ $EUID -eq 0 ]] || error "Ejecute con sudo: sudo ./logbook.sh $*"; }
+requiere_docker() {
+  command -v docker >/dev/null || error "Docker no está instalado."
+  docker compose version >/dev/null 2>&1 || error "Falta el plugin «docker compose»."
+}
+app_corriendo() { "${COMPOSE[@]}" ps --status running --services 2>/dev/null | grep -qx app; }
+db_corriendo()  { "${COMPOSE[@]}" ps --status running --services 2>/dev/null | grep -qx db; }
+
+# Claves VAPID para los avisos push (curva P-256): privada de 32 bytes y pública sin comprimir de 65 bytes, en base64url
+generar_vapid() {
+  command -v openssl >/dev/null || return 1
+  local pem; pem="$(mktemp)"
+  openssl ecparam -name prime256v1 -genkey -noout -out "$pem" 2>/dev/null || { rm -f "$pem"; return 1; }
+  VAPID_PRIVADA="$(openssl ec -in "$pem" -outform DER 2>/dev/null | tail -c +8 | head -c 32 | b64url)"
+  VAPID_PUBLICA="$(openssl ec -in "$pem" -pubout -outform DER 2>/dev/null | tail -c 65 | b64url)"
+  rm -f "$pem"
+  [[ ${#VAPID_PRIVADA} -eq 43 && ${#VAPID_PUBLICA} -eq 87 ]]
+}
+
+crear_env() {
+  [[ -f .env ]] && { ok ".env ya existe: se conserva."; return 0; }
+  paso "Creando .env con claves aleatorias"
+  local VAPID_PRIVADA="" VAPID_PUBLICA=""
+  generar_vapid || { aviso "No se pudieron generar las claves VAPID con openssl: la app las generará al arrancar."; VAPID_PRIVADA=""; VAPID_PUBLICA=""; }
+  umask 077
+  cat > .env <<EOF
+DB_CLAVE=$(aleatorio 32)
+ADMIN_USUARIO=gerencia
+ADMIN_CLAVE=$(aleatorio 12)
+COOKIE_SEGURA=1
+DETRAS_DE_PROXY=1
+PUERTO=$PUERTO_FIJO
+VAPID_PUBLICA=$VAPID_PUBLICA
+VAPID_PRIVADA=$VAPID_PRIVADA
+VAPID_CONTACTO=https://$NOMBRE
+EOF
+  ok ".env creado. No lo suba a GitHub (ya está en .gitignore)."
+}
+
+revisar_puerto() {
+  local p; p="$(puerto)"
+  if ss -ltnH "sport = :$p" 2>/dev/null | grep -q . && ! app_corriendo; then
+    error "El puerto $p ya está ocupado por otro programa. Logbook usa 127.0.0.1:$p (8082 es de Alfil)."
+  fi
+}
+
+esperar_salud() {
+  local p; p="$(puerto)"
+  printf 'Esperando a que la aplicación responda en 127.0.0.1:%s ' "$p"
+  for _ in $(seq 1 90); do
+    if curl -fsS "http://127.0.0.1:$p/api/salud" >/dev/null 2>&1; then echo; ok "Logbook está funcionando."; return 0; fi
+    printf '.'; sleep 2
+  done
+  echo; "${COMPOSE[@]}" logs --tail=60 app || true
+  error "La aplicación no respondió. Arriba están los últimos registros."
+}
+
+# ----- nginx: bloque propio con server_name explícito, sin default_server
+validar_nombre() {
+  [[ "$NOMBRE" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || error "Nombre inválido: $NOMBRE"
+  if [[ "$NOMBRE" == *".$DOMINIO" ]]; then
+    local sub="${NOMBRE%."$DOMINIO"}"
+    [[ "$sub" == *.* ]] && error "$NOMBRE tiene dos niveles de subdominio: el certificado de Cloudflare no lo cubre. Use algo como logbook.$DOMINIO"
+  fi
+  return 0
+}
+
+generar_nginx() {
+  local p ssl_cert ssl_key
+  p="$(puerto)"
+  # Si el POS o Alfil ya atienden HTTPS en el origen, se reutiliza el mismo certificado
+  ssl_cert="$(grep -hE '^\s*ssl_certificate\s' /etc/nginx/sites-available/ocloud-pos.conf /etc/nginx/sites-available/alfil.conf 2>/dev/null | head -1 || true)"
+  ssl_key="$(grep -hE '^\s*ssl_certificate_key\s' /etc/nginx/sites-available/ocloud-pos.conf /etc/nginx/sites-available/alfil.conf 2>/dev/null | head -1 || true)"
+  cat <<EOF
+# Logbook (mantenimiento). Generado por logbook.sh instalar: no editar a mano.
+# Sin default_server: solo atiende el nombre de abajo.
+map \$http_cf_connecting_ip \$logbook_ip_cliente {
+    ""      \$remote_addr;
+    default \$http_cf_connecting_ip;
+}
+
+server {
+    listen 80;
+$( [[ -n "$ssl_cert" && -n "$ssl_key" ]] && printf '    listen 443 ssl;\n%s\n%s\n' "$ssl_cert" "$ssl_key" )
+    server_name $NOMBRE;
+
+    # Fotos desde el celular (ya van comprimidas)
+    client_max_body_size 10m;
+
+    location / {
+        proxy_pass http://127.0.0.1:$p;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$logbook_ip_cliente;
+        proxy_set_header X-Forwarded-For \$logbook_ip_cliente;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Connection "";
+        # Eventos en vivo (SSE): el tablero se actualiza solo
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 1h;
+    }
+}
+EOF
+}
+
+publicar_nginx() {
+  if ! command -v nginx >/dev/null; then aviso "nginx no está instalado: se omite el bloque de nginx."; return 0; fi
+  validar_nombre
+  paso "Configurando nginx para https://$NOMBRE"
+  local copia=""
+  if [[ -f "$NGINX_CONF" ]]; then copia="$(mktemp)"; cp "$NGINX_CONF" "$copia"; fi
+  local habia_enlace=0; [[ -L "$NGINX_ENLACE" ]] && habia_enlace=1
+  generar_nginx > "$NGINX_CONF"
+  ln -sf "$NGINX_CONF" "$NGINX_ENLACE"
+  local salida
+  salida="$(nginx -t 2>&1 || true)"
+  if grep -q "syntax is ok" <<<"$salida" && grep -q "test is successful" <<<"$salida"; then
+    systemctl reload nginx
+    ok "nginx recargado: https://$NOMBRE"
+  else
+    echo "$salida" >&2
+    if [[ -n "$copia" ]]; then cp "$copia" "$NGINX_CONF"; else rm -f "$NGINX_CONF"; fi
+    [[ $habia_enlace -eq 1 ]] || rm -f "$NGINX_ENLACE"
+    error "nginx -t no dijo «syntax is ok». Se dejó todo como estaba y nginx NO se recargó."
+  fi
+}
+
+programar_respaldo() {
+  [[ -d /etc/cron.d ]] || { aviso "No hay /etc/cron.d: programe el respaldo diario a mano."; return 0; }
+  cat > "$CRON" <<EOF
+# Logbook: respaldo diario (base de datos + fotos). Se conservan los $GUARDAR más recientes en $DIR/respaldos
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+17 3 * * * root cd "$DIR" && ./logbook.sh respaldo >> "$DIR/respaldos/cron.log" 2>&1
+EOF
+  chmod 644 "$CRON"
+  ok "Respaldo diario programado a las 3:17 a. m. ($CRON)."
+}
+
+respaldo() {
+  requiere_docker
+  mkdir -p respaldos
+  if ! db_corriendo; then aviso "La base de datos no está corriendo: no se hizo respaldo."; return 0; fi
+  local tmp archivo
+  tmp="$(mktemp -d)"
+  archivo="respaldos/logbook-$(date +%Y%m%d-%H%M%S).tar.gz"
+  "${COMPOSE[@]}" exec -T db pg_dump -U logbook -Fc logbook > "$tmp/base.dump"
+  if app_corriendo; then
+    "${COMPOSE[@]}" exec -T app tar -C /datos -cf - fotos > "$tmp/fotos.tar"
+  else
+    "${COMPOSE[@]}" run --rm --no-deps -T --entrypoint tar app -C /datos -cf - fotos > "$tmp/fotos.tar"
+  fi
+  tar -C "$tmp" -czf "$archivo" base.dump fotos.tar
+  rm -rf "$tmp"
+  chmod 600 "$archivo"
+  ok "Respaldo: $archivo ($(du -h "$archivo" | cut -f1)), base de datos y fotos."
+  ls -1t respaldos/logbook-*.tar.gz 2>/dev/null | tail -n +$((GUARDAR + 1)) | xargs -r rm -f
+}
+
+instalar() {
+  requiere_root instalar
+  requiere_docker
+  validar_nombre
+  crear_env
+  revisar_puerto
+  paso "Construyendo y levantando (la primera vez tarda unos minutos)"
+  "${COMPOSE[@]}" up -d --build
+  esperar_salud
+  publicar_nginx
+  mkdir -p respaldos
+  programar_respaldo
+  paso "Listo"
+  echo "  Dirección:  https://$NOMBRE"
+  echo "  Usuario:    $(valor_env ADMIN_USUARIO)"
+  echo "  Clave:      $(valor_env ADMIN_CLAVE)   (se pide cambiarla al primer ingreso)"
+  echo
+  echo "  Para actualizar en adelante:  cd ~/logbook && sudo ./logbook.sh actualizar"
+}
+
+actualizar() {
+  requiere_root actualizar
+  requiere_docker
+  [[ -f .env ]] || error "No hay .env. Use primero: sudo ./logbook.sh instalar"
+  paso "Trayendo cambios de GitHub"
+  git pull --ff-only
+  paso "Respaldo antes de actualizar"
+  respaldo
+  paso "Reconstruyendo (las tablas nuevas se crean solas al arrancar)"
+  "${COMPOSE[@]}" up -d --build
+  esperar_salud
+  [[ -f "$CRON" ]] || programar_respaldo
+  docker image prune -f >/dev/null 2>&1 || true
+  ok "Actualizado a: $(git log -1 --format='%h %s')"
+}
+
+estado() {
+  requiere_docker
+  "${COMPOSE[@]}" ps
+  local p; p="$(puerto)"
+  if curl -fsS "http://127.0.0.1:$p/api/salud" >/dev/null 2>&1; then ok "Responde en 127.0.0.1:$p"; else aviso "No responde en 127.0.0.1:$p"; fi
+  [[ -f "$NGINX_CONF" ]] && echo "Publicado en: https://$(grep -m1 -oP 'server_name\s+\K[^;]+' "$NGINX_CONF")"
+  echo "Versión: $(git log -1 --format='%h %s (%cr)')"
+  echo "Respaldos: $(ls respaldos/logbook-*.tar.gz 2>/dev/null | wc -l) (último: $(ls -1t respaldos/logbook-*.tar.gz 2>/dev/null | head -1 || echo ninguno))"
+  [[ -f "$CRON" ]] && echo "Respaldo diario: programado" || aviso "Respaldo diario: no programado (sudo ./logbook.sh instalar)"
+}
+
+restaurar() {
+  requiere_root restaurar
+  requiere_docker
+  [[ $# -ge 1 && -f "$1" ]] || error "Uso: sudo ./logbook.sh restaurar respaldos/logbook-AAAAMMDD-HHMMSS.tar.gz"
+  local tmp; tmp="$(mktemp -d)"
+  tar -C "$tmp" -xzf "$1" || error "No se pudo abrir el respaldo."
+  [[ -f "$tmp/base.dump" && -f "$tmp/fotos.tar" ]] || error "El archivo no parece un respaldo de Logbook."
+  aviso "Esto reemplaza TODOS los datos y fotos actuales por los del respaldo $1."
+  read -r -p "Escriba RESTAURAR para continuar: " r
+  [[ "$r" == "RESTAURAR" ]] || error "Cancelado."
+  respaldo
+  "${COMPOSE[@]}" exec -T db pg_restore -U logbook -d logbook --clean --if-exists --no-owner < "$tmp/base.dump"
+  "${COMPOSE[@]}" exec -T app sh -c 'find /datos/fotos -mindepth 1 -delete && tar -C /datos -xf -' < "$tmp/fotos.tar"
+  rm -rf "$tmp"
+  "${COMPOSE[@]}" restart app
+  esperar_salud
+}
+
+clave() {
+  requiere_docker
+  [[ $# -ge 1 ]] || error "Uso: sudo ./logbook.sh clave <cédula o usuario>"
+  local nueva; nueva="$(aleatorio 10)"
+  "${COMPOSE[@]}" exec -T -e USUARIO="$1" -e CLAVE="$nueva" app node --input-type=module -e "
+    import pg from 'pg'; import bcrypt from 'bcryptjs';
+    const db = new pg.Client(process.env.DATABASE_URL); await db.connect();
+    const u = process.env.USUARIO.replace(/[.\s]/g, '').toLowerCase();
+    const r = await db.query('update usuarios set clave_hash = \$1, activo = true, debe_cambiar_clave = true where lower(cedula) = \$2', [await bcrypt.hash(process.env.CLAVE, 11), u]);
+    await db.query('delete from sesiones where usuario_id in (select id from usuarios where lower(cedula) = \$1)', [u]);
+    await db.end(); if (!r.rowCount) { console.error('No existe ese usuario'); process.exit(1); }"
+  ok "Nueva clave de $1: $nueva (deberá cambiarla al entrar)"
+}
+
+demo() {
+  requiere_docker
+  aviso "La demo BORRA todos los datos y carga moteles, usuarios y pendientes FICTICIOS. Solo para mostrar o probar."
+  read -r -p "Escriba BORRAR para continuar: " r
+  [[ "$r" == "BORRAR" ]] || error "Cancelado."
+  respaldo
+  "${COMPOSE[@]}" exec -T app node src/demo.js --reiniciar
+}
+
+case "${1:-}" in
+  instalar)   instalar ;;
+  actualizar) actualizar ;;
+  respaldo)   respaldo ;;
+  restaurar)  shift; restaurar "$@" ;;
+  estado)     estado ;;
+  logs)       requiere_docker; "${COMPOSE[@]}" logs -f --tail=200 app ;;
+  clave)      shift; clave "$@" ;;
+  consola)    requiere_docker; "${COMPOSE[@]}" exec db psql -U logbook logbook ;;
+  demo)       demo ;;
+  *)
+    sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+    exit 1 ;;
+esac

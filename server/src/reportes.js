@@ -1,0 +1,409 @@
+// Pendientes: reportar, tablero con filtros, detalle, flujo de estados, comentarios, costos e historial por ubicación.
+import { tx } from './db.js';
+import { invalido, noEncontrado, prohibido, exigirUnidad } from './auth.js';
+import { SQL_REPORTE, mapReporte, usuariosDeUnidad, entero } from './comun.js';
+import { adjuntarFotos } from './fotos.js';
+import { ABIERTOS, PENDIENTES, ESTADOS, codigoReporte } from './logic/constantes.js';
+import { ACCIONES, accionesDisponibles, validarAccion } from './logic/flujo.js';
+import { esFechaValida, inicioDia, finDia } from './logic/fechas.js';
+import { P } from './logic/permisos.js';
+
+const ORDEN_PRIORIDAD = '(select orden from prioridades p where p.codigo = r.prioridad)';
+
+/** Etiqueta corta de la ubicación para avisos: «Hab. 101» o «Lavandería». */
+export const lugar = (r) => (r.ubicacionClase === 'habitacion' || r.ubicacion_clase === 'habitacion' ? `Hab. ${r.ubicacion}` : r.ubicacion);
+
+export async function leerReporte(db, id) {
+  const { rows } = await db.query(`${SQL_REPORTE} where r.id = $1`, [id]);
+  return rows[0] ? mapReporte(rows[0]) : null;
+}
+
+async function historial(c, { reporteId, usuarioId, nombre = null, accion, de = null, a = null, comentario = null, datos = {} }) {
+  await c.query(`insert into reporte_historial (reporte_id, usuario_id, nombre_actor, accion, de_estado, a_estado, comentario, datos)
+    values ($1, $2, $3, $4, $5, $6, $7, $8)`, [reporteId, usuarioId, nombre, accion, de, a, comentario, JSON.stringify(datos)]);
+}
+
+/** Libera la habitación si ningún otro pendiente la tiene bloqueada. */
+async function liberarBloqueos(c, reporteId) {
+  await c.query('update bloqueos set hasta = now() where reporte_id = $1 and hasta is null', [reporteId]);
+}
+
+const limpiarMateriales = (l) => (Array.isArray(l) ? l : [])
+  .map((m) => ({ descripcion: String(m.descripcion || '').trim().slice(0, 120), cantidad: Number(m.cantidad) || 0, valorUnitario: Number(m.valorUnitario) || 0 }))
+  .filter((m) => m.descripcion && m.cantidad > 0 && m.cantidad < 1e6 && m.valorUnitario >= 0 && m.valorUnitario < 1e10);
+
+async function guardarCostos(c, reporteId, usuarioId, { materiales, contratista, costoContratista }) {
+  if (materiales !== undefined) {
+    await c.query('delete from materiales where reporte_id = $1', [reporteId]);
+    for (const m of limpiarMateriales(materiales)) {
+      await c.query('insert into materiales (reporte_id, descripcion, cantidad, valor_unitario, usuario_id) values ($1, $2, $3, $4, $5)',
+        [reporteId, m.descripcion, m.cantidad, m.valorUnitario, usuarioId]);
+    }
+  }
+  if (contratista !== undefined || costoContratista !== undefined) {
+    const valor = Number(costoContratista) || 0;
+    if (valor < 0 || valor >= 1e10) throw invalido('Revise el valor del contratista.');
+    await c.query('update reportes set contratista = $2, costo_contratista = $3 where id = $1',
+      [reporteId, String(contratista || '').trim().slice(0, 120) || null, valor]);
+  }
+}
+
+/**
+ * Crea un pendiente dentro de una transacción. El consecutivo por unidad sale de un update con bloqueo de fila:
+ * dos reportes al mismo tiempo nunca reciben el mismo número, y si algo falla no queda un salto.
+ */
+export async function crearReporte(c, d) {
+  const { rows: [un] } = await c.query('update unidades set consecutivo = consecutivo + 1 where id = $1 returning consecutivo, sigla', [d.unidadId]);
+  const codigo = codigoReporte(un.sigla, un.consecutivo);
+  const { rows: [p] } = await c.query('select horas_objetivo from prioridades where codigo = $1', [d.prioridad]);
+  const estado = d.responsableId ? 'asignado' : 'reportado';
+  const { rows: [r] } = await c.query(
+    `insert into reportes (unidad_id, numero, codigo, ubicacion_id, categoria_id, equipo_id, titulo, descripcion, prioridad, horas_objetivo, estado,
+       fuera_de_servicio, origen, preventivo_id, reportado_por, nombre_reportante, responsable_id, asignado_en, capturado_en)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17, case when $17::int is null then null else now() end, $18) returning id`,
+    [d.unidadId, un.consecutivo, codigo, d.ubicacionId, d.categoriaId, d.equipoId || null, d.titulo, d.descripcion || null, d.prioridad, p.horas_objetivo, estado,
+      !!d.fueraDeServicio, d.origen || 'manual', d.preventivoId || null, d.reportadoPor ?? null, d.nombreReportante || null, d.responsableId || null, d.capturadoEn || null]);
+  if (d.fotos?.length) await adjuntarFotos(c, { ids: d.fotos, usuarioId: d.reportadoPor, reporteId: r.id, tipo: 'antes' });
+  await historial(c, { reporteId: r.id, usuarioId: d.reportadoPor ?? null, nombre: d.nombreReportante || null, accion: 'reportar', a: 'reportado',
+    comentario: d.origen === 'preventivo' ? 'Creado por el mantenimiento preventivo programado.' : d.origen === 'chequeo' ? 'Creado desde la lista de chequeo.' : null,
+    datos: d.capturadoEn ? { capturadoSinSenal: d.capturadoEn } : {} });
+  if (d.responsableId) await historial(c, { reporteId: r.id, usuarioId: null, accion: 'asignar', de: 'reportado', a: 'asignado', datos: { responsableId: d.responsableId } });
+  if (d.fueraDeServicio) await c.query('insert into bloqueos (ubicacion_id, reporte_id) values ($1, $2)', [d.ubicacionId, r.id]);
+  return { id: r.id, codigo };
+}
+
+/** Avisos al crear: lo muy urgente les llega a jefes y operadores de la unidad; lo asignado, al responsable. */
+export async function avisarNuevo(db, notificar, rep, actorId) {
+  if (rep.prioridad === 'muy_urgente') {
+    await notificar({ usuarios: await usuariosDeUnidad(db, rep.unidadId, ['jefe', 'operador']), excepto: actorId, reporte: rep, tipo: 'muy_urgente',
+      titulo: `Muy urgente: ${rep.codigo}`, texto: `${rep.titulo} · ${lugar(rep)} (${rep.sigla})${rep.fueraDeServicio ? ' · fuera de servicio' : ''}` });
+  }
+  if (rep.responsableId) {
+    await notificar({ usuarios: [rep.responsableId], excepto: actorId, reporte: rep, tipo: 'asignado', titulo: `Te asignaron ${rep.codigo}`, texto: `${rep.titulo} · ${lugar(rep)} (${rep.sigla})` });
+  }
+}
+
+export function rutasReportes(app, { db, eventos, notificar }) {
+  const emitir = (rep) => eventos.emitir({ tipo: 'reporte', unidadId: rep.unidadId, id: rep.id });
+
+  // ---------- Tablero y búsquedas
+  app.get('/api/reportes', async (req) => {
+    const u = req.usuario;
+    const q = req.query;
+    const cond = ['($1::boolean or r.unidad_id = any($2))'];
+    const val = [u.todas, u.unidades];
+    const add = (sql, v) => { val.push(v); cond.push(sql.replace('?', `$${val.length}`)); };
+
+    const estado = q.estado || 'abiertos';
+    const grupos = { abiertos: ABIERTOS, pendientes: PENDIENTES, cerrados: ['verificado'], anulados: ['anulado'] };
+    if (estado !== 'todos') {
+      const lista = grupos[estado] || String(estado).split(',').filter((e) => ESTADOS.includes(e));
+      if (!lista.length) throw invalido('Estado desconocido.');
+      add('r.estado = any(?)', lista);
+    }
+    if (entero(q.unidad)) add('r.unidad_id = ?', entero(q.unidad));
+    if (q.prioridad) add('r.prioridad = any(?)', String(q.prioridad).split(','));
+    if (entero(q.categoria)) add('r.categoria_id = ?', entero(q.categoria));
+    if (entero(q.ubicacion)) add('r.ubicacion_id = ?', entero(q.ubicacion));
+    if (q.responsable === 'yo') add('r.responsable_id = ?', u.id);
+    else if (q.responsable === 'sin') cond.push('r.responsable_id is null');
+    else if (entero(q.responsable)) add('r.responsable_id = ?', entero(q.responsable));
+    if (entero(q.reportadoPor)) add('r.reportado_por = ?', entero(q.reportadoPor));
+    if (entero(q.equipo)) add('r.equipo_id = ?', entero(q.equipo));
+    if (q.fuera === '1') cond.push('r.fuera_de_servicio');
+    if (esFechaValida(q.desde)) add('r.creado >= ?', new Date(inicioDia(q.desde)));
+    if (esFechaValida(q.hasta)) add('r.creado < ?', new Date(finDia(q.hasta)));
+    const texto = String(q.q || '').trim().slice(0, 80);
+    if (texto) {
+      const codigo = /^([A-Za-z0-9]{2,5})-0*(\d{1,9})$/.exec(texto);
+      if (codigo) {
+        add('u.sigla = ?', codigo[1].toUpperCase());
+        add('r.numero = ?', Number(codigo[2]));
+      } else {
+        val.push(`%${texto.replace(/[%_\\]/g, (m) => `\\${m}`)}%`);
+        const i = val.length;
+        const num = /^\d{1,9}$/.test(texto) ? ` or r.numero = ${Number(texto)}` : '';
+        cond.push(`(r.codigo ilike $${i} or r.titulo ilike $${i} or coalesce(r.descripcion, '') ilike $${i} or ub.nombre ilike $${i}${num})`);
+      }
+    }
+    const limite = Math.min(1000, Math.max(1, entero(q.limite) || 300));
+    const orden = q.orden === 'recientes' ? 'r.creado desc' : `${ORDEN_PRIORIDAD}, r.creado asc`;
+    val.push(limite);
+    const { rows } = await db.query(`${SQL_REPORTE} where ${cond.join(' and ')} order by ${orden} limit $${val.length}`, val);
+    const { rows: [t] } = await db.query(`select count(*)::int as n from reportes r join ubicaciones ub on ub.id = r.ubicacion_id join unidades u on u.id = r.unidad_id where ${cond.join(' and ')}`, val.slice(0, -1));
+    return { total: t.n, filas: rows.map(mapReporte) };
+  });
+
+  app.get('/api/mis-tareas', async (req) => {
+    const u = req.usuario;
+    const { rows: mias } = await db.query(`${SQL_REPORTE} where r.responsable_id = $1 and r.estado = any($2) order by ${ORDEN_PRIORIDAD}, r.creado`, [u.id, PENDIENTES]);
+    const { rows: libres } = await db.query(`${SQL_REPORTE} where r.responsable_id is null and r.estado = 'reportado' and ($1::boolean or r.unidad_id = any($2))
+      order by ${ORDEN_PRIORIDAD}, r.creado limit 100`, [u.todas, u.unidades]);
+    const { rows: hechas } = await db.query(`${SQL_REPORTE} where r.responsable_id = $1 and r.estado = 'terminado' order by r.terminado_en desc limit 30`, [u.id]);
+    return { mias: mias.map(mapReporte), disponibles: libres.map(mapReporte), porVerificar: hechas.map(mapReporte) };
+  });
+
+  // ---------- Detalle
+  app.get('/api/reportes/:id', async (req) => {
+    const rep = await leerReporte(db, Number(req.params.id) || 0);
+    if (!rep) throw noEncontrado('El pendiente no existe.');
+    exigirUnidad(req, rep.unidadId);
+    const [fotos, hist, coms, mats, equipo, bloqueo] = await Promise.all([
+      db.query('select id, tipo, comentario_id, creado from reporte_fotos where reporte_id = $1 order by id', [rep.id]),
+      db.query(`select h.*, u.nombre as usuario from reporte_historial h left join usuarios u on u.id = h.usuario_id where h.reporte_id = $1 order by h.id`, [rep.id]),
+      db.query(`select k.*, u.nombre as usuario from comentarios k left join usuarios u on u.id = k.usuario_id where k.reporte_id = $1 order by k.id`, [rep.id]),
+      db.query('select id, descripcion, cantidad, valor_unitario from materiales where reporte_id = $1 order by id', [rep.id]),
+      rep.equipoId ? db.query('select id, tipo, nombre, marca, modelo from equipos where id = $1', [rep.equipoId]) : { rows: [] },
+      db.query('select min(desde) as desde from bloqueos where ubicacion_id = $1 and hasta is null', [rep.ubicacionId]),
+    ]);
+    const fotosPorComentario = new Map();
+    for (const f of fotos.rows.filter((x) => x.comentario_id)) fotosPorComentario.set(f.comentario_id, [...(fotosPorComentario.get(f.comentario_id) || []), f.id]);
+    return {
+      ...rep,
+      fotos: fotos.rows.filter((f) => !f.comentario_id).map((f) => ({ id: f.id, tipo: f.tipo, creado: f.creado })),
+      historial: hist.rows.map((h) => ({ id: h.id, accion: h.accion, de: h.de_estado, a: h.a_estado, comentario: h.comentario, datos: h.datos,
+        creado: h.creado, usuario: h.nombre_actor ? (h.usuario ? `${h.nombre_actor} (${h.usuario})` : h.nombre_actor) : h.usuario || null })),
+      comentarios: coms.rows.map((k) => ({ id: k.id, texto: k.texto, creado: k.creado, usuarioId: k.usuario_id,
+        usuario: k.nombre_actor ? `${k.nombre_actor} (${k.usuario})` : k.usuario, fotos: fotosPorComentario.get(k.id) || [] })),
+      materiales: mats.rows.map((m) => ({ id: m.id, descripcion: m.descripcion, cantidad: Number(m.cantidad), valorUnitario: Number(m.valor_unitario) })),
+      equipo: equipo.rows[0] || null,
+      habitacionBloqueadaDesde: bloqueo.rows[0]?.desde || null,
+      acciones: accionesDisponibles(rep, req.usuario),
+      puedeCostos: P.materiales(req.usuario.rol) && rep.estado !== 'anulado' && (req.usuario.rol !== 'operador' || rep.responsableId === req.usuario.id),
+    };
+  });
+
+  // ---------- Reportar daño
+  app.post('/api/reportes', { schema: { body: { type: 'object', required: ['ubicacionId', 'categoriaId', 'titulo', 'prioridad', 'fotos'], additionalProperties: false, properties: {
+    unidadId: { type: 'integer' }, ubicacionId: { type: 'integer' }, categoriaId: { type: 'integer' }, equipoId: { type: ['integer', 'null'] },
+    titulo: { type: 'string', minLength: 3, maxLength: 80 }, descripcion: { type: ['string', 'null'], maxLength: 1000 }, prioridad: { type: 'string', maxLength: 20 },
+    fotos: { type: 'array', items: { type: 'integer' }, minItems: 1, maxItems: 3 }, fueraDeServicio: { type: 'boolean' },
+    nombreReportante: { type: ['string', 'null'], maxLength: 80 }, capturadoEn: { type: ['string', 'null'], maxLength: 40 } } } } }, async (req) => {
+    const u = req.usuario;
+    const b = req.body;
+    const { rows: [ub] } = await db.query('select ub.*, un.activa as unidad_activa from ubicaciones ub join unidades un on un.id = ub.unidad_id where ub.id = $1', [b.ubicacionId]);
+    if (!ub || !ub.activa || !ub.unidad_activa) throw invalido('La ubicación no existe o está desactivada.');
+    if (b.unidadId && b.unidadId !== ub.unidad_id) throw invalido('La ubicación no pertenece a esa unidad.');
+    exigirUnidad(req, ub.unidad_id);
+    const { rows: [cat] } = await db.query('select activa from categorias where id = $1', [b.categoriaId]);
+    if (!cat?.activa) throw invalido('Elija una categoría válida.');
+    const { rows: [pri] } = await db.query('select codigo from prioridades where codigo = $1', [b.prioridad]);
+    if (!pri) throw invalido('Elija una prioridad válida.');
+    if (b.fueraDeServicio && ub.clase !== 'habitacion') throw invalido('Solo una habitación puede quedar fuera de servicio.');
+    const nombre = b.nombreReportante?.trim() || null;
+    if (u.compartido && !nombre) throw invalido('Escriba el nombre de quien reporta.');
+    if (b.equipoId) {
+      const { rows: [eq] } = await db.query('select unidad_id from equipos where id = $1 and activo', [b.equipoId]);
+      if (!eq || eq.unidad_id !== ub.unidad_id) throw invalido('El equipo no pertenece a esa unidad.');
+    }
+    let capturadoEn = null;
+    if (b.capturadoEn) {
+      const t = Date.parse(b.capturadoEn);
+      if (!Number.isNaN(t) && t < Date.now() + 5 * 60e3 && t > Date.now() - 14 * 24 * 3600e3) capturadoEn = new Date(t);
+    }
+    const creado = await tx(db, (c) => crearReporte(c, {
+      unidadId: ub.unidad_id, ubicacionId: ub.id, categoriaId: b.categoriaId, equipoId: b.equipoId, titulo: b.titulo.trim(), descripcion: b.descripcion?.trim(),
+      prioridad: b.prioridad, fotos: b.fotos, fueraDeServicio: !!b.fueraDeServicio, reportadoPor: u.id, nombreReportante: nombre, capturadoEn,
+    }));
+    const rep = await leerReporte(db, creado.id);
+    emitir(rep);
+    await avisarNuevo(db, notificar, rep, u.id);
+    return rep;
+  });
+
+  // ---------- Flujo de estados
+  const esquemaAccion = { type: 'object', additionalProperties: false, properties: {
+    responsableId: { type: ['integer', 'null'] }, motivo: { type: 'string', maxLength: 300 }, comentario: { type: 'string', maxLength: 1000 },
+    nota: { type: 'string', maxLength: 1000 }, fotos: { type: 'array', items: { type: 'integer' }, maxItems: 3 }, prioridad: { type: 'string', maxLength: 20 },
+    nombre: { type: ['string', 'null'], maxLength: 80 }, materiales: { type: 'array', maxItems: 40 }, contratista: { type: ['string', 'null'], maxLength: 120 },
+    costoContratista: { type: ['number', 'null'] } } };
+
+  app.post('/api/reportes/:id/:accion', { schema: { body: esquemaAccion } }, async (req) => {
+    const accion = req.params.accion;
+    if (!ACCIONES[accion] || accion === 'comentar') throw noEncontrado('Acción desconocida.');
+    const u = req.usuario;
+    const b = req.body || {};
+    const nombre = u.compartido ? (b.nombre?.trim() || null) : null;
+    const resultado = await tx(db, async (c) => {
+      const { rows: [r] } = await c.query('select * from reportes where id = $1 for update', [Number(req.params.id) || 0]);
+      if (!r) throw noEncontrado('El pendiente no existe.');
+      exigirUnidad(req, r.unidad_id);
+      const actual = { estado: r.estado, responsableId: r.responsable_id, prioridad: r.prioridad };
+      const v = validarAccion(accion, actual, u, b);
+      if (v.error) throw invalido(v.error);
+      if (['verificar', 'reabrir'].includes(accion) && u.compartido && !nombre) throw invalido('Escriba su nombre.');
+      const sets = ['estado = $2', 'responsable_id = $3', 'actualizado = now()'];
+      const val = [r.id, v.estado, v.responsableId];
+      const set = (sql, x) => { val.push(x); sets.push(sql.replace('?', `$${val.length}`)); };
+      let comentario = null;
+      const datos = {};
+      const salirDeEspera = () => { if (r.estado === 'en_espera' && r.espera_desde) sets.push(`segundos_espera = segundos_espera + extract(epoch from now() - espera_desde)::int, espera_desde = null`); };
+
+      switch (accion) {
+        case 'asignar': {
+          const { rows: [p] } = await c.query(`select p.id, p.nombre from usuarios p where p.id = $1 and p.activo and p.rol in ('operador','jefe')
+            and (p.todas_unidades or exists (select 1 from usuario_unidades x where x.usuario_id = p.id and x.unidad_id = $2))`, [v.responsableId, r.unidad_id]);
+          if (!p) throw invalido('Esa persona no puede recibir trabajos de esta unidad.');
+          if (r.estado === 'reportado' || r.responsable_id !== v.responsableId) sets.push('asignado_en = now()');
+          datos.responsableId = p.id; datos.responsable = p.nombre; datos.anterior = r.responsable_id;
+          break;
+        }
+        case 'tomar': sets.push('asignado_en = now()'); datos.responsableId = u.id; break;
+        case 'iniciar': sets.push('iniciado_en = coalesce(iniciado_en, now())'); if (!r.asignado_en) sets.push('asignado_en = now()'); break;
+        case 'esperar': sets.push('espera_desde = now()'); set('espera_motivo = ?', b.motivo.trim()); comentario = b.motivo.trim(); break;
+        case 'reanudar': salirDeEspera(); break;
+        case 'terminar':
+          sets.push('terminado_en = now()', 'iniciado_en = coalesce(iniciado_en, now())');
+          set('nota_cierre = ?', b.nota.trim()); comentario = b.nota.trim();
+          await adjuntarFotos(c, { ids: b.fotos, usuarioId: u.id, reporteId: r.id, tipo: 'despues' });
+          if (b.materiales !== undefined || b.contratista !== undefined || b.costoContratista !== undefined) {
+            await guardarCostos(c, r.id, u.id, b);
+            datos.materiales = limpiarMateriales(b.materiales).length;
+          }
+          break;
+        case 'verificar': sets.push('verificado_en = now()', 'verificacion_auto = false'); set('verificado_por = ?', u.id); await liberarBloqueos(c, r.id); break;
+        case 'reabrir':
+          sets.push('veces_reabierto = veces_reabierto + 1', 'terminado_en = null', 'verificado_en = null', 'verificado_por = null', 'verificacion_auto = false', 'aviso_vencido_en = null');
+          comentario = b.comentario.trim();
+          if (r.estado === 'verificado' && r.fuera_de_servicio) await c.query('insert into bloqueos (ubicacion_id, reporte_id) values ($1, $2)', [r.ubicacion_id, r.id]);
+          break;
+        case 'anular':
+          salirDeEspera(); sets.push('anulado_en = now()'); set('motivo_anulacion = ?', b.motivo.trim()); comentario = b.motivo.trim();
+          await liberarBloqueos(c, r.id);
+          break;
+        case 'prioridad': {
+          const { rows: [p] } = await c.query('select codigo, nombre, horas_objetivo from prioridades where codigo = $1', [b.prioridad]);
+          if (!p) throw invalido('Prioridad desconocida.');
+          set('prioridad = ?', p.codigo); set('horas_objetivo = ?', p.horas_objetivo); sets.push('aviso_vencido_en = null');
+          datos.de = r.prioridad; datos.a = p.codigo; comentario = b.comentario?.trim() || null;
+          break;
+        }
+        default:
+      }
+      await c.query(`update reportes set ${sets.join(', ')} where id = $1`, val);
+      await historial(c, { reporteId: r.id, usuarioId: u.id, nombre, accion, de: r.estado, a: v.estado, comentario, datos });
+      return { id: r.id, anterior: r };
+    });
+
+    const rep = await leerReporte(db, resultado.id);
+    emitir(rep);
+    // Avisos
+    const sitio = `${rep.titulo} · ${lugar(rep)} (${rep.sigla})`;
+    if (['asignar', 'tomar'].includes(accion) || (accion === 'iniciar' && !resultado.anterior.responsable_id)) {
+      if (rep.responsableId !== resultado.anterior.responsable_id) {
+        await notificar({ usuarios: [rep.responsableId], excepto: u.id, reporte: rep, tipo: 'asignado', titulo: `Te asignaron ${rep.codigo}`, texto: sitio });
+      }
+    }
+    if (accion === 'terminar') {
+      await notificar({ usuarios: await usuariosDeUnidad(db, rep.unidadId, ['admin', 'recepcion']), excepto: u.id, reporte: rep, tipo: 'terminado',
+        titulo: `Terminado ${rep.codigo}: falta verificar`, texto: sitio });
+    }
+    if (accion === 'reabrir' && rep.responsableId) {
+      await notificar({ usuarios: [rep.responsableId], excepto: u.id, reporte: rep, tipo: 'reabierto', titulo: `Reabierto ${rep.codigo}`, texto: `${b.comentario?.trim()} · ${lugar(rep)}` });
+    }
+    if (accion === 'prioridad' && rep.prioridad === 'muy_urgente') {
+      await notificar({ usuarios: await usuariosDeUnidad(db, rep.unidadId, ['jefe', 'operador']), excepto: u.id, reporte: rep, tipo: 'muy_urgente',
+        titulo: `Ahora es muy urgente: ${rep.codigo}`, texto: sitio });
+    }
+    return rep;
+  });
+
+  // ---------- Comentarios y avances (con fotos)
+  app.post('/api/reportes/:id/comentarios', { schema: { body: { type: 'object', additionalProperties: false, properties: {
+    texto: { type: 'string', maxLength: 1000 }, fotos: { type: 'array', items: { type: 'integer' }, maxItems: 3 }, nombre: { type: ['string', 'null'], maxLength: 80 } } } } }, async (req) => {
+    const u = req.usuario;
+    const rep = await leerReporte(db, Number(req.params.id) || 0);
+    if (!rep) throw noEncontrado('El pendiente no existe.');
+    exigirUnidad(req, rep.unidadId);
+    const v = validarAccion('comentar', rep, u, { comentario: req.body.texto, fotos: req.body.fotos });
+    if (v.error) throw invalido(v.error);
+    const nombre = u.compartido ? (req.body.nombre?.trim() || null) : null;
+    if (u.compartido && !nombre) throw invalido('Escriba su nombre.');
+    await tx(db, async (c) => {
+      const { rows: [k] } = await c.query('insert into comentarios (reporte_id, usuario_id, nombre_actor, texto) values ($1, $2, $3, $4) returning id',
+        [rep.id, u.id, nombre, (req.body.texto || '').trim()]);
+      await adjuntarFotos(c, { ids: req.body.fotos, usuarioId: u.id, reporteId: rep.id, tipo: 'comentario', comentarioId: k.id });
+      await c.query('update reportes set actualizado = now() where id = $1', [rep.id]);
+    });
+    emitir(rep);
+    if (rep.responsableId && rep.responsableId !== u.id && ABIERTOS.includes(rep.estado)) {
+      await notificar({ usuarios: [rep.responsableId], excepto: u.id, reporte: rep, tipo: 'comentario', titulo: `Comentario en ${rep.codigo}`, texto: (req.body.texto || 'Foto nueva').slice(0, 120) });
+    }
+    return { ok: true };
+  });
+
+  // ---------- Materiales y costos
+  app.put('/api/reportes/:id/costos', { schema: { body: { type: 'object', additionalProperties: false, properties: {
+    materiales: { type: 'array', maxItems: 40 }, contratista: { type: ['string', 'null'], maxLength: 120 }, costoContratista: { type: ['number', 'null'] } } } } }, async (req) => {
+    const u = req.usuario;
+    const rep = await leerReporte(db, Number(req.params.id) || 0);
+    if (!rep) throw noEncontrado('El pendiente no existe.');
+    exigirUnidad(req, rep.unidadId);
+    if (!P.materiales(u.rol) || (u.rol === 'operador' && rep.responsableId !== u.id)) throw prohibido();
+    if (rep.estado === 'anulado') throw invalido('El pendiente está anulado.');
+    await tx(db, async (c) => {
+      await guardarCostos(c, rep.id, u.id, req.body);
+      await historial(c, { reporteId: rep.id, usuarioId: u.id, accion: 'costos', de: rep.estado, a: rep.estado,
+        datos: { materiales: limpiarMateriales(req.body.materiales).length, contratista: req.body.contratista || null, costoContratista: req.body.costoContratista ?? null } });
+    });
+    const nuevo = await leerReporte(db, rep.id);
+    emitir(nuevo);
+    return nuevo;
+  });
+
+  // ---------- Ubicaciones: pendientes abiertos (para no duplicar) e historial (fallas que se repiten)
+  app.get('/api/ubicaciones/:id/abiertos', async (req) => {
+    const { rows: [ub] } = await db.query('select unidad_id from ubicaciones where id = $1', [Number(req.params.id) || 0]);
+    if (!ub) throw noEncontrado();
+    exigirUnidad(req, ub.unidad_id);
+    const { rows } = await db.query(`${SQL_REPORTE} where r.ubicacion_id = $1 and r.estado = any($2) order by r.creado desc`, [Number(req.params.id), ABIERTOS]);
+    return rows.map(mapReporte);
+  });
+
+  app.get('/api/ubicaciones/:id/historial', async (req) => {
+    const id = Number(req.params.id) || 0;
+    const { rows: [ub] } = await db.query('select ub.*, un.nombre as unidad, un.sigla from ubicaciones ub join unidades un on un.id = ub.unidad_id where ub.id = $1', [id]);
+    if (!ub) throw noEncontrado();
+    exigirUnidad(req, ub.unidad_id);
+    const [reps, equipos, chequeos, bloqueo] = await Promise.all([
+      db.query(`${SQL_REPORTE} where r.ubicacion_id = $1 order by r.creado desc limit 500`, [id]),
+      db.query('select id, tipo, nombre, marca, modelo, fecha_compra, garantia_hasta from equipos where ubicacion_id = $1 and activo order by tipo', [id]),
+      db.query(`select ch.id, ch.creado, ch.resultados, ch.reportes, coalesce(ch.nombre_actor, u.nombre) as usuario from chequeos ch left join usuarios u on u.id = ch.usuario_id
+        where ch.ubicacion_id = $1 order by ch.id desc limit 10`, [id]),
+      db.query('select min(desde) as desde from bloqueos where ubicacion_id = $1 and hasta is null', [id]),
+    ]);
+    const lista = reps.rows.map(mapReporte);
+    const hace90 = Date.now() - 90 * 24 * 3600e3;
+    const recientes = lista.filter((r) => r.estado !== 'anulado' && new Date(r.creado).getTime() >= hace90);
+    const porCategoria = new Map();
+    for (const r of recientes) porCategoria.set(r.categoria, (porCategoria.get(r.categoria) || 0) + 1);
+    return {
+      ubicacion: { id: ub.id, nombre: ub.nombre, clase: ub.clase, tipo: ub.tipo, activa: ub.activa, unidadId: ub.unidad_id, unidad: ub.unidad, sigla: ub.sigla,
+        fueraDesde: bloqueo.rows[0]?.desde || null },
+      reportes: lista,
+      resumen: {
+        total: lista.filter((r) => r.estado !== 'anulado').length,
+        ultimos90: recientes.length,
+        repetidas: [...porCategoria.entries()].filter(([, n]) => n >= 2).map(([categoria, n]) => ({ categoria, n })).sort((a, b) => b.n - a.n),
+        costo: lista.reduce((s, r) => s + r.costo, 0),
+      },
+      equipos: equipos.rows,
+      chequeos: chequeos.rows.map((x) => ({ id: x.id, creado: x.creado, usuario: x.usuario, malos: (x.resultados || []).filter((y) => y.estado === 'malo').length, total: (x.resultados || []).length, reportes: x.reportes })),
+    };
+  });
+
+  // ---------- Habitaciones fuera de servicio (en vivo)
+  app.get('/api/fuera-de-servicio', async (req) => {
+    const u = req.usuario;
+    const { rows } = await db.query(
+      `select b.ubicacion_id, min(b.desde) as desde, ub.nombre, ub.tipo, ub.unidad_id, un.nombre as unidad, un.sigla, array_agg(distinct b.reporte_id) as reportes
+         from bloqueos b join ubicaciones ub on ub.id = b.ubicacion_id join unidades un on un.id = ub.unidad_id
+        where b.hasta is null and ($1::boolean or ub.unidad_id = any($2))
+        group by b.ubicacion_id, ub.nombre, ub.tipo, ub.unidad_id, un.nombre, un.sigla order by min(b.desde)`, [u.todas, u.unidades]);
+    const ids = rows.flatMap((r) => r.reportes);
+    const { rows: reps } = ids.length ? await db.query(`${SQL_REPORTE} where r.id = any($1)`, [ids]) : { rows: [] };
+    const porId = new Map(reps.map((r) => [r.id, mapReporte(r)]));
+    return rows.map((r) => ({ ubicacionId: r.ubicacion_id, ubicacion: r.nombre, tipo: r.tipo, unidadId: r.unidad_id, unidad: r.unidad, sigla: r.sigla, desde: r.desde,
+      reportes: r.reportes.map((id) => porId.get(id)).filter(Boolean) }));
+  });
+}

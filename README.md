@@ -1,0 +1,117 @@
+# Logbook: mantenimiento de moteles (Ocloudev)
+
+Aplicación web pensada primero para el celular (se instala como app) para gestionar los **daños, pendientes y reparaciones** de varios moteles. Todo daño queda registrado con ubicación, foto, prioridad y responsable, y nadie lo pierde de vista hasta que se arregla y se comprueba con una foto final.
+
+Sistema hermano de **Alfil** (turnos y nómina): misma arquitectura, mismo estilo y misma forma de desplegar.
+
+## Instalar en el servidor
+
+Todo está en [DESPLIEGUE.md](DESPLIEGUE.md). Primera vez:
+
+```bash
+git clone https://github.com/sebastianpitre/logbook.git ~/logbook && cd ~/logbook && sudo ./logbook.sh instalar
+```
+
+Después, para actualizar: `cd ~/logbook && sudo ./logbook.sh actualizar`.
+
+## Qué hace
+
+| Pantalla | Para qué sirve |
+|---|---|
+| **Tablero** | Tarjetas con foto, número, ubicación, prioridad, estado, responsable y semáforo. Orden por prioridad y antigüedad. Vistas rápidas (sin asignar, vencidos, en espera, por verificar, fuera de servicio, cerrados), filtros por unidad, estado, prioridad, categoría, ubicación, responsable, quién reportó y fechas, y búsqueda por texto o número. Se actualiza solo (en vivo). |
+| **Reportar daño** | Botón rojo siempre visible en el celular. Ubicación con botones grandes y buscador, foto (cámara o galería, se reduce a 1600 px y se le quita la ubicación GPS), categoría con íconos, título con sugerencias, prioridad y «fuera de servicio». Avisa si ya hay pendientes abiertos en esa ubicación. |
+| **Mis tareas** | Para el operador: lo suyo con botones de un toque (Iniciar, En espera, Terminar) y lo disponible para tomar. |
+| **Detalle** | Fotos de antes y después lado a lado, datos, tiempos, acciones según el rol, línea de tiempo del historial y comentarios con fotos. |
+| **Historial por ubicación** | Todos los daños de una habitación o área y las fallas que se repiten en 90 días. |
+| **Fuera de servicio** | Habitaciones bloqueadas en vivo, con el tiempo que llevan así. |
+| **Avisos** | Campanita con las mismas notificaciones del push. |
+| **Configuración** | Mi cuenta, unidades, habitaciones y áreas (se agregan por rangos: 101-120), usuarios, categorías, tiempos objetivo e importación desde Excel. |
+| **Ayuda** | Manual corto para cada rol. |
+
+### Roles
+
+| Rol | Alcance | Qué puede hacer |
+|---|---|---|
+| Gerencia | Todas las unidades | Todo: unidades, usuarios de cualquier rol, catálogos, tiempos objetivo, anular |
+| Jefe de mantenimiento | Todas o las asignadas | Asignar, cambiar prioridad, poner en espera, terminar, verificar, reabrir, anular |
+| Operador de mantenimiento | Sus unidades | Mis tareas, tomar, iniciar, avances, terminar con foto |
+| Administrador de motel | Su motel | Verificar, reabrir, anular, usuarios de recepción de su motel |
+| Recepción | Su unidad | Reportar, ver pendientes, comentar, verificar terminados |
+
+El usuario es el **número de cédula**. La clave inicial se muestra una sola vez y se cambia en el primer ingreso. Los permisos se validan en el servidor en cada petición (rol + unidades).
+
+### Flujo de estados
+
+**Reportado → Asignado → En proceso → (En espera) → Terminado → Verificado**, más **Reabierto** y **Anulado**.
+Las transiciones válidas están en `server/src/logic/flujo.js` (con pruebas) y el servidor rechaza cualquier otra. Cada cambio queda en el historial: quién, cuándo, de qué estado a cuál y con qué comentario. Si un terminado no se verifica en 48 h (configurable), se verifica solo y queda anotado.
+
+### Semáforo y tiempos objetivo
+
+Muy urgente 4 h · Urgente 24 h · Normal 72 h · Puede esperar 15 días (configurables por gerencia). El semáforo se calcula en horas corridas desde el reporte: a tiempo, por vencer (más del 75 % del tiempo usado) o vencido.
+
+## Decisiones tomadas (donde el pedido no lo decía)
+
+1. **Habitaciones y áreas en una sola tabla** (`ubicaciones`, con `clase` = habitación o área). Simplifica el historial por ubicación, los QR y los equipos.
+2. **Reabierto** es un estado que trabaja como «en proceso» con el mismo responsable: desde ahí se puede terminar o poner en espera directamente, y se ve que fue reabierto.
+3. **Recepción puede reabrir** solo lo terminado (cuando al verificar ve que no quedó bien); lo ya verificado lo reabren administración, jefe o gerencia.
+4. El operador puede **Iniciar** un pendiente sin asignar: queda como responsable (un toque en vez de dos).
+5. Se puede **Terminar** desde «Asignado»; la hora de inicio queda igual a la de cierre.
+6. «**Abiertos**» = todo lo que no está verificado ni anulado. «Pendientes» = lo que aún requiere trabajo (sin los terminados por verificar). «**Cerrados**» = verificados.
+7. El **tiempo objetivo se guarda en cada pendiente** al reportarlo: cambiar los tiempos después no altera el cumplimiento de lo ya reportado. Cambiar la prioridad sí actualiza el tiempo de ese pendiente.
+8. El semáforo **no se detiene en espera** (horas corridas, como pide el documento); el tiempo en espera se muestra aparte.
+9. Reabrir algo verificado que estaba **fuera de servicio** vuelve a bloquear la habitación.
+10. El usuario inicial de la instalación es `gerencia` (no una cédula); desde ahí se crean los demás con su cédula.
+11. La sesión dura 30 días (en el celular no se pide la clave a cada rato). Límite: 8 intentos de ingreso cada 5 minutos por IP y usuario (en un motel varias personas entran desde el mismo wifi).
+12. Las **fotos** se suben una a una apenas se toman; las que nunca se adjuntan se borran a las 24 h. El servidor también quita el EXIF por si algún celular lo dejara.
+13. Excel: no se usa SheetJS (la versión de npm tiene vulnerabilidades sin parche). Logbook trae su propio lector y escritor de `.xlsx` con `fflate` (8 KB).
+14. Avisos extra que no estaban en la lista: al responsable le llega cuando le reabren o le comentan un pendiente.
+15. Recepción compartida: el nombre de quien reporta se recuerda en ese celular para no escribirlo cada vez.
+
+## Desarrollo
+
+Requisitos: Node 22 y PostgreSQL 16.
+
+```bash
+npm install && npm --prefix server install && npm --prefix web install
+# base de datos de prueba: createdb logbook_test (o TEST_DATABASE_URL=postgres://…)
+npm test          # pruebas de lógica y API (Vitest)
+npm run lint      # ESLint
+npm run build     # compila la web
+npm run demo      # BORRA la base local y carga datos ficticios (DATABASE_URL, FOTOS_DIR)
+```
+
+Para trabajar: `npm --prefix server run dev` (API en :3000) y `npm --prefix web run dev` (web en :5173 con proxy a la API).
+
+### Datos de prueba
+
+`npm run demo` (o `sudo ./logbook.sh demo` en el servidor) carga **datos ficticios**: Motel Aladdin (ALD) y Motel Hollywood (HOL), habitaciones y áreas, un usuario por rol y pendientes en todos los estados, con fotos dibujadas (nunca fotos reales). Todos los usuarios de la demo tienen la clave `Demo2026`:
+
+| Cédula | Rol |
+|---|---|
+| 1000000001 | Gerencia |
+| 1000000002 | Jefe de mantenimiento (todas) |
+| 1000000003 | Operador (ALD) |
+| 1000000004 | Operador (ALD y HOL) |
+| 1000000005 | Operador (HOL) |
+| 1000000006 | Administrador (ALD) |
+| 1000000007 | Administrador (HOL) |
+| 1000000008 | Recepción ALD (usuario compartido) |
+| 1000000009 | Recepción HOL |
+
+### Estructura
+
+```
+server/src/
+  logic/        lógica pura compartida con la web (@logica): estados, semáforo, tiempos, indicadores, importación
+  app.js        arma el servidor (Fastify) y las rutas
+  db.js         conexión y migraciones idempotentes
+  auth.js       sesión con cookie httpOnly, roles y unidades
+  catalogo.js   unidades, ubicaciones, categorías, prioridades, usuarios, importación
+  reportes.js   pendientes, flujo de estados, comentarios, costos, historial por ubicación
+  fotos.js      subida y entrega de fotos (solo con permiso)
+  notificaciones.js  campanita y push (VAPID)
+  tareas.js     tareas programadas cada minuto
+  demo.js       datos de prueba ficticios
+web/src/        React 18 + Vite (PWA)
+logbook.sh      instalar, actualizar, respaldo, restaurar, estado, logs
+```

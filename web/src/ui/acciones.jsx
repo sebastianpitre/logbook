@@ -1,0 +1,194 @@
+// Botones y diálogos del flujo de estados (los mismos en el detalle y en Mis tareas).
+import { useEffect, useState } from 'react';
+import { api } from '../api.js';
+import { useApp, leerLocal, guardarLocal } from '../estado.jsx';
+import Icon from './Icon.jsx';
+import { CampoFotos, Modal, fotosListas, idsFotos, pesos, useAvisos } from './componentes.jsx';
+import { ACCIONES } from '@logica/flujo.js';
+
+export const ICONO_ACCION = { asignar: 'persona', tomar: 'mano', iniciar: 'play', esperar: 'pausa', reanudar: 'play', terminar: 'check', verificar: 'doblecheck', reabrir: 'deshacer', anular: 'anular', prioridad: 'bandera' };
+export const NOMBRE_BOTON = { asignar: 'Asignar', tomar: 'Tomar', iniciar: 'Iniciar', esperar: 'En espera', reanudar: 'Reanudar', terminar: 'Terminar', verificar: 'Verificar', reabrir: 'Reabrir', anular: 'Anular', prioridad: 'Prioridad' };
+const PRINCIPALES = ['terminar', 'verificar', 'iniciar', 'tomar', 'reanudar', 'asignar'];
+/** Acciones que se hacen con un toque (sin diálogo). */
+export const DIRECTAS = ['tomar', 'iniciar', 'reanudar'];
+
+export function BotonesAccion({ reporte, acciones, onAccion, grande = false }) {
+  const principal = PRINCIPALES.find((a) => acciones.includes(a));
+  const orden = [...acciones].sort((a, b) => (a === principal ? -1 : b === principal ? 1 : a === 'anular' ? 1 : b === 'anular' ? -1 : 0));
+  return (
+    <div className={grande ? 'acciones-grandes' : 'fila envolver'}>
+      {orden.map((a) => (
+        <button key={a} className={`btn ${grande ? 'btn-grande' : ''} ${a === principal ? 'btn-primario' : ''} ${a === 'anular' ? 'btn-peligro' : ''}`} onClick={() => onAccion(a, reporte)}>
+          <Icon n={ICONO_ACCION[a]} />{NOMBRE_BOTON[a]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Ejecuta una acción: las directas sin preguntar; las demás abren el diálogo. */
+export function useAcciones(alTerminar) {
+  const avisar = useAvisos();
+  const [dialogo, setDialogo] = useState(null);
+  const ejecutar = async (accion, reporte) => {
+    if (DIRECTAS.includes(accion)) {
+      try {
+        const r = await api.post(`/api/reportes/${reporte.id}/${accion}`, {});
+        avisar(`${reporte.codigo}: ${accion === 'tomar' ? 'ahora es suyo' : accion === 'iniciar' ? 'en proceso' : 'reanudado'}.`);
+        alTerminar?.(r);
+      } catch (e) { avisar(e.message, 'error'); }
+      return;
+    }
+    setDialogo({ accion, reporte });
+  };
+  const nodo = dialogo && <DialogoAccion {...dialogo} onCerrar={() => setDialogo(null)} onListo={(r) => { setDialogo(null); alTerminar?.(r); }} />;
+  return [ejecutar, nodo];
+}
+
+function Materiales({ lista, setLista }) {
+  const cambiar = (i, k, v) => setLista(lista.map((m, j) => (j === i ? { ...m, [k]: v } : m)));
+  return (
+    <div className="pila-chica">
+      {lista.map((m, i) => (
+        <div key={i} style={{ display: 'grid', gridTemplateColumns: '80px 1fr auto', gap: '.35rem', alignItems: 'center', paddingBottom: '.35rem', borderBottom: '1px dashed var(--linea)' }}>
+          <input className="entrada" style={{ gridColumn: '1 / -1' }} placeholder="Repuesto o material" value={m.descripcion} onChange={(e) => cambiar(i, 'descripcion', e.target.value)} aria-label="Material" />
+          <input className="entrada" type="number" inputMode="decimal" min="0" step="any" placeholder="Cant." value={m.cantidad} onChange={(e) => cambiar(i, 'cantidad', e.target.value)} aria-label="Cantidad" />
+          <input className="entrada" type="number" inputMode="numeric" min="0" step="any" placeholder="Valor c/u" value={m.valorUnitario} onChange={(e) => cambiar(i, 'valorUnitario', e.target.value)} aria-label="Valor unitario" />
+          <button className="btn btn-icono btn-fantasma" onClick={() => setLista(lista.filter((_, j) => j !== i))} aria-label="Quitar material"><Icon n="cerrar" /></button>
+        </div>
+      ))}
+      <button className="btn btn-chico" onClick={() => setLista([...lista, { descripcion: '', cantidad: 1, valorUnitario: '' }])}><Icon n="mas" t={16} />Agregar material</button>
+    </div>
+  );
+}
+export const totalMateriales = (l) => l.reduce((s, m) => s + (Number(m.cantidad) || 0) * (Number(m.valorUnitario) || 0), 0);
+export const materialesValidos = (l) => l.filter((m) => m.descripcion.trim() && Number(m.cantidad) > 0).map((m) => ({ descripcion: m.descripcion.trim(), cantidad: Number(m.cantidad), valorUnitario: Number(m.valorUnitario) || 0 }));
+
+/** Bloque de costos: materiales y contratista externo (en el cierre o después). */
+export function CamposCostos({ costos, setCostos }) {
+  return (
+    <div className="pila-chica">
+      <Materiales lista={costos.materiales} setLista={(materiales) => setCostos({ ...costos, materiales })} />
+      <div className="rejilla-campos" style={{ marginTop: '.5rem' }}>
+        <label className="campo"><span>Contratista externo</span><input className="entrada" value={costos.contratista} onChange={(e) => setCostos({ ...costos, contratista: e.target.value })} placeholder="Nombre (opcional)" /></label>
+        <label className="campo"><span>Valor del contratista</span><input className="entrada" type="number" inputMode="numeric" min="0" value={costos.costoContratista} onChange={(e) => setCostos({ ...costos, costoContratista: e.target.value })} placeholder="0" /></label>
+      </div>
+      <p className="peq suave">Total: <strong>{pesos(totalMateriales(costos.materiales) + (Number(costos.costoContratista) || 0))}</strong></p>
+    </div>
+  );
+}
+
+export function DialogoAccion({ accion, reporte, onCerrar, onListo }) {
+  const { usuario, catalogo } = useApp();
+  const avisar = useAvisos();
+  const [enviando, setEnviando] = useState(false);
+  const [responsables, setResponsables] = useState([]);
+  const [responsableId, setResponsableId] = useState(reporte.responsableId || '');
+  const [motivoTipo, setMotivoTipo] = useState('');
+  const [texto, setTexto] = useState('');
+  const [fotos, setFotos] = useState([]);
+  const [prio, setPrio] = useState(reporte.prioridad);
+  const [verCostos, setVerCostos] = useState(false);
+  const [costos, setCostos] = useState({ materiales: [], contratista: '', costoContratista: '' });
+  const [nombre, setNombre] = useState(() => leerLocal('logbook:nombre-reportante', ''));
+
+  useEffect(() => { if (accion === 'asignar') api.get(`/api/responsables?unidad=${reporte.unidadId}`).then(setResponsables).catch((e) => avisar(e.message, 'error')); }, [accion, reporte.unidadId, avisar]);
+
+  const pideNombre = usuario.compartido && ['verificar', 'reabrir'].includes(accion);
+  const listo = {
+    asignar: !!responsableId,
+    esperar: !!motivoTipo && (motivoTipo !== 'Otro' || texto.trim()),
+    terminar: texto.trim() && fotosListas(fotos),
+    reabrir: !!texto.trim(),
+    anular: !!texto.trim(),
+    prioridad: prio !== reporte.prioridad,
+    verificar: true,
+  }[accion] && (!pideNombre || nombre.trim());
+
+  const enviar = async () => {
+    setEnviando(true);
+    const cuerpo = {};
+    if (accion === 'asignar') cuerpo.responsableId = Number(responsableId);
+    if (accion === 'esperar') cuerpo.motivo = texto.trim() ? (motivoTipo === 'Otro' ? texto.trim() : `${motivoTipo}: ${texto.trim()}`) : motivoTipo;
+    if (accion === 'terminar') {
+      cuerpo.nota = texto.trim(); cuerpo.fotos = idsFotos(fotos);
+      if (verCostos) Object.assign(cuerpo, { materiales: materialesValidos(costos.materiales), contratista: costos.contratista.trim() || null, costoContratista: Number(costos.costoContratista) || 0 });
+    }
+    if (['reabrir'].includes(accion)) cuerpo.comentario = texto.trim();
+    if (accion === 'anular') cuerpo.motivo = texto.trim();
+    if (accion === 'prioridad') { cuerpo.prioridad = prio; if (texto.trim()) cuerpo.comentario = texto.trim(); }
+    if (pideNombre) { cuerpo.nombre = nombre.trim(); guardarLocal('logbook:nombre-reportante', nombre.trim()); }
+    try {
+      const r = await api.post(`/api/reportes/${reporte.id}/${accion}`, cuerpo);
+      avisar(`${reporte.codigo}: ${ACCIONES[accion].nombre.toLowerCase()} listo.`);
+      onListo(r);
+    } catch (e) { avisar(e.message, 'error'); setEnviando(false); }
+  };
+
+  const titulos = {
+    asignar: 'Asignar a', esperar: 'Poner en espera', terminar: 'Terminar trabajo', verificar: '¿Quedó bien arreglado?',
+    reabrir: 'Reabrir pendiente', anular: 'Anular pendiente', prioridad: 'Cambiar prioridad',
+  };
+  return (
+    <Modal titulo={titulos[accion]} descripcion={`${reporte.codigo} · ${reporte.titulo}`} onCerrar={onCerrar}
+      pie={<>
+        <button className="btn" onClick={onCerrar}>Cancelar</button>
+        <button className={`btn ${accion === 'anular' ? 'btn-peligro-solido' : 'btn-primario'}`} disabled={!listo || enviando} onClick={enviar}>
+          <Icon n={ICONO_ACCION[accion]} />{enviando ? 'Guardando…' : accion === 'verificar' ? 'Sí, quedó bien' : NOMBRE_BOTON[accion]}
+        </button>
+      </>}>
+      {accion === 'asignar' && (
+        <div className="pila-chica" role="radiogroup">
+          {!responsables.length && <p className="tenue">No hay operadores con acceso a esta unidad.</p>}
+          {responsables.map((p) => (
+            <label key={p.id} className="interruptor" style={{ padding: '.6rem .8rem' }}>
+              <span><strong>{p.nombre}</strong><span className="tenue peq" style={{ display: 'block' }}>{p.rol === 'jefe' ? 'Jefe de mantenimiento' : 'Operador'}</span></span>
+              <input type="radio" name="responsable" style={{ width: 22, height: 22, accentColor: 'var(--acento)' }} checked={String(responsableId) === String(p.id)} onChange={() => setResponsableId(p.id)} />
+            </label>
+          ))}
+        </div>
+      )}
+      {accion === 'esperar' && (
+        <>
+          <div className="chips envolver" style={{ flexWrap: 'wrap' }}>
+            {catalogo.motivosEspera.map((m) => <button key={m} className="chip" aria-pressed={motivoTipo === m} onClick={() => setMotivoTipo(m)}>{m}</button>)}
+          </div>
+          <label className="campo"><span>Detalle {motivoTipo === 'Otro' ? '' : '(opcional)'}</span>
+            <input className="entrada" value={texto} onChange={(e) => setTexto(e.target.value)} maxLength={250} placeholder="Ej.: pedir empaque de 1/2 pulgada" />
+          </label>
+          <p className="tenue peq">El tiempo en espera se muestra aparte, pero el semáforo sigue contando.</p>
+        </>
+      )}
+      {accion === 'terminar' && (
+        <>
+          <div><strong className="peq">Foto del trabajo terminado</strong><CampoFotos fotos={fotos} setFotos={setFotos} max={3} min={1} etiqueta="Tomar foto del arreglo" /></div>
+          <label className="campo"><span>¿Qué se hizo?</span>
+            <textarea className="entrada" rows={3} value={texto} onChange={(e) => setTexto(e.target.value)} maxLength={1000} placeholder="Ej.: cambié el empaque de la llave" />
+          </label>
+          {verCostos ? <CamposCostos costos={costos} setCostos={setCostos} /> : (
+            <button className="btn btn-fantasma btn-chico" onClick={() => setVerCostos(true)}><Icon n="dinero" t={16} />Agregar materiales o contratista (opcional)</button>
+          )}
+        </>
+      )}
+      {accion === 'verificar' && <p className="suave">Confirme que revisó el arreglo. Si no quedó bien, cancele y use «Reabrir».</p>}
+      {(accion === 'reabrir' || accion === 'anular') && (
+        <label className="campo"><span>{accion === 'reabrir' ? '¿Por qué se reabre?' : 'Motivo de la anulación'}</span>
+          <textarea className="entrada" rows={3} value={texto} onChange={(e) => setTexto(e.target.value)} maxLength={300}
+            placeholder={accion === 'reabrir' ? 'Ej.: sigue goteando' : 'Ej.: duplicado de ALD-0012'} />
+          {accion === 'reabrir' && <small>Vuelve al mismo responsable.</small>}
+        </label>
+      )}
+      {accion === 'prioridad' && (
+        <>
+          <div className="prioridades">
+            {catalogo.prioridades.map((p) => <button key={p.codigo} aria-pressed={prio === p.codigo} onClick={() => setPrio(p.codigo)} style={{ '--pc': p.color }}><strong>{p.nombre}</strong><small>{p.horasObjetivo} h</small></button>)}
+          </div>
+          <label className="campo"><span>Comentario (opcional)</span><input className="entrada" value={texto} onChange={(e) => setTexto(e.target.value)} maxLength={300} /></label>
+        </>
+      )}
+      {pideNombre && (
+        <label className="campo"><span>Su nombre</span><input className="entrada" value={nombre} onChange={(e) => setNombre(e.target.value)} maxLength={80} /><small>Este usuario es compartido.</small></label>
+      )}
+    </Modal>
+  );
+}
