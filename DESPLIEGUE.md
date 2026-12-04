@@ -7,7 +7,7 @@ internet ──► Cloudflare (HTTPS) ──► nginx del sistema (80/443)
                                       ├─► *.ocloudev.lat            catálogo (comodín)
                                       ├─► admin / jhscristoenmi     POS   (127.0.0.1:8081)
                                       ├─► alfil.ocloudev.lat        Alfil (127.0.0.1:8082)
-                                      └─► logbook.ocloudev.lat      Logbook (127.0.0.1:8083)  ← bloque propio, nombre explícito
+                                      └─► logbook.ocloudev.lat      Logbook (127.0.0.1:8083 o el siguiente libre)  ← bloque propio
 ```
 
 ## Primera vez (un solo comando)
@@ -21,11 +21,12 @@ Al terminar muestra la dirección, el usuario `gerencia` y su clave inicial (tam
 `instalar` hace todo esto:
 
 1. Crea `.env` con claves aleatorias (base de datos, clave inicial de gerencia) y las **claves VAPID** de los avisos push (con `openssl`). Si `.env` ya existe, no lo toca.
-2. Revisa que el puerto **8083** esté libre (8082 es de Alfil) y levanta los contenedores (`docker compose up -d --build`). La app escucha solo en `127.0.0.1:8083`.
+2. Instala el comando **`puertos`** (control de puertos de todo el servidor) y elige el puerto: el **8083** o, si otro proyecto lo tiene (escuchando, en un bloque de nginx o reservado), el siguiente libre. Lo guarda en `.env` y levanta los contenedores (`docker compose up -d --build`). La app escucha solo en `127.0.0.1`.
 3. Crea `/etc/nginx/sites-available/logbook` con `server_name logbook.ocloudev.lat` (explícito, **sin** `default_server`), lo enlaza en `sites-enabled`, corre `nginx -t` y **solo si dice «syntax is ok»** hace `systemctl reload nginx`. Si falla, deja todo como estaba y no recarga.
 4. El bloque de nginx lleva `proxy_set_header Host $host`, la IP real con `map $http_cf_connecting_ip`, `X-Forwarded-For` sobrescrito, `proxy_buffering off` (eventos en vivo) y `client_max_body_size 10m` (fotos).
 5. Si el POS o Alfil ya atienden HTTPS en el origen (tienen `ssl_certificate` en `ocloud-pos.conf` o `alfil.conf`), Logbook reutiliza ese certificado; si no, escucha en 80 y Cloudflare pone el HTTPS.
-6. Programa el **respaldo diario** a las 3:17 a. m. (`/etc/cron.d/logbook`), que conserva los últimos 14.
+6. Reserva su puerto en `/etc/ocloudev/puertos` y, la primera vez, también los de los proyectos ya montados (Alfil, POS, catálogo…), para que ningún instalador los tome aunque estén apagados. Al final muestra el mapa de puertos.
+7. Programa el **respaldo diario** a las 3:17 a. m. (`/etc/cron.d/logbook`), que conserva los últimos 14.
 
 Un solo nivel de subdominio: `logbook.ocloudev.lat` sí, `algo.logbook.ocloudev.lat` no (el certificado de Cloudflare no lo cubre; el script lo rechaza).
 
@@ -47,7 +48,23 @@ Hace `git pull` (con su usuario, no como root, para usar sus credenciales de Git
 | `sudo ./logbook.sh restaurar respaldos/logbook-….tar.gz` | Vuelve a un respaldo (pide escribir RESTAURAR y respalda antes) |
 | `sudo ./logbook.sh clave 1065000111` | Nueva clave aleatoria para un usuario (deberá cambiarla al entrar) |
 | `sudo ./logbook.sh consola` | Consola de PostgreSQL |
+| `sudo ./logbook.sh puertos` | Igual que `sudo puertos` (mapa y control de puertos del servidor) |
 | `sudo ./logbook.sh demo` | BORRA todo y carga datos ficticios (pide escribir BORRAR y respalda antes) |
+
+## Control de puertos (para todos los proyectos)
+
+`instalar` deja el comando `puertos` en el servidor:
+
+| Comando | Qué hace |
+|---|---|
+| `sudo puertos` | Mapa: qué escucha en cada puerto, de qué proyecto es, qué dominio de nginx llega ahí y alertas (⚠ abierto a internet, ✘ nginx manda a un puerto donde no responde nadie, ✘ reservado para otro) |
+| `sudo puertos quien 8083` | Detalle de un puerto: proceso, comando, carpeta desde donde corre, contenedor, bloque de nginx y reserva |
+| `sudo puertos libre` | Primer puerto libre desde el 8080 (nadie escucha, nginx no lo usa, no está reservado) |
+| `sudo puertos reservar 8090 miproyecto "nota"` | Anota un puerto a nombre de un proyecto |
+| `sudo puertos liberar 8090` | Quita la reserva |
+| `sudo puertos anotar` | Reserva de una vez lo que ya está montado |
+
+Las reservas quedan en `/etc/ocloudev/puertos` (un puerto por línea). Para un proyecto nuevo: `sudo puertos libre` → úselo en su `docker-compose.yml` como `127.0.0.1:PUERTO` → `sudo puertos reservar PUERTO nombre`.
 
 ## Lo que no se debe hacer
 
@@ -66,4 +83,4 @@ Hace `git pull` (con su usuario, no como root, para usar sus credenciales de Git
 
 ## En el PC (Windows con Git Bash, o Linux)
 
-Copie `.env.example` como `.env`, ponga `COOKIE_SEGURA=0` y `DETRAS_DE_PROXY=0`, y luego `docker compose up -d --build`. Abra http://localhost:8083.
+Copie `.env.example` como `.env`, ponga `COOKIE_SEGURA=0` y `DETRAS_DE_PROXY=0`, y luego `docker compose up -d --build`. Abra http://localhost:8083 (o el `PUERTO` que haya puesto).

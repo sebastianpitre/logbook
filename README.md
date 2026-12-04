@@ -14,6 +14,8 @@ git clone https://github.com/sebastianpitre/logbook.git ~/logbook && cd ~/logboo
 
 Después, para actualizar: `cd ~/logbook && sudo ./logbook.sh actualizar`.
 
+`instalar` también deja el comando **`sudo puertos`**: el mapa de puertos de todo el servidor (qué proyecto usa cada uno, qué dominio llega ahí y alertas) y las reservas para que los proyectos no se pisen.
+
 ## Qué hace
 
 | Pantalla | Para qué sirve |
@@ -89,6 +91,7 @@ Muy urgente 4 h · Urgente 24 h · Normal 72 h · Puede esperar 15 días (config
 19. **Lista de chequeo**: la foto de cada ítem malo es opcional (para que la revisión sea rápida). Un ítem que ya tiene un pendiente abierto de una revisión anterior no crea otro: la nueva foto o nota se agrega como comentario.
 20. **Sin señal**: la fecha del reporte es la de llegada al servidor (así lo pide el documento); la hora en que se tomó queda aparte como «Capturado sin señal». El envío automático funciona con la app abierta (al abrirla, al volver la señal y cada 30 s); iPhone no permite sincronizar en segundo plano.
 21. **Equipos**: los puede ver el operador y el administrador; los crean y editan el jefe y gerencia. Dar de baja un equipo conserva su hoja de vida.
+22. **Puerto**: el documento pedía 127.0.0.1:8083, pero en el servidor ese puerto ya lo tenía otro proyecto. `instalar` usa el 8083 si está libre y, si no, el siguiente libre (respetando lo que escucha, lo que nginx usa y lo reservado), y lo deja anotado. El nginx de Logbook apunta siempre al puerto elegido.
 
 ## Desarrollo
 
@@ -139,5 +142,6 @@ server/src/
   tareas.js     tareas programadas cada minuto
   demo.js       datos de prueba ficticios
 web/src/        React 18 + Vite (PWA)
-logbook.sh      instalar, actualizar, respaldo, restaurar, estado, logs
+logbook.sh      instalar, actualizar, respaldo, restaurar, estado, logs, puertos
+herramientas/puertos.sh  control de puertos del servidor (se instala como «puertos»)
 ```

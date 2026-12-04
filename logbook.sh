@@ -6,6 +6,7 @@
 #   sudo ./logbook.sh actualizar          git pull + respaldo + reconstruir (las tablas nuevas se crean solas, sin perder datos)
 #   sudo ./logbook.sh respaldo            base de datos + fotos en respaldos/ (se guardan los 14 más recientes)
 #   sudo ./logbook.sh restaurar <archivo> vuelve a un respaldo (pide confirmación y respalda antes)
+#   sudo ./logbook.sh puertos [...]      control de puertos del servidor (también queda como comando «puertos»)
 #   sudo ./logbook.sh estado | logs | clave <cédula> | consola | demo
 set -euo pipefail
 
@@ -13,7 +14,8 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$DIR"
 DOMINIO="${DOMINIO:-ocloudev.lat}"
 NOMBRE="${LOGBOOK_DOMINIO:-logbook.$DOMINIO}"
-PUERTO_FIJO=8083
+PUERTO_PREFERIDO=8083   # si está ocupado se toma el siguiente libre (ver herramientas/puertos.sh)
+PUERTOS="$DIR/herramientas/puertos.sh"
 NGINX_CONF="/etc/nginx/sites-available/logbook"
 NGINX_ENLACE="/etc/nginx/sites-enabled/logbook"
 CRON="/etc/cron.d/logbook"
@@ -26,7 +28,8 @@ error() { printf '\033[31m✘ %s\033[0m\n' "$*" >&2; exit 1; }
 paso()  { printf '\n\033[1m%s\033[0m\n' "$*"; }
 
 valor_env() { grep -E "^$1=" .env 2>/dev/null | tail -1 | cut -d= -f2-; }
-puerto()    { local p; p="$(valor_env PUERTO)"; echo "${p:-$PUERTO_FIJO}"; }
+puerto()    { local p; p="$(valor_env PUERTO)"; echo "${p:-$PUERTO_PREFERIDO}"; }
+puertos_()  { bash "$PUERTOS" "$@"; }
 aleatorio() { tr -dc 'A-Za-z0-9' </dev/urandom | head -c "${1:-24}" || true; }
 b64url()    { base64 -w0 | tr '+/' '-_' | tr -d '='; }
 # git con el usuario dueño de la carpeta (no como root): evita el error «dubious ownership» y usa sus credenciales de GitHub
@@ -59,6 +62,7 @@ crear_env() {
   paso "Creando .env con claves aleatorias"
   local VAPID_PRIVADA="" VAPID_PUBLICA=""
   generar_vapid || { aviso "No se pudieron generar las claves VAPID con openssl: la app las generará al arrancar."; VAPID_PRIVADA=""; VAPID_PUBLICA=""; }
+  local p; p="$(puertos_ libre "$PUERTO_PREFERIDO" 8199 logbook "$NGINX_CONF")" || error "No hay puertos libres entre $PUERTO_PREFERIDO y 8199. Revise: sudo puertos"
   umask 077
   cat > .env <<EOF
 DB_CLAVE=$(aleatorio 32)
@@ -66,19 +70,29 @@ ADMIN_USUARIO=gerencia
 ADMIN_CLAVE=$(aleatorio 12)
 COOKIE_SEGURA=1
 DETRAS_DE_PROXY=1
-PUERTO=$PUERTO_FIJO
+PUERTO=$p
 VAPID_PUBLICA=$VAPID_PUBLICA
 VAPID_PRIVADA=$VAPID_PRIVADA
 VAPID_CONTACTO=https://$NOMBRE
 EOF
-  ok ".env creado. No lo suba a GitHub (ya está en .gitignore)."
+  ok ".env creado (puerto $p). No lo suba a GitHub (ya está en .gitignore)."
 }
 
-revisar_puerto() {
-  local p; p="$(puerto)"
-  if ss -ltnH "sport = :$p" 2>/dev/null | grep -q . && ! app_corriendo; then
-    error "El puerto $p ya está ocupado por otro programa. Logbook usa 127.0.0.1:$p (8082 es de Alfil)."
+# Puerto de Logbook: si el del .env lo tiene otro proyecto (escuchando, en nginx o reservado), se toma el siguiente libre.
+elegir_puerto() {
+  local p razon nuevo
+  p="$(puerto)"
+  app_corriendo && return 0   # ya está corriendo en su puerto
+  if razon="$(puertos_ ocupado "$p" logbook "$NGINX_CONF")"; then
+    nuevo="$(puertos_ libre "$PUERTO_PREFERIDO" 8199 logbook "$NGINX_CONF")" || error "No hay puertos libres entre $PUERTO_PREFERIDO y 8199. Revise: sudo puertos"
+    aviso "El puerto $p está ocupado ($razon). Logbook usará el $nuevo."
+    sed -i "s/^PUERTO=.*/PUERTO=$nuevo/" .env
   fi
+  ok "Logbook escuchará en 127.0.0.1:$(puerto)"
+}
+
+instalar_puertos() {
+  install -m 755 "$PUERTOS" /usr/local/bin/puertos 2>/dev/null && ok "Comando «puertos» disponible en todo el servidor (sudo puertos)." || aviso "No se pudo instalar el comando «puertos»; use: sudo ./logbook.sh puertos"
 }
 
 esperar_salud() {
@@ -199,14 +213,22 @@ instalar() {
   requiere_root instalar
   requiere_docker
   validar_nombre
+  local primera_reserva=0; [[ -f /etc/ocloudev/puertos ]] || primera_reserva=1
+  paso "Puertos"
+  instalar_puertos
   crear_env
-  revisar_puerto
+  elegir_puerto
   paso "Construyendo y levantando (la primera vez tarda unos minutos)"
   "${COMPOSE[@]}" up -d --build
   esperar_salud
   publicar_nginx
+  puertos_ reservar --reemplazar "$(puerto)" logbook "https://$NOMBRE" >/dev/null
+  # La primera vez se anotan también los puertos de los demás proyectos ya montados (Alfil, POS, catálogo…)
+  (( primera_reserva )) && puertos_ anotar >/dev/null && ok "Puertos de los proyectos ya montados reservados en /etc/ocloudev/puertos."
   mkdir -p respaldos
   programar_respaldo
+  paso "Mapa de puertos"
+  puertos_ || true
   paso "Listo"
   echo "  Dirección:  https://$NOMBRE"
   echo "  Usuario:    $(valor_env ADMIN_USUARIO)"
@@ -227,6 +249,8 @@ actualizar() {
   "${COMPOSE[@]}" up -d --build
   esperar_salud
   [[ -f "$CRON" ]] || programar_respaldo
+  instalar_puertos >/dev/null
+  puertos_ reservar --reemplazar "$(puerto)" logbook "https://$NOMBRE" >/dev/null || true
   docker image prune -f >/dev/null 2>&1 || true
   ok "Actualizado a: $(git_ log -1 --format='%h %s')"
 }
@@ -236,6 +260,7 @@ estado() {
   "${COMPOSE[@]}" ps
   local p; p="$(puerto)"
   if curl -fsS "http://127.0.0.1:$p/api/salud" >/dev/null 2>&1; then ok "Responde en 127.0.0.1:$p"; else aviso "No responde en 127.0.0.1:$p"; fi
+  echo "Mapa de todos los puertos del servidor: sudo puertos"
   [[ -f "$NGINX_CONF" ]] && echo "Publicado en: https://$(grep -m1 -oP 'server_name\s+\K[^;]+' "$NGINX_CONF")"
   echo "Versión: $(git_ log -1 --format='%h %s (%cr)')"
   echo "Respaldos: $(ls respaldos/logbook-*.tar.gz 2>/dev/null | wc -l) (último: $(ls -1t respaldos/logbook-*.tar.gz 2>/dev/null | head -1 || echo ninguno))"
@@ -290,10 +315,11 @@ case "${1:-}" in
   restaurar)  shift; restaurar "$@" ;;
   estado)     estado ;;
   logs)       requiere_docker; "${COMPOSE[@]}" logs -f --tail=200 app ;;
+  puertos)    shift; puertos_ "$@" ;;
   clave)      shift; clave "$@" ;;
   consola)    requiere_docker; "${COMPOSE[@]}" exec db psql -U logbook logbook ;;
   demo)       demo ;;
   *)
-    sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
     exit 1 ;;
 esac

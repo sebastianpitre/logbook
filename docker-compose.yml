@@ -1,4 +1,5 @@
-# Logbook: base de datos + aplicación. La aplicación solo escucha en 127.0.0.1:8083 (8082 es de Alfil):
+# Logbook: base de datos + aplicación. La aplicación solo escucha en 127.0.0.1, en el puerto PUERTO del .env
+# (8083 o el siguiente libre: lo elige logbook.sh instalar con el control de puertos):
 # el nginx del servidor es la única puerta de entrada. NUNCA use "docker compose down -v": borra la base de datos y las fotos.
 name: logbook
 
