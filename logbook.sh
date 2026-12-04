@@ -29,6 +29,11 @@ valor_env() { grep -E "^$1=" .env 2>/dev/null | tail -1 | cut -d= -f2-; }
 puerto()    { local p; p="$(valor_env PUERTO)"; echo "${p:-$PUERTO_FIJO}"; }
 aleatorio() { tr -dc 'A-Za-z0-9' </dev/urandom | head -c "${1:-24}" || true; }
 b64url()    { base64 -w0 | tr '+/' '-_' | tr -d '='; }
+# git con el usuario dueño de la carpeta (no como root): evita el error «dubious ownership» y usa sus credenciales de GitHub
+git_() {
+  local duenio; duenio="$(stat -c %U "$DIR")"
+  if [[ $EUID -eq 0 && "$duenio" != root ]] && command -v sudo >/dev/null; then sudo -u "$duenio" -H git -C "$DIR" "$@"; else git -C "$DIR" "$@"; fi
+}
 
 requiere_root()   { [[ $EUID -eq 0 ]] || error "Ejecute con sudo: sudo ./logbook.sh $*"; }
 requiere_docker() {
@@ -215,7 +220,7 @@ actualizar() {
   requiere_docker
   [[ -f .env ]] || error "No hay .env. Use primero: sudo ./logbook.sh instalar"
   paso "Trayendo cambios de GitHub"
-  git pull --ff-only
+  git_ pull --ff-only
   paso "Respaldo antes de actualizar"
   respaldo
   paso "Reconstruyendo (las tablas nuevas se crean solas al arrancar)"
@@ -223,7 +228,7 @@ actualizar() {
   esperar_salud
   [[ -f "$CRON" ]] || programar_respaldo
   docker image prune -f >/dev/null 2>&1 || true
-  ok "Actualizado a: $(git log -1 --format='%h %s')"
+  ok "Actualizado a: $(git_ log -1 --format='%h %s')"
 }
 
 estado() {
@@ -232,7 +237,7 @@ estado() {
   local p; p="$(puerto)"
   if curl -fsS "http://127.0.0.1:$p/api/salud" >/dev/null 2>&1; then ok "Responde en 127.0.0.1:$p"; else aviso "No responde en 127.0.0.1:$p"; fi
   [[ -f "$NGINX_CONF" ]] && echo "Publicado en: https://$(grep -m1 -oP 'server_name\s+\K[^;]+' "$NGINX_CONF")"
-  echo "Versión: $(git log -1 --format='%h %s (%cr)')"
+  echo "Versión: $(git_ log -1 --format='%h %s (%cr)')"
   echo "Respaldos: $(ls respaldos/logbook-*.tar.gz 2>/dev/null | wc -l) (último: $(ls -1t respaldos/logbook-*.tar.gz 2>/dev/null | head -1 || echo ninguno))"
   [[ -f "$CRON" ]] && echo "Respaldo diario: programado" || aviso "Respaldo diario: no programado (sudo ./logbook.sh instalar)"
 }

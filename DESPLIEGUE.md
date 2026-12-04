@@ -35,7 +35,7 @@ Un solo nivel de subdominio: `logbook.ocloudev.lat` sí, `algo.logbook.ocloudev.
 cd ~/logbook && sudo ./logbook.sh actualizar
 ```
 
-Hace `git pull`, un respaldo, reconstruye y espera a que responda. Las tablas y columnas nuevas se crean solas al arrancar (migraciones idempotentes en `server/src/db.js`): **no se pierden datos**.
+Hace `git pull` (con su usuario, no como root, para usar sus credenciales de GitHub), un respaldo, reconstruye y espera a que responda. Las tablas y columnas nuevas se crean solas al arrancar (migraciones idempotentes en `server/src/db.js`): **no se pierden datos**.
 
 ## Otros comandos
 
