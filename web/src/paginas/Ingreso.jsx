@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Navigate, useNavigate } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api.js';
 import { useApp } from '../estado.jsx';
 import { Logo } from '../Marco.jsx';
@@ -7,10 +7,12 @@ import { Logo } from '../Marco.jsx';
 export default function Ingreso() {
   const { usuario, cargarSesion } = useApp();
   const nav = useNavigate();
+  const loc = useLocation();
+  const volver = typeof loc.state?.volver === 'string' && loc.state.volver.startsWith('/') && !loc.state.volver.startsWith('//') ? loc.state.volver : '/';
   const [datos, setDatos] = useState({ usuario: '', clave: '' });
   const [error, setError] = useState('');
   const [enviando, setEnviando] = useState(false);
-  if (usuario && !usuario.sinConexion) return <Navigate to="/" replace />;
+  if (usuario && !usuario.sinConexion) return <Navigate to={volver} replace />;
 
   const enviar = async (e) => {
     e.preventDefault();
@@ -18,7 +20,7 @@ export default function Ingreso() {
     try {
       await api.post('/api/auth/login', datos);
       await cargarSesion();
-      nav('/');
+      nav(volver, { replace: true });
     } catch (err) { setError(err.message); } finally { setEnviando(false); }
   };
 

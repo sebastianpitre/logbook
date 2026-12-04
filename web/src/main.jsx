@@ -1,6 +1,6 @@
 import { StrictMode, Suspense, lazy } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import './styles.css';
 import { ProveedorApp, useApp, temaInicial } from './estado.jsx';
 import { ProveedorAvisos, Cargando } from './ui/componentes.jsx';
@@ -22,14 +22,20 @@ const Informes = lazy(() => import('./paginas/Informes.jsx'));
 const ImprimirInforme = lazy(() => import('./paginas/ImprimirInforme.jsx'));
 const ImprimirLista = lazy(() => import('./paginas/ImprimirLista.jsx'));
 const Auditoria = lazy(() => import('./paginas/Auditoria.jsx'));
+const CodigosQR = lazy(() => import('./paginas/CodigosQR.jsx'));
+const Preventivo = lazy(() => import('./paginas/Preventivo.jsx'));
+const Equipos = lazy(() => import('./paginas/Equipos.jsx'));
+const Chequeo = lazy(() => import('./paginas/Chequeo.jsx'));
 
 document.documentElement.dataset.tema = temaInicial();
 registrarServicio();
 
 function Protegida({ children }) {
   const { usuario } = useApp();
+  const loc = useLocation();
   if (usuario === undefined) return <Cargando />;
-  if (!usuario) return <Navigate to="/ingresar" replace />;
+  // Después de ingresar vuelve a donde iba (por ejemplo, el formulario abierto desde un código QR)
+  if (!usuario) return <Navigate to="/ingresar" replace state={{ volver: loc.pathname + loc.search }} />;
   if (usuario.debeCambiar) return <CambiarClave obligatorio />;
   return children;
 }
@@ -41,6 +47,7 @@ function App() {
         <Route path="/ingresar" element={<Ingreso />} />
         <Route path="/imprimir/informe" element={<Protegida><ImprimirInforme /></Protegida>} />
         <Route path="/imprimir/lista" element={<Protegida><ImprimirLista /></Protegida>} />
+        <Route path="/qr" element={<Protegida><CodigosQR /></Protegida>} />
         <Route element={<Protegida><Marco /></Protegida>}>
           <Route index element={<Tablero />} />
           <Route path="reportar" element={<Reportar />} />
@@ -51,6 +58,9 @@ function App() {
           <Route path="notificaciones" element={<Notificaciones />} />
           <Route path="informes" element={<Informes />} />
           <Route path="auditoria" element={<Auditoria />} />
+          <Route path="preventivo" element={<Preventivo />} />
+          <Route path="equipos/:id?" element={<Equipos />} />
+          <Route path="chequeo" element={<Chequeo />} />
           <Route path="configuracion/:seccion?" element={<Configuracion />} />
           <Route path="ayuda" element={<Ayuda />} />
           <Route path="*" element={<Navigate to="/" replace />} />

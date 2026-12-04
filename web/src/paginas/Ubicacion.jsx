@@ -27,6 +27,7 @@ export default function Ubicacion() {
   return (
     <>
       <Cabecera titulo={nombre} sub={`${u.unidad}${u.tipo ? ` · ${u.tipo}` : ''}`} volver="/">
+        <Link to={`/chequeo?ubicacion=${u.id}`} className="btn" title="Lista de chequeo"><Icon n="lista" /><span className="solo-escritorio">Revisar</span></Link>
         <Link to={`/reportar?ubicacion=${u.id}`} className="btn btn-primario"><Icon n="camara" /><span className="solo-escritorio">Reportar aquí</span></Link>
       </Cabecera>
       <div className="contenido">

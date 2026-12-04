@@ -15,6 +15,7 @@ import { crearEventos } from './eventos.js';
 import { crearNotificador, prepararVapid, rutasNotificaciones } from './notificaciones.js';
 import { crearTareas } from './tareas.js';
 import { rutasInformes } from './informes.js';
+import { rutasExtras, generarPreventivos, sembrarChequeo } from './extras.js';
 import { veUnidad } from './logic/permisos.js';
 import { CATEGORIAS_INICIALES, PRIORIDADES_INICIALES, AJUSTES_POR_DEFECTO } from './logic/constantes.js';
 
@@ -27,6 +28,7 @@ export async function sembrar(db, log, { usuario, clave }) {
   const { rows: [c] } = await db.query('select count(*)::int as n from categorias');
   if (!c.n) for (const [i, x] of CATEGORIAS_INICIALES.entries()) await db.query('insert into categorias (nombre, icono, orden) values ($1, $2, $3)', [x.nombre, x.icono, i + 1]);
   await db.query(`insert into ajustes (clave, valor) values ('general', $1) on conflict (clave) do nothing`, [JSON.stringify(AJUSTES_POR_DEFECTO)]);
+  await sembrarChequeo(db);
   const { rows: [u] } = await db.query('select count(*)::int as n from usuarios');
   if (!u.n) {
     const clave0 = clave || Math.random().toString(36).slice(2, 12);
@@ -91,6 +93,7 @@ export async function crearApp({
   rutasReportes(app, { db, eventos, notificar });
   rutasNotificaciones(app, { db, vapid: claves });
   rutasInformes(app, { db });
+  rutasExtras(app, { db, eventos, notificar });
 
   // Eventos en vivo: cada quien recibe solo lo de sus unidades y sus propias notificaciones
   app.get('/api/eventos', (req, reply) => {
@@ -98,7 +101,8 @@ export async function crearApp({
     eventos.abrir(req, reply, (e) => (e.tipo === 'notificacion' ? e.usuarioId === u.id : e.unidadId == null || veUnidad(u, e.unidadId)));
   });
 
-  const programadas = crearTareas({ db, eventos, notificar, log: app.log, dirFotos });
+  const programadas = crearTareas({ db, eventos, notificar, log: app.log, dirFotos,
+    extras: [async () => ({ preventivos: (await generarPreventivos(db, { eventos, notificar })).length })] });
   app.decorate('tareas', programadas);
   if (tareas) programadas.iniciar();
   app.addHook('onClose', async () => { programadas.detener(); await db.end(); });

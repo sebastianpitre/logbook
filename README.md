@@ -26,6 +26,12 @@ Después, para actualizar: `cd ~/logbook && sudo ./logbook.sh actualizar`.
 | **Fuera de servicio** | Habitaciones bloqueadas en vivo, con el tiempo que llevan así. |
 | **Avisos** | Campanita con las mismas notificaciones del push (en iPhone el push solo llega con la app agregada a la pantalla de inicio; la Ayuda lo explica). |
 | **Informes** | Abiertos, vencidos, cerrados del mes, tiempo de solución y % de cumplimiento; reportados vs. cerrados por día, semana o mes; tiempos de respuesta, solución y total (promedio y mediana); cumplimiento por prioridad; antigüedad; retrabajo; habitaciones fuera de servicio y horas bloqueadas; top 10 de ubicaciones y categorías; desempeño por operador; costos. Filtros por fechas, unidad, categoría, prioridad y operador. Exporta a **Excel** y **PDF** (página de impresión preparada). |
+| **Códigos QR** | Una hoja imprimible con el QR de cada habitación y área. Al escanearlo se abre «Reportar daño» con la ubicación ya elegida (si no hay sesión, pide ingresar y vuelve al formulario). |
+| **Preventivo** | Tareas que se repiten (filtros de aires cada mes, jacuzzis, motobombas, calentadores, extintores): el sistema crea el pendiente en la fecha, asignado si tiene responsable. |
+| **Equipos** | Hoja de vida de aires, TV, motobombas, calentadores y jacuzzis: marca, modelo, serie, compra, garantía, arreglos, costos y mantenimiento programado. |
+| **Lista de chequeo** | Revisión de una habitación ítem por ítem (bien, malo, no aplica). Cada ítem malo crea un pendiente con su categoría y prioridad; si ya había uno abierto igual, no lo repite. |
+| **Materiales y costos** | Repuestos (cantidad y valor) y contratista externo al terminar o después; suman en el detalle, en la hoja de vida del equipo y en los informes por unidad, habitación y categoría. |
+| **Sin señal** | Si no hay internet, el reporte y sus fotos se guardan en el celular y se envían solos al volver la señal. La app abre aunque no haya conexión. |
 | **Auditoría** | Ingresos (y los intentos fallidos) y cambios de configuración y usuarios. Solo gerencia. |
 | **Configuración** | Mi cuenta, unidades, habitaciones y áreas (se agregan por rangos: 101-120), usuarios, categorías, tiempos objetivo e importación desde Excel. |
 | **Ayuda** | Manual corto para cada rol. |
@@ -79,6 +85,10 @@ Muy urgente 4 h · Urgente 24 h · Normal 72 h · Puede esperar 15 días (config
 15. Recepción compartida: el nombre de quien reporta se recuerda en ese celular para no escribirlo cada vez.
 16. Gráficas propias en SVG/HTML (sin librerías). Los dos colores de las series (azul y naranja) están validados para daltonismo en tema claro y oscuro; toda gráfica tiene leyenda y la de líneas tiene vista de tabla.
 17. Informes: «cerrados» son los verificados; el cumplimiento cuenta lo terminado dentro del tiempo objetivo de su prioridad; el retrabajo es el % de pendientes terminados que se reabrieron al menos una vez. El administrador solo ve su motel.
+18. **Preventivo**: las tareas se revisan cada minuto; si el servidor estuvo apagado varios periodos, se crea un solo pendiente y la próxima fecha salta a la siguiente futura. «Crear ahora» no cambia la programación.
+19. **Lista de chequeo**: la foto de cada ítem malo es opcional (para que la revisión sea rápida). Un ítem que ya tiene un pendiente abierto de una revisión anterior no crea otro: la nueva foto o nota se agrega como comentario.
+20. **Sin señal**: la fecha del reporte es la de llegada al servidor (así lo pide el documento); la hora en que se tomó queda aparte como «Capturado sin señal». El envío automático funciona con la app abierta (al abrirla, al volver la señal y cada 30 s); iPhone no permite sincronizar en segundo plano.
+21. **Equipos**: los puede ver el operador y el administrador; los crean y editan el jefe y gerencia. Dar de baja un equipo conserva su hoja de vida.
 
 ## Desarrollo
 
@@ -124,6 +134,7 @@ server/src/
   fotos.js      subida y entrega de fotos (solo con permiso)
   notificaciones.js  campanita y push (VAPID)
   informes.js   indicadores de gestión (los calcula logic/indicadores.js)
+  extras.js     mantenimiento preventivo, equipos y lista de chequeo
   auditoria.js  bitácora de ingresos y cambios
   tareas.js     tareas programadas cada minuto
   demo.js       datos de prueba ficticios

@@ -49,6 +49,13 @@ export default function Reportar() {
   const [enviando, setEnviando] = useState(false);
 
   useEffect(() => { if (!unidadId && unidades.length === 1) setUnidadId(unidades[0].id); }, [unidades, unidadId]);
+  // Desde un código QR: cuando llega el catálogo se elige la ubicación (una sola vez)
+  const [qrAplicado, setQrAplicado] = useState(!!ubQr);
+  useEffect(() => {
+    if (qrAplicado || !desdeQr) return;
+    const u = catalogo.ubicaciones.find((x) => x.id === desdeQr && x.activa);
+    if (u) { setUnidadId(u.unidadId); setUbicacionId(u.id); setQrAplicado(true); }
+  }, [catalogo, desdeQr, qrAplicado]);
   const ubicacion = catalogo.ubicaciones.find((u) => u.id === ubicacionId) || null;
   const lista = useMemo(() => catalogo.ubicaciones.filter((u) => u.activa && u.unidadId === unidadId && (!buscar || normalizar(u.nombre).includes(normalizar(buscar)))), [catalogo, unidadId, buscar]);
   const habitaciones = lista.filter((u) => u.clase === 'habitacion');
@@ -61,6 +68,7 @@ export default function Reportar() {
     setAbiertos([]); setEquipos([]); setEquipoId(null);
     if (!ubicacionId || !navigator.onLine) return;
     api.get(`/api/ubicaciones/${ubicacionId}/abiertos`).then(setAbiertos).catch(() => {});
+    api.get(`/api/equipos?ubicacion=${ubicacionId}`).then(setEquipos).catch(() => {});
   }, [ubicacionId]);
   useEffect(() => { if (ubicacion?.clase !== 'habitacion') setFuera(false); }, [ubicacion]);
 

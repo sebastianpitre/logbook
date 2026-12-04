@@ -20,6 +20,7 @@ const SECCIONES = [
   { k: 'usuarios', t: 'Usuarios', permiso: 'usuarios' },
   { k: 'categorias', t: 'Categorías', permiso: 'catalogos' },
   { k: 'tiempos', t: 'Tiempos objetivo', permiso: 'catalogos' },
+  { k: 'chequeo', t: 'Lista de chequeo', permiso: 'editarChequeo' },
   { k: 'importar', t: 'Importar Excel', permiso: 'catalogos' },
 ];
 
@@ -29,7 +30,7 @@ export default function Configuracion() {
   const visibles = SECCIONES.filter((s) => !s.permiso || puede(s.permiso));
   const actual = visibles.find((s) => s.k === seccion);
   if (!actual) return <Navigate to="/configuracion" replace />;
-  const C = { cuenta: Cuenta, unidades: Unidades, ubicaciones: Ubicaciones, usuarios: Usuarios, categorias: Categorias, tiempos: Tiempos, importar: Importar }[actual.k];
+  const C = { cuenta: Cuenta, unidades: Unidades, ubicaciones: Ubicaciones, usuarios: Usuarios, categorias: Categorias, tiempos: Tiempos, chequeo: ItemsChequeo, importar: Importar }[actual.k];
   return (
     <>
       <Cabecera titulo="Configuración" sub={actual.t} />
@@ -198,6 +199,49 @@ function Tiempos() {
         </label>
         <div><button className="btn btn-primario" onClick={guardar}>Guardar tiempos</button></div>
       </div>
+    </section>
+  );
+}
+
+function ItemsChequeo() {
+  const { catalogo } = useApp();
+  const avisar = useAvisos();
+  const [items, setItems] = useState(null);
+  const [editar, setEditar] = useState(null);
+  const cargar = () => api.get('/api/chequeo/items').then(setItems).catch((e) => avisar(e.message, 'error'));
+  useEffect(() => { cargar(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const guardar = async (d) => {
+    const cuerpo = { nombre: d.nombre.trim(), categoriaId: Number(d.categoriaId), prioridad: d.prioridad, clase: d.clase };
+    try {
+      if (d.id) await api.put(`/api/chequeo/items/${d.id}`, { ...cuerpo, activo: d.activo }); else await api.post('/api/chequeo/items', cuerpo);
+      setEditar(null); cargar(); avisar('Ítem guardado.');
+    } catch (e) { avisar(e.message, 'error'); }
+  };
+  return (
+    <section className="panel">
+      <div className="panel-cab"><div><h2>Lista de chequeo</h2><p>Lo que se revisa en cada habitación. Cada ítem malo crea un pendiente con esta categoría y prioridad.</p></div>
+        <button className="btn btn-primario" onClick={() => setEditar({ nombre: '', categoriaId: catalogo.categorias[0]?.id, prioridad: 'normal', clase: 'habitacion', activo: true })}><Icon n="mas" />Nuevo ítem</button></div>
+      {!items ? <Cargando /> : (
+        <ul className="lista-simple panel-cuerpo">
+          {items.map((i) => (
+            <li key={i.id} className={i.activo ? '' : 'inactivo'}><Icon n="check" /><span className="crece"><strong>{i.nombre}</strong>
+              <span className="tenue peq" style={{ display: 'block' }}>{i.categoria} · {catalogo.prioridades.find((p) => p.codigo === i.prioridad)?.nombre} · {{ habitacion: 'Habitaciones', area: 'Áreas', ambas: 'Habitaciones y áreas' }[i.clase]}</span></span>
+              <button className="btn btn-chico btn-icono" onClick={() => setEditar({ ...i })} aria-label={`Editar ${i.nombre}`}><Icon n="editar" t={15} /></button></li>
+          ))}
+        </ul>
+      )}
+      {editar && (
+        <Modal titulo={editar.id ? 'Editar ítem' : 'Nuevo ítem'} onCerrar={() => setEditar(null)}
+          pie={<><button className="btn" onClick={() => setEditar(null)}>Cancelar</button><button className="btn btn-primario" disabled={editar.nombre.trim().length < 2} onClick={() => guardar(editar)}>Guardar</button></>}>
+          <label className="campo"><span>Qué se revisa</span><input className="entrada" value={editar.nombre} onChange={(e) => setEditar({ ...editar, nombre: e.target.value })} maxLength={80} /></label>
+          <div className="rejilla-campos">
+            <label className="campo"><span>Categoría</span><select className="entrada" value={editar.categoriaId} onChange={(e) => setEditar({ ...editar, categoriaId: e.target.value })}>{catalogo.categorias.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}</select></label>
+            <label className="campo"><span>Prioridad si está malo</span><select className="entrada" value={editar.prioridad} onChange={(e) => setEditar({ ...editar, prioridad: e.target.value })}>{catalogo.prioridades.map((p) => <option key={p.codigo} value={p.codigo}>{p.nombre}</option>)}</select></label>
+            <label className="campo"><span>Aplica a</span><select className="entrada" value={editar.clase} onChange={(e) => setEditar({ ...editar, clase: e.target.value })}><option value="habitacion">Habitaciones</option><option value="area">Áreas</option><option value="ambas">Ambas</option></select></label>
+          </div>
+          {editar.id && <label className="casilla-check"><input type="checkbox" checked={editar.activo} onChange={(e) => setEditar({ ...editar, activo: e.target.checked })} />Activo</label>}
+        </Modal>
+      )}
     </section>
   );
 }

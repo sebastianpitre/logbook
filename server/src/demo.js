@@ -10,6 +10,8 @@ import { hashClave } from './auth.js';
 import { sembrar } from './app.js';
 import { crearReporte } from './reportes.js';
 import { AREAS_INICIALES, PENDIENTES } from './logic/constantes.js';
+import { hoyBogota, sumarDias } from './logic/fechas.js';
+import { sembrarChequeo } from './extras.js';
 
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
 const CLAVE_DEMO = 'Demo2026';
@@ -150,6 +152,7 @@ export async function cargarDemo({ databaseUrl, dirFotos, admin = {}, log = cons
       reportes, preventivos, equipos, auditoria, sesiones, usuario_unidades, usuarios, ubicaciones, unidades, categorias, prioridades, ajustes restart identity cascade`);
     fs.rmSync(path.join(dirFotos, 'demo'), { recursive: true, force: true });
     await sembrar(db, { warn: (m) => log.log(m) }, admin);
+    await sembrarChequeo(db);
     const ahora = Date.now();
     await tx(db, async (c) => {
       // ---- Unidades, habitaciones y áreas
@@ -237,7 +240,7 @@ export async function cargarDemo({ databaseUrl, dirFotos, admin = {}, log = cons
       await c.query(`insert into auditoria (usuario_id, accion, detalle) values ($1, 'importacion', '{"demo": true}')`, [U.gerente.id]);
       return null;
     });
-    await cargarExtrasDemo(db, ahora);
+    await cargarExtrasDemo(db);
     const { rows: [n] } = await db.query('select count(*)::int as n from reportes');
     return { reportes: n.n, clave: CLAVE_DEMO };
   } finally {
@@ -246,8 +249,48 @@ export async function cargarDemo({ databaseUrl, dirFotos, admin = {}, log = cons
 }
 
 /** Equipos, mantenimiento preventivo y lista de chequeo de la demo (fase 3). */
-async function cargarExtrasDemo(db, ahora) {
-  void db; void ahora;
+async function cargarExtrasDemo(db) {
+  const hoy = hoyBogota();
+  await tx(db, async (c) => {
+    const ub = async (sigla, nombre) => (await c.query('select u.* from ubicaciones u join unidades x on x.id = u.unidad_id where x.sigla = $1 and u.nombre = $2', [sigla, nombre])).rows[0];
+    const cat = async (n) => (await c.query('select id from categorias where nombre = $1', [n])).rows[0].id;
+    const usuario = async (ced) => (await c.query('select id from usuarios where cedula = $1', [ced])).rows[0].id;
+    const equipo = async (sigla, lugar, tipo, nombre, marca, compra, garantia) => {
+      const u = lugar ? await ub(sigla, lugar) : null;
+      const { rows: [e] } = await c.query(`insert into equipos (unidad_id, ubicacion_id, tipo, nombre, marca, modelo, fecha_compra, garantia_hasta)
+        values ((select id from unidades where sigla = $1), $2, $3, $4, $5, $6, $7, $8) returning id`, [sigla, u?.id ?? null, tipo, nombre, marca, 'Modelo demo', compra, garantia]);
+      return e.id;
+    };
+    // Aires de las habitaciones de Aladdin y equipos de los cuartos de máquinas (marcas inventadas)
+    for (let n = 101; n <= 112; n++) await equipo('ALD', String(n), 'Aire acondicionado', `Aire hab. ${n}`, 'FríoMax', sumarDias(hoy, -400 - n), sumarDias(hoy, 330 - n * 2));
+    for (const n of ['103', '106', '109', '112']) await equipo('ALD', n, 'Jacuzzi', `Jacuzzi hab. ${n}`, 'AguaSpa', sumarDias(hoy, -700), sumarDias(hoy, -335));
+    const bombaAld = await equipo('ALD', 'Cuarto de máquinas', 'Motobomba', 'Motobomba principal', 'Presión+', sumarDias(hoy, -900), sumarDias(hoy, -170));
+    await equipo('ALD', 'Cuarto de máquinas', 'Calentador', 'Calentador de paso', 'Termo', sumarDias(hoy, -500), sumarDias(hoy, 230));
+    const bombaHol = await equipo('HOL', 'Cuarto de máquinas', 'Motobomba', 'Motobomba principal', 'Presión+', sumarDias(hoy, -300), sumarDias(hoy, 430));
+    for (const n of ['201', '204', '206', '301']) await equipo('HOL', n, 'TV', `TV hab. ${n}`, 'VisionPlus', sumarDias(hoy, -200), sumarDias(hoy, 165));
+    await equipo('HOL', 'Recepción', 'Extintor', 'Extintor recepción', 'Seguro', sumarDias(hoy, -350), null);
+    // Los arreglos de aires y TV quedan en la hoja de vida de su equipo
+    await c.query(`update reportes r set equipo_id = e.id from equipos e join categorias ca on ca.nombre = 'Aire acondicionado'
+      where e.ubicacion_id = r.ubicacion_id and e.tipo = 'Aire acondicionado' and r.categoria_id = ca.id`);
+    await c.query(`update reportes r set equipo_id = e.id from equipos e join categorias ca on ca.nombre = 'TV y señal'
+      where e.ubicacion_id = r.ubicacion_id and e.tipo = 'TV' and r.categoria_id = ca.id`);
+    await c.query(`update reportes r set equipo_id = e.id from equipos e join categorias ca on ca.nombre = 'Jacuzzi o sauna'
+      where e.ubicacion_id = r.ubicacion_id and e.tipo = 'Jacuzzi' and r.categoria_id = ca.id`);
+
+    // Mantenimiento preventivo
+    const op1 = await usuario('1000000003'), op3 = await usuario('1000000005');
+    const prev = async (sigla, lugar, catNom, titulo, cada, unidad, proxima, resp, equipoId = null) => {
+      const u = await ub(sigla, lugar);
+      await c.query(`insert into preventivos (unidad_id, ubicacion_id, equipo_id, categoria_id, titulo, prioridad, cada, unidad_tiempo, proxima, responsable_id)
+        values ($1,$2,$3,$4,$5,'normal',$6,$7,$8,$9)`, [u.unidad_id, u.id, equipoId, await cat(catNom), titulo, cada, unidad, proxima, resp]);
+    };
+    await prev('ALD', 'Cuarto de máquinas', 'Aire acondicionado', 'Limpiar filtros de todos los aires', 1, 'meses', sumarDias(hoy, 6), op1);
+    await prev('ALD', 'Cuarto de máquinas', 'Plomería', 'Revisar motobomba principal', 3, 'meses', sumarDias(hoy, 21), op1, bombaAld);
+    await prev('ALD', '103', 'Jacuzzi o sauna', 'Limpieza de tuberías del jacuzzi', 2, 'semanas', sumarDias(hoy, 2), op1);
+    await prev('HOL', 'Cuarto de máquinas', 'Plomería', 'Revisar motobomba principal', 3, 'meses', sumarDias(hoy, 40), op3, bombaHol);
+    await prev('HOL', 'Recepción', 'Otro', 'Revisar extintores', 12, 'meses', sumarDias(hoy, 75), null);
+    await prev('HOL', 'Tanques', 'Plomería', 'Lavar tanques de agua', 6, 'meses', hoy, op3);
+  });
 }
 
 const esPrincipal = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);

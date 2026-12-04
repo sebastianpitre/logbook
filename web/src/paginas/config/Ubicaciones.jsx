@@ -18,7 +18,7 @@ export function expandirNombres(texto) {
 }
 
 export default function Ubicaciones() {
-  const { catalogo, cargarCatalogo, unidadSel } = useApp();
+  const { catalogo, cargarCatalogo, unidadSel, puede } = useApp();
   const avisar = useAvisos();
   const [unidadId, setUnidadId] = useState(unidadSel || catalogo.unidades.find((u) => u.activa)?.id || null);
   const [lista, setLista] = useState([]);
@@ -67,6 +67,7 @@ export default function Ubicaciones() {
     <>
       <div className="fila envolver">
         <div className="chips">{catalogo.unidades.filter((u) => u.activa).map((u) => <button key={u.id} className="chip" aria-pressed={u.id === unidadId} onClick={() => setUnidadId(u.id)}>{u.nombre}</button>)}</div>
+        {puede('qr') && <Link to={`/qr?unidad=${unidadId}`} className="btn btn-chico" style={{ marginLeft: 'auto' }}><Icon n="qr" t={16} />Códigos QR</Link>}
       </div>
       <div className="rejilla-informe">
         {bloque('Habitaciones', 'habitacion', habitaciones)}
