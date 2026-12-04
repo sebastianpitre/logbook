@@ -18,6 +18,10 @@ const FueraServicio = lazy(() => import('./paginas/FueraServicio.jsx'));
 const Notificaciones = lazy(() => import('./paginas/Notificaciones.jsx'));
 const Configuracion = lazy(() => import('./paginas/Configuracion.jsx'));
 const Ayuda = lazy(() => import('./paginas/Ayuda.jsx'));
+const Informes = lazy(() => import('./paginas/Informes.jsx'));
+const ImprimirInforme = lazy(() => import('./paginas/ImprimirInforme.jsx'));
+const ImprimirLista = lazy(() => import('./paginas/ImprimirLista.jsx'));
+const Auditoria = lazy(() => import('./paginas/Auditoria.jsx'));
 
 document.documentElement.dataset.tema = temaInicial();
 registrarServicio();
@@ -35,6 +39,8 @@ function App() {
     <Suspense fallback={<Cargando />}>
       <Routes>
         <Route path="/ingresar" element={<Ingreso />} />
+        <Route path="/imprimir/informe" element={<Protegida><ImprimirInforme /></Protegida>} />
+        <Route path="/imprimir/lista" element={<Protegida><ImprimirLista /></Protegida>} />
         <Route element={<Protegida><Marco /></Protegida>}>
           <Route index element={<Tablero />} />
           <Route path="reportar" element={<Reportar />} />
@@ -43,6 +49,8 @@ function App() {
           <Route path="ubicacion/:id" element={<Ubicacion />} />
           <Route path="fuera-de-servicio" element={<FueraServicio />} />
           <Route path="notificaciones" element={<Notificaciones />} />
+          <Route path="informes" element={<Informes />} />
+          <Route path="auditoria" element={<Auditoria />} />
           <Route path="configuracion/:seccion?" element={<Configuracion />} />
           <Route path="ayuda" element={<Ayuda />} />
           <Route path="*" element={<Navigate to="/" replace />} />

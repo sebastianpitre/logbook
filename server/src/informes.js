@@ -1,0 +1,53 @@
+// Informes de gestión: los números los calcula la lógica pura (logic/indicadores.js) sobre los pendientes del rango.
+import { prohibido, invalido, exigirUnidad } from './auth.js';
+import { SQL_REPORTE, mapReporte, entero } from './comun.js';
+import { calcularIndicadores } from './logic/indicadores.js';
+import { CERRADOS } from './logic/constantes.js';
+import { esFechaValida, finDia, hoyBogota, inicioDia, sumarDias } from './logic/fechas.js';
+import { P } from './logic/permisos.js';
+
+export function rutasInformes(app, { db }) {
+  app.get('/api/informes', async (req) => {
+    const u = req.usuario;
+    if (!P.informes(u.rol)) throw prohibido();
+    const q = req.query;
+    const hasta = esFechaValida(q.hasta) ? q.hasta : hoyBogota();
+    const desde = esFechaValida(q.desde) ? q.desde : sumarDias(hasta, -29);
+    if (desde > hasta) throw invalido('La fecha inicial es posterior a la final.');
+    if (inicioDia(hasta) - inicioDia(desde) > 3 * 366 * 864e5) throw invalido('El rango máximo es de tres años.');
+    const unidad = entero(q.unidad);
+    if (unidad) exigirUnidad(req, unidad);
+    const D = new Date(inicioDia(desde)), H = new Date(finDia(hasta));
+
+    const cond = ['($1::boolean or r.unidad_id = any($2))', 'r.creado < $3',
+      '(r.estado <> all($4) or r.creado >= $5 or r.verificado_en >= $5 or r.terminado_en >= $5)'];
+    const val = [u.todas, u.unidades, H, CERRADOS, D];
+    const add = (sql, v) => { val.push(v); cond.push(sql.replace('?', `$${val.length}`)); };
+    if (unidad) add('r.unidad_id = ?', unidad);
+    if (entero(q.categoria)) add('r.categoria_id = ?', entero(q.categoria));
+    if (q.prioridad) add('r.prioridad = ?', String(q.prioridad));
+    if (entero(q.operador)) add('r.responsable_id = ?', entero(q.operador));
+    const { rows } = await db.query(`${SQL_REPORTE} where ${cond.join(' and ')}`, val);
+    const reportes = rows.map(mapReporte);
+
+    const { rows: bloqueos } = await db.query(
+      `select b.ubicacion_id, b.desde, b.hasta, ub.nombre as ubicacion, un.nombre as unidad
+         from bloqueos b join ubicaciones ub on ub.id = b.ubicacion_id join unidades un on un.id = ub.unidad_id
+         join reportes r on r.id = b.reporte_id
+        where ($1::boolean or ub.unidad_id = any($2)) and ($3::int is null or ub.unidad_id = $3)
+          and b.desde < $4 and (b.hasta is null or b.hasta >= $5)
+          and ($6::int is null or r.categoria_id = $6) and ($7::text is null or r.prioridad = $7) and ($8::int is null or r.responsable_id = $8)`,
+      [u.todas, u.unidades, unidad, H, D, entero(q.categoria), q.prioridad || null, entero(q.operador)]);
+    const { rows: prioridades } = await db.query('select codigo, nombre, color, orden, horas_objetivo from prioridades order by orden');
+    const { rows: operadores } = await db.query(
+      `select distinct p.id, p.nombre from usuarios p join reportes r on r.responsable_id = p.id
+        where ($1::boolean or r.unidad_id = any($2)) order by p.nombre`, [u.todas, u.unidades]);
+
+    const indicadores = calcularIndicadores({
+      reportes, prioridades: prioridades.map((p) => ({ ...p, horasObjetivo: Number(p.horas_objetivo) })), desde, hasta, ahora: Date.now(),
+      bloqueos: bloqueos.map((b) => ({ ubicacionId: b.ubicacion_id, ubicacion: b.ubicacion, unidad: b.unidad, desde: b.desde, hasta: b.hasta })),
+      agrupacion: ['dia', 'semana', 'mes'].includes(q.agrupacion) ? q.agrupacion : undefined,
+    });
+    return { ...indicadores, operadoresFiltro: operadores, filtros: { desde, hasta, unidad, categoria: entero(q.categoria), prioridad: q.prioridad || null, operador: entero(q.operador) } };
+  });
+}

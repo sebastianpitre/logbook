@@ -11,8 +11,11 @@ const ENLACES = [
   { a: '/mis-tareas', n: 'tareas', t: 'Mis tareas', permiso: 'misTareas' },
   { a: '/reportar', n: 'camara', t: 'Reportar daño' },
   { a: '/fuera-de-servicio', n: 'bloqueo', t: 'Fuera de servicio' },
+  { a: '/informes', n: 'informes', t: 'Informes', permiso: 'informes' },
+  { a: '/notificaciones', n: 'campana', t: 'Avisos' },
   { sep: true },
   { a: '/configuracion', n: 'ajustes', t: 'Configuración' },
+  { a: '/auditoria', n: 'escudo', t: 'Auditoría', permiso: 'auditoria' },
   { a: '/ayuda', n: 'ayuda', t: 'Ayuda' },
 ];
 

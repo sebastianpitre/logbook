@@ -207,7 +207,7 @@ export async function cargarDemo({ databaseUrl, dirFotos, admin = {}, log = cons
           reporta: uno([ctx.recepcion(un), ctx.recepcion(un), un.id === ald.id ? U.adminAld : U.adminHol, respDe(un)]), resp: respDe(un),
           nombreReportante: un.id === ald.id ? uno(['Laura', 'Camila', 'Diana']) : null,
           fuera: ubic.clase === 'habitacion' && prioridad === 'muy_urgente', reabrir: azar() < 0.08, espera: azar() < 0.12 ? 'Repuesto: pedido al proveedor' : null,
-          solucion: entre(0.15, 1.35), materiales: azar() < 0.35 ? [[uno(['Empaque', 'Bombillo LED', 'Cable', 'Silicona', 'Breaker 20 A', 'Pintura (galón)']), Math.ceil(entre(1, 3)), Math.round(entre(3, 60)) * 1000]] : null,
+          solucion: azar() < 0.8 ? entre(0.1, 0.5) : entre(0.8, 1.6), materiales: azar() < 0.35 ? [[uno(['Empaque', 'Bombillo LED', 'Cable', 'Silicona', 'Breaker 20 A', 'Pintura (galón)']), Math.ceil(entre(1, 3)), Math.round(entre(3, 60)) * 1000]] : null,
           motivo: 'Duplicado de otro reporte',
         });
       }

@@ -1,0 +1,182 @@
+// Informes de gestión: cuántos pendientes hay, cuántos se cierran y cuánto tarda el equipo.
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { api, qs } from '../api.js';
+import { useApp, useEvento } from '../estado.jsx';
+import { Cabecera } from '../Marco.jsx';
+import Icon from '../ui/Icon.jsx';
+import { Cargando, Indicador, horas, numero, pesos, useAvisos } from '../ui/componentes.jsx';
+import { BarrasLista, LineaSeries, Leyenda } from '../ui/graficas.jsx';
+import { hoyBogota, sumarDias, sumarMeses, primeroDeMes, formatoFecha } from '@logica/fechas.js';
+
+export const RANGOS = [
+  { k: 'mes', t: 'Este mes', r: () => [primeroDeMes(hoyBogota()), hoyBogota()] },
+  { k: '30', t: 'Últimos 30 días', r: () => [sumarDias(hoyBogota(), -29), hoyBogota()] },
+  { k: 'anterior', t: 'Mes anterior', r: () => { const p = sumarMeses(primeroDeMes(hoyBogota()), -1); return [p, sumarDias(primeroDeMes(hoyBogota()), -1)]; } },
+  { k: '90', t: 'Últimos 90 días', r: () => [sumarDias(hoyBogota(), -89), hoyBogota()] },
+  { k: 'anio', t: 'Este año', r: () => [`${hoyBogota().slice(0, 4)}-01-01`, hoyBogota()] },
+];
+const SERIES = [{ clave: 'reportados', nombre: 'Reportados', color: 'var(--serie-1)' }, { clave: 'cerrados', nombre: 'Cerrados', color: 'var(--serie-2)' }];
+
+/** Filtros del informe guardados en la dirección (?desde&hasta&unidad…). */
+export function useFiltrosInforme() {
+  const [p, setP] = useSearchParams();
+  const [d0, h0] = RANGOS[1].r();
+  const f = { desde: p.get('desde') || d0, hasta: p.get('hasta') || h0, unidad: p.get('unidad') || '', categoria: p.get('categoria') || '', prioridad: p.get('prioridad') || '', operador: p.get('operador') || '', agrupacion: p.get('agrupacion') || '' };
+  const fijar = (c) => setP((x) => { const n = new URLSearchParams(x); for (const [k, v] of Object.entries(c)) { if (v) n.set(k, v); else n.delete(k); } return n; }, { replace: true });
+  return [f, fijar];
+}
+
+export function textoFiltros(f, catalogo, operadores = []) {
+  const partes = [];
+  if (f.unidad) partes.push(catalogo.unidades.find((u) => String(u.id) === String(f.unidad))?.nombre);
+  if (f.categoria) partes.push(catalogo.categorias.find((c) => String(c.id) === String(f.categoria))?.nombre);
+  if (f.prioridad) partes.push(catalogo.prioridades.find((x) => x.codigo === f.prioridad)?.nombre);
+  if (f.operador) partes.push(operadores.find((o) => String(o.id) === String(f.operador))?.nombre);
+  return partes.filter(Boolean).join(' · ');
+}
+
+function Panel({ titulo, nota, children, accion }) {
+  return (
+    <section className="panel">
+      <div className="panel-cab"><div><h2>{titulo}</h2>{nota && <p>{nota}</p>}</div>{accion}</div>
+      <div className="panel-cuerpo">{children}</div>
+    </section>
+  );
+}
+
+export default function Informes() {
+  const { catalogo } = useApp();
+  const avisar = useAvisos();
+  const [f, fijar] = useFiltrosInforme();
+  const [i, setI] = useState(null);
+  const [error, setError] = useState('');
+  const [tablaSerie, setTablaSerie] = useState(false);
+  const consulta = qs(f);
+  const cargar = () => api.get(`/api/informes?${consulta}`).then((x) => { setI(x); setError(''); }).catch((e) => setError(e.message));
+  useEffect(() => { setI(null); cargar(); }, [consulta]); // eslint-disable-line react-hooks/exhaustive-deps
+  const espera = useRef(null);
+  useEvento((e) => !e || e.tipo === 'reporte', () => { clearTimeout(espera.current); espera.current = setTimeout(cargar, 1500); });
+  const rango = RANGOS.find((r) => { const [a, b] = r.r(); return a === f.desde && b === f.hasta; });
+  const colorPri = useMemo(() => Object.fromEntries(catalogo.prioridades.map((p) => [p.codigo, p.color])), [catalogo]);
+
+  const exportar = async () => {
+    const { exportarInforme } = await import('../ui/exportar.js');
+    try { exportarInforme(i, textoFiltros(f, catalogo, i.operadoresFiltro)); } catch (e) { avisar(e.message, 'error'); }
+  };
+  const estadoCumple = (p) => (p == null ? '' : p >= 85 ? 'bueno' : p >= 65 ? 'regular' : 'malo');
+
+  return (
+    <>
+      <Cabecera titulo="Informes" sub={`${formatoFecha(f.desde)} a ${formatoFecha(f.hasta)}`}>
+        <button className="btn btn-icono" onClick={exportar} disabled={!i} title="Descargar Excel" aria-label="Descargar Excel"><Icon n="descargar" /></button>
+        <a className="btn btn-icono" href={`/imprimir/informe?${consulta}`} target="_blank" rel="noreferrer" title="Imprimir o guardar PDF" aria-label="Imprimir o guardar PDF"><Icon n="imprimir" /></a>
+      </Cabecera>
+      <div className="contenido">
+        <div className="chips" role="toolbar" aria-label="Periodo">
+          {RANGOS.map((r) => <button key={r.k} className="chip" aria-pressed={rango?.k === r.k} onClick={() => { const [desde, hasta] = r.r(); fijar({ desde, hasta, agrupacion: '' }); }}>{r.t}</button>)}
+        </div>
+        <div className="rejilla-campos" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}>
+          <label className="campo"><span>Desde</span><input className="entrada" type="date" value={f.desde} max={f.hasta} onChange={(e) => e.target.value && fijar({ desde: e.target.value })} /></label>
+          <label className="campo"><span>Hasta</span><input className="entrada" type="date" value={f.hasta} min={f.desde} onChange={(e) => e.target.value && fijar({ hasta: e.target.value })} /></label>
+          {catalogo.unidades.length > 1 && <label className="campo"><span>Unidad</span>
+            <select className="entrada" value={f.unidad} onChange={(e) => fijar({ unidad: e.target.value })}><option value="">Todas</option>{catalogo.unidades.map((u) => <option key={u.id} value={u.id}>{u.nombre}</option>)}</select></label>}
+          <label className="campo"><span>Categoría</span>
+            <select className="entrada" value={f.categoria} onChange={(e) => fijar({ categoria: e.target.value })}><option value="">Todas</option>{catalogo.categorias.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}</select></label>
+          <label className="campo"><span>Prioridad</span>
+            <select className="entrada" value={f.prioridad} onChange={(e) => fijar({ prioridad: e.target.value })}><option value="">Todas</option>{catalogo.prioridades.map((p) => <option key={p.codigo} value={p.codigo}>{p.nombre}</option>)}</select></label>
+          <label className="campo"><span>Operador</span>
+            <select className="entrada" value={f.operador} onChange={(e) => fijar({ operador: e.target.value })}><option value="">Todos</option>{(i?.operadoresFiltro || []).map((o) => <option key={o.id} value={o.id}>{o.nombre}</option>)}</select></label>
+        </div>
+        {error && <div className="banda peligro"><Icon n="alerta" />{error}</div>}
+        {!i ? !error && <Cargando texto="Calculando indicadores…" /> : (
+          <>
+            <div className="indicadores">
+              <Indicador etiqueta="Pendientes abiertos" valor={numero(i.resumen.abiertos)} nota={`${i.resumen.porVerificar} por verificar`} a="/" />
+              <Indicador etiqueta="Vencidos hoy" valor={numero(i.resumen.vencidos)} estado={i.resumen.vencidos ? 'malo' : 'bueno'} a="/?vista=vencidos" />
+              <Indicador etiqueta="Cerrados este mes" valor={numero(i.resumen.cerradosMes)} nota={`${i.resumen.cerrados} en el periodo`} />
+              <Indicador etiqueta="Tiempo promedio de solución" valor={horas(i.resumen.promedioSolucion)} nota={`mediana ${horas(i.tiempos.solucion.mediana)}`} />
+              <Indicador etiqueta="Cumplimiento" valor={i.resumen.cumplimiento == null ? '—' : `${numero(i.resumen.cumplimiento, 1)} %`} estado={estadoCumple(i.resumen.cumplimiento)} nota="resuelto dentro del tiempo objetivo" />
+            </div>
+
+            <Panel titulo="Reportados vs. cerrados" nota={`Por ${i.rango.agrupacion === 'dia' ? 'día' : i.rango.agrupacion}. ${i.resumen.reportados} reportados y ${i.resumen.cerrados} cerrados en el periodo.`}
+              accion={<div className="segmentado">{['dia', 'semana', 'mes'].map((a) => <button key={a} aria-pressed={i.rango.agrupacion === a} onClick={() => fijar({ agrupacion: a })}>{a === 'dia' ? 'Día' : a === 'semana' ? 'Semana' : 'Mes'}</button>)}</div>}>
+              <div className="fila-entre"><Leyenda series={SERIES} /><button className="btn btn-chico btn-fantasma" onClick={() => setTablaSerie(!tablaSerie)}>{tablaSerie ? 'Ver gráfica' : 'Ver tabla'}</button></div>
+              {tablaSerie ? (
+                <div className="tabla-envoltura" style={{ maxHeight: 320 }}><table className="tabla"><thead><tr><th>Periodo</th><th className="der">Reportados</th><th className="der">Cerrados</th></tr></thead>
+                  <tbody>{i.serie.map((p) => <tr key={p.clave}><td>{p.etiqueta}</td><td className="der">{p.reportados}</td><td className="der">{p.cerrados}</td></tr>)}</tbody></table></div>
+              ) : <LineaSeries puntos={i.serie} series={SERIES} titulo="Pendientes reportados y cerrados por periodo" />}
+            </Panel>
+
+            <div className="rejilla-informe">
+              <Panel titulo="Tiempos" nota="De los pendientes reportados en el periodo">
+                <div className="tabla-envoltura"><table className="tabla">
+                  <thead><tr><th>Tiempo</th><th className="der">Promedio</th><th className="der">Mediana</th><th className="der">Casos</th></tr></thead>
+                  <tbody>
+                    {[['Respuesta', 'reporte → inicio', i.tiempos.respuesta], ['Solución', 'reporte → terminado', i.tiempos.solucion], ['Total', 'reporte → verificado', i.tiempos.total]].map(([t, d, e]) => (
+                      <tr key={t}><td><strong>{t}</strong><span className="tenue mini" style={{ display: 'block' }}>{d}</span></td><td className="der num">{horas(e.promedio)}</td><td className="der num">{horas(e.mediana)}</td><td className="der">{e.n}</td></tr>
+                    ))}
+                  </tbody>
+                </table></div>
+              </Panel>
+              <Panel titulo="Cumplimiento por prioridad" nota={`${i.cumplimiento.cumplidos} de ${i.cumplimiento.n} resueltos dentro de su tiempo objetivo`}>
+                <BarrasLista max={100} formato={(v) => `${numero(v, 1)} %`}
+                  datos={i.cumplimiento.porPrioridad.filter((p) => p.n).map((p) => ({ clave: p.prioridad, nombre: p.nombre, n: p.pct ?? 0, color: p.color, detalle: `${p.nombre}: ${p.cumplidos} de ${p.n}` }))} />
+                <p className="peq suave" style={{ marginTop: '.75rem' }}><Icon n="deshacer" t={14} /> Retrabajo: <strong>{i.retrabajo.pct == null ? '—' : `${numero(i.retrabajo.pct, 1)} %`}</strong> reabiertos ({i.retrabajo.reabiertos} de {i.retrabajo.terminados})</p>
+              </Panel>
+              <Panel titulo="Pendientes abiertos por estado">
+                <BarrasLista datos={i.abiertosPor.estado} vacio="No hay pendientes abiertos." />
+              </Panel>
+              <Panel titulo="Abiertos por prioridad">
+                <BarrasLista datos={i.abiertosPor.prioridad.map((x) => ({ ...x, color: colorPri[x.clave] }))} vacio="No hay pendientes abiertos." />
+              </Panel>
+              {catalogo.unidades.length > 1 && !f.unidad && <Panel titulo="Abiertos por unidad"><BarrasLista datos={i.abiertosPor.unidad} vacio="No hay pendientes abiertos." /></Panel>}
+              <Panel titulo="Abiertos por categoría"><BarrasLista datos={i.abiertosPor.categoria} vacio="No hay pendientes abiertos." /></Panel>
+              <Panel titulo="Antigüedad de lo pendiente" nota="Días desde el reporte">
+                <BarrasLista datos={i.antiguedad.map((a) => ({ clave: a.clave, nombre: a.nombre, n: a.n }))} />
+              </Panel>
+              <Panel titulo="Habitaciones fuera de servicio" nota={`${i.fueraServicio.habitaciones} habitaciones, ${numero(i.fueraServicio.horas, 1)} h bloqueadas en el periodo · ${i.fueraServicio.ahora} bloqueadas ahora`}
+                accion={<Link className="btn btn-chico" to="/fuera-de-servicio">Ver ahora</Link>}>
+                <BarrasLista datos={i.fueraServicio.detalle.slice(0, 10).map((d) => ({ clave: d.ubicacionId, nombre: `Hab. ${d.ubicacion} (${d.unidad})`, n: d.horas, detalle: `${d.veces} vez/veces` }))} formato={(v) => `${numero(v, 1)} h`} vacio="Ninguna habitación estuvo fuera de servicio." />
+              </Panel>
+              <Panel titulo="Ubicaciones con más fallas" nota="Top 10 del periodo">
+                <BarrasLista datos={i.topUbicaciones.map((u) => ({ ...u, nombre: `${u.nombre} (${u.unidad})` }))} />
+              </Panel>
+              <Panel titulo="Categorías más frecuentes"><BarrasLista datos={i.categorias} /></Panel>
+            </div>
+
+            <Panel titulo="Desempeño por operador" nota="Trabajos terminados en el periodo">
+              {!i.operadores.length ? <p className="tenue peq">Nadie terminó trabajos en el periodo.</p> : (
+                <div className="tabla-envoltura"><table className="tabla">
+                  <thead><tr><th>Operador</th><th className="der">Terminados</th><th className="der">Promedio solución</th><th className="der">Mediana</th><th className="der">Reaperturas</th></tr></thead>
+                  <tbody>{i.operadores.map((o) => <tr key={o.responsableId}><td>{o.responsable}</td><td className="der">{o.cerrados}</td><td className="der">{horas(o.promedioSolucion)}</td><td className="der">{horas(o.medianaSolucion)}</td>
+                    <td className="der">{o.reabiertos} ({o.pctReapertura == null ? '—' : `${numero(o.pctReapertura, 1)} %`})</td></tr>)}</tbody>
+                </table></div>
+              )}
+            </Panel>
+
+            <Panel titulo="Vencidos" nota={`${i.resumen.vencidos} pendientes pasaron su tiempo objetivo`}>
+              {!i.vencidos.length ? <p className="tenue peq">Nada vencido.</p> : (
+                <div className="tabla-envoltura"><table className="tabla">
+                  <thead><tr><th>Número</th><th>Daño</th><th>Ubicación</th><th>Responsable</th><th className="der">Vencido hace</th></tr></thead>
+                  <tbody>{i.vencidos.map((v) => <tr key={v.id}><td><Link to={`/pendiente/${v.id}`} className="codigo">{v.codigo}</Link></td><td>{v.titulo}</td><td>{v.ubicacion} ({v.unidad})</td><td>{v.responsable || 'Sin asignar'}</td><td className="der texto-alta negrita">{horas(v.horasVencido)}</td></tr>)}</tbody>
+                </table></div>
+              )}
+            </Panel>
+
+            <Panel titulo="Costos" nota="Materiales y contratistas de lo terminado en el periodo">
+              <p className="num" style={{ fontSize: '1.5rem', fontWeight: 700 }}>{pesos(i.costos.total)}</p>
+              {i.costos.total > 0 && (
+                <div className="rejilla-informe" style={{ marginTop: '.75rem' }}>
+                  <div><h3 className="seccion-titulo">Por unidad</h3><BarrasLista datos={i.costos.porUnidad.map((x) => ({ ...x, n: x.total }))} formato={pesos} /></div>
+                  <div><h3 className="seccion-titulo">Por categoría</h3><BarrasLista datos={i.costos.porCategoria.map((x) => ({ ...x, n: x.total }))} formato={pesos} /></div>
+                  <div><h3 className="seccion-titulo">Por ubicación (top 10)</h3><BarrasLista datos={i.costos.porUbicacion.map((x) => ({ ...x, n: x.total }))} formato={pesos} /></div>
+                </div>
+              )}
+            </Panel>
+          </>
+        )}
+      </div>
+    </>
+  );
+}

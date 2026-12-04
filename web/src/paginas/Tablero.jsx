@@ -5,7 +5,9 @@ import { api, qs } from '../api.js';
 import { useApp, useEvento } from '../estado.jsx';
 import { Cabecera, SelectorUnidad } from '../Marco.jsx';
 import Icon from '../ui/Icon.jsx';
-import { Cargando, Modal, TarjetaReporte, Vacio } from '../ui/componentes.jsx';
+import { Cargando, Modal, TarjetaReporte, Vacio, useAvisos } from '../ui/componentes.jsx';
+import { estadoPush, activarPush } from '../pwa.js';
+import { leerLocal, guardarLocal } from '../estado.jsx';
 import { ESTADOS, NOMBRE_ESTADO } from '@logica/constantes.js';
 import { semaforo } from '@logica/tiempos.js';
 
@@ -23,7 +25,8 @@ const VISTAS = [
 const CAMPOS = ['estado', 'prioridad', 'categoria', 'ubicacion', 'responsable', 'reportadoPor', 'desde', 'hasta'];
 
 export default function Tablero() {
-  const { unidadSel, setUnidadSel, catalogo, ahora, ordenPrioridad } = useApp();
+  const { unidadSel, setUnidadSel, catalogo, ahora, ordenPrioridad, puede } = useApp();
+  const avisar = useAvisos();
   const [params, setParams] = useSearchParams();
   const vista = VISTAS.find((v) => v.k === params.get('vista')) || VISTAS[0];
   const filtros = Object.fromEntries(CAMPOS.map((c) => [c, params.get(c) || '']));
@@ -80,6 +83,11 @@ export default function Tablero() {
     return { porPrioridad: c, vencidos: filas.filter((r) => semaforo(r, ahora)?.estado === 'vencido').length };
   }, [filas, ahora]);
 
+  const exportar = async () => {
+    const { exportarLista } = await import('../ui/exportar.js');
+    exportarLista(filas, catalogo).catch((e) => avisar(e.message, 'error'));
+  };
+
   return (
     <>
       <Cabecera titulo="Pendientes" sub={datos ? `${filas.length}${datos.total > filas.length && !vista.filtro ? ` de ${datos.total}` : ''} ${vista.t.toLowerCase()}` : ' '}>
@@ -96,7 +104,12 @@ export default function Tablero() {
           <button className="btn" onClick={() => setVerFiltros(true)} aria-label="Filtros">
             <Icon n="filtro" />{nFiltros > 0 ? <span>Filtros ({nFiltros})</span> : <span className="solo-escritorio">Filtros</span>}
           </button>
+          <div className="solo-escritorio fila">
+            <button className="btn btn-icono" onClick={exportar} disabled={!filas.length} title="Descargar Excel" aria-label="Descargar Excel"><Icon n="descargar" /></button>
+            <a className="btn btn-icono" href={`/imprimir/lista?${qs(consulta)}`} target="_blank" rel="noreferrer" title="Imprimir o guardar PDF" aria-label="Imprimir o guardar PDF"><Icon n="imprimir" /></a>
+          </div>
         </div>
+        <BannerAvisos />
         <div className="chips" role="toolbar" aria-label="Vistas rápidas">
           {VISTAS.map((v) => (
             <button key={v.k} className="chip" aria-pressed={v.k === vista.k} onClick={() => fijar({ vista: v.k === 'abiertos' ? '' : v.k })}>{v.t}</button>
@@ -120,6 +133,13 @@ export default function Tablero() {
           <div className="lista-tarjetas">
             {[...filas].sort((a, b) => (vista.q.orden === 'recientes' ? 0 : (ordenPrioridad[a.prioridad] ?? 9) - (ordenPrioridad[b.prioridad] ?? 9) || new Date(a.creado) - new Date(b.creado)))
               .map((r) => <TarjetaReporte key={r.id} r={r} nueva={nuevos.has(r.id)} />)}
+          </div>
+        )}
+        {filas.length > 0 && (
+          <div className="fila solo-movil" style={{ justifyContent: 'center' }}>
+            <button className="btn btn-chico btn-fantasma" onClick={exportar}><Icon n="descargar" t={15} />Excel</button>
+            <a className="btn btn-chico btn-fantasma" href={`/imprimir/lista?${qs(consulta)}`} target="_blank" rel="noreferrer"><Icon n="imprimir" t={15} />PDF</a>
+            {puede('informes') && <Link className="btn btn-chico btn-fantasma" to="/informes"><Icon n="informes" t={15} />Informes</Link>}
           </div>
         )}
         {datos && datos.total > (datos.filas?.length || 0) && <p className="tenue peq" style={{ textAlign: 'center' }}>Se muestran los primeros {datos.filas.length}. Use los filtros para ver el resto.</p>}
@@ -165,5 +185,26 @@ function Filtros({ filtros, onCerrar, onAplicar, filas }) {
         <label className="campo"><span>Hasta</span><input className="entrada" type="date" value={f.hasta} onChange={(e) => setF({ ...f, hasta: e.target.value })} /></label>
       </div>
     </Modal>
+  );
+}
+
+/** Invita a activar los avisos en el celular (una vez; se puede cerrar). */
+function BannerAvisos() {
+  const avisar = useAvisos();
+  const [estado, setEstado] = useState(null);
+  const [cerrado, setCerrado] = useState(() => leerLocal('logbook:banner-avisos', false));
+  useEffect(() => { if (!cerrado) estadoPush().then(setEstado); }, [cerrado]);
+  if (cerrado || !estado || ['activo', 'bloqueado'].includes(estado.estado)) return null;
+  const cerrar = () => { setCerrado(true); guardarLocal('logbook:banner-avisos', true); };
+  const activar = async () => {
+    try { await activarPush(); avisar('Avisos activados en este dispositivo.'); cerrar(); } catch (e) { avisar(e.message, 'error'); }
+  };
+  return (
+    <div className="banda info" style={{ alignItems: 'flex-start' }}>
+      <Icon n="campana" />
+      <span className="crece" style={{ fontWeight: 400 }}>{estado.estado === 'no-soportado' ? estado.motivo : 'Active los avisos para enterarse de lo muy urgente y de lo que le asignen, sin tener la app abierta.'}</span>
+      {estado.estado === 'inactivo' && <button className="btn btn-chico btn-primario" onClick={activar}>Activar</button>}
+      <button className="btn btn-chico btn-icono btn-fantasma" onClick={cerrar} aria-label="Cerrar aviso"><Icon n="cerrar" t={15} /></button>
+    </div>
   );
 }

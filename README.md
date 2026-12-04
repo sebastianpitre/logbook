@@ -18,13 +18,15 @@ Después, para actualizar: `cd ~/logbook && sudo ./logbook.sh actualizar`.
 
 | Pantalla | Para qué sirve |
 |---|---|
-| **Tablero** | Tarjetas con foto, número, ubicación, prioridad, estado, responsable y semáforo. Orden por prioridad y antigüedad. Vistas rápidas (sin asignar, vencidos, en espera, por verificar, fuera de servicio, cerrados), filtros por unidad, estado, prioridad, categoría, ubicación, responsable, quién reportó y fechas, y búsqueda por texto o número. Se actualiza solo (en vivo). |
+| **Tablero** | Exporta la lista filtrada a Excel o PDF. Tarjetas con foto, número, ubicación, prioridad, estado, responsable y semáforo. Orden por prioridad y antigüedad. Vistas rápidas (sin asignar, vencidos, en espera, por verificar, fuera de servicio, cerrados), filtros por unidad, estado, prioridad, categoría, ubicación, responsable, quién reportó y fechas, y búsqueda por texto o número. Se actualiza solo (en vivo). |
 | **Reportar daño** | Botón rojo siempre visible en el celular. Ubicación con botones grandes y buscador, foto (cámara o galería, se reduce a 1600 px y se le quita la ubicación GPS), categoría con íconos, título con sugerencias, prioridad y «fuera de servicio». Avisa si ya hay pendientes abiertos en esa ubicación. |
 | **Mis tareas** | Para el operador: lo suyo con botones de un toque (Iniciar, En espera, Terminar) y lo disponible para tomar. |
 | **Detalle** | Fotos de antes y después lado a lado, datos, tiempos, acciones según el rol, línea de tiempo del historial y comentarios con fotos. |
 | **Historial por ubicación** | Todos los daños de una habitación o área y las fallas que se repiten en 90 días. |
 | **Fuera de servicio** | Habitaciones bloqueadas en vivo, con el tiempo que llevan así. |
-| **Avisos** | Campanita con las mismas notificaciones del push. |
+| **Avisos** | Campanita con las mismas notificaciones del push (en iPhone el push solo llega con la app agregada a la pantalla de inicio; la Ayuda lo explica). |
+| **Informes** | Abiertos, vencidos, cerrados del mes, tiempo de solución y % de cumplimiento; reportados vs. cerrados por día, semana o mes; tiempos de respuesta, solución y total (promedio y mediana); cumplimiento por prioridad; antigüedad; retrabajo; habitaciones fuera de servicio y horas bloqueadas; top 10 de ubicaciones y categorías; desempeño por operador; costos. Filtros por fechas, unidad, categoría, prioridad y operador. Exporta a **Excel** y **PDF** (página de impresión preparada). |
+| **Auditoría** | Ingresos (y los intentos fallidos) y cambios de configuración y usuarios. Solo gerencia. |
 | **Configuración** | Mi cuenta, unidades, habitaciones y áreas (se agregan por rangos: 101-120), usuarios, categorías, tiempos objetivo e importación desde Excel. |
 | **Ayuda** | Manual corto para cada rol. |
 
@@ -44,6 +46,15 @@ El usuario es el **número de cédula**. La clave inicial se muestra una sola ve
 
 **Reportado → Asignado → En proceso → (En espera) → Terminado → Verificado**, más **Reabierto** y **Anulado**.
 Las transiciones válidas están en `server/src/logic/flujo.js` (con pruebas) y el servidor rechaza cualquier otra. Cada cambio queda en el historial: quién, cuándo, de qué estado a cuál y con qué comentario. Si un terminado no se verifica en 48 h (configurable), se verifica solo y queda anotado.
+
+### Notificaciones
+
+Push de la PWA (Web Push, claves VAPID que crea `logbook.sh instalar`) y la misma notificación en la campanita:
+
+- Nuevo **muy urgente** → jefe y operadores de esa unidad.
+- **Asignado** → el operador.
+- **Terminado** → administrador y recepción de esa unidad, para verificar.
+- **Vencido** → jefe y gerencia (un solo aviso por pendiente).
 
 ### Semáforo y tiempos objetivo
 
@@ -66,6 +77,8 @@ Muy urgente 4 h · Urgente 24 h · Normal 72 h · Puede esperar 15 días (config
 13. Excel: no se usa SheetJS (la versión de npm tiene vulnerabilidades sin parche). Logbook trae su propio lector y escritor de `.xlsx` con `fflate` (8 KB).
 14. Avisos extra que no estaban en la lista: al responsable le llega cuando le reabren o le comentan un pendiente.
 15. Recepción compartida: el nombre de quien reporta se recuerda en ese celular para no escribirlo cada vez.
+16. Gráficas propias en SVG/HTML (sin librerías). Los dos colores de las series (azul y naranja) están validados para daltonismo en tema claro y oscuro; toda gráfica tiene leyenda y la de líneas tiene vista de tabla.
+17. Informes: «cerrados» son los verificados; el cumplimiento cuenta lo terminado dentro del tiempo objetivo de su prioridad; el retrabajo es el % de pendientes terminados que se reabrieron al menos una vez. El administrador solo ve su motel.
 
 ## Desarrollo
 
@@ -110,6 +123,8 @@ server/src/
   reportes.js   pendientes, flujo de estados, comentarios, costos, historial por ubicación
   fotos.js      subida y entrega de fotos (solo con permiso)
   notificaciones.js  campanita y push (VAPID)
+  informes.js   indicadores de gestión (los calcula logic/indicadores.js)
+  auditoria.js  bitácora de ingresos y cambios
   tareas.js     tareas programadas cada minuto
   demo.js       datos de prueba ficticios
 web/src/        React 18 + Vite (PWA)

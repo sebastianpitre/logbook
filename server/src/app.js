@@ -14,6 +14,7 @@ import { rutasFotos } from './fotos.js';
 import { crearEventos } from './eventos.js';
 import { crearNotificador, prepararVapid, rutasNotificaciones } from './notificaciones.js';
 import { crearTareas } from './tareas.js';
+import { rutasInformes } from './informes.js';
 import { veUnidad } from './logic/permisos.js';
 import { CATEGORIAS_INICIALES, PRIORIDADES_INICIALES, AJUSTES_POR_DEFECTO } from './logic/constantes.js';
 
@@ -89,6 +90,7 @@ export async function crearApp({
   rutasFotos(app, { db, dirFotos });
   rutasReportes(app, { db, eventos, notificar });
   rutasNotificaciones(app, { db, vapid: claves });
+  rutasInformes(app, { db });
 
   // Eventos en vivo: cada quien recibe solo lo de sus unidades y sus propias notificaciones
   app.get('/api/eventos', (req, reply) => {
