@@ -1,6 +1,6 @@
 // Fase 3: mantenimiento preventivo programado, hoja de vida de equipos y lista de chequeo de habitación.
 import { tx } from './db.js';
-import { invalido, noEncontrado, prohibido, exigirUnidad } from './auth.js';
+import { invalido, noEncontrado, prohibido, exigirUnidad, nombreActor } from './auth.js';
 import { auditar } from './auditoria.js';
 import { SQL_REPORTE, mapReporte, entero } from './comun.js';
 import { crearReporte, leerReporte, avisarNuevo } from './reportes.js';
@@ -279,7 +279,7 @@ export function rutasExtras(app, { db, eventos, notificar }) {
     const { rows: [ub] } = await db.query('select * from ubicaciones where id = $1 and activa', [b.ubicacionId]);
     if (!ub) throw invalido('La ubicación no existe o está desactivada.');
     exigirUnidad(req, ub.unidad_id);
-    const nombre = u.compartido ? (b.nombre?.trim() || null) : null;
+    const nombre = nombreActor(u, b.nombre);
     if (u.compartido && !nombre) throw invalido('Escriba su nombre.');
     const { rows: items } = await db.query('select * from listas_chequeo where id = any($1)', [b.resultados.map((x) => x.itemId)]);
     const porId = new Map(items.map((x) => [x.id, x]));

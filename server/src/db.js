@@ -37,7 +37,8 @@ create table if not exists unidades (
 
 create table if not exists usuarios (
   id serial primary key,
-  cedula text not null unique,
+  usuario text not null,
+  cedula text unique,
   nombre text not null,
   rol text not null check (rol in ('gerencia','jefe','operador','admin','recepcion')),
   clave_hash text not null,
@@ -251,6 +252,23 @@ create table if not exists notificaciones (
 );
 create index if not exists notificaciones_usuario on notificaciones(usuario_id, creado desc);
 
+-- Directorio de proveedores y técnicos externos (aires, jacuzzi, cerrajería, lavado de tanques, extintores…)
+create table if not exists proveedores (
+  id serial primary key,
+  nombre text not null,
+  especialidad text,
+  contacto text,
+  telefono text,
+  correo text,
+  documento text,
+  certificacion text,
+  certificacion_vence date,
+  notas text,
+  activo boolean not null default true,
+  creado timestamptz not null default now()
+);
+create unique index if not exists proveedores_nombre on proveedores(lower(nombre));
+
 create table if not exists ajustes (
   clave text primary key,
   valor jsonb not null
@@ -288,12 +306,37 @@ create table if not exists chequeos (
 create index if not exists chequeos_ubicacion on chequeos(ubicacion_id, creado desc);
 `;
 
+// Cambios sobre tablas que ya existen en servidores instalados. Cada sentencia es idempotente.
+export const CAMBIOS = `
+-- Fase 1 de mejoras: el usuario deja de ser la cédula (la cédula actual pasa a ser el nombre de usuario)
+alter table usuarios add column if not exists usuario text;
+update usuarios set usuario = lower(cedula) where usuario is null;
+alter table usuarios alter column usuario set not null;
+alter table usuarios alter column cedula drop not null;
+create unique index if not exists usuarios_usuario on usuarios(lower(usuario));
+update usuarios set cedula = null where cedula is not null and cedula !~ '^[0-9]{5,12}$';
+alter table usuarios add column if not exists cargo text;
+alter table usuarios add column if not exists nombres_frecuentes text[] not null default '{}';
+alter table usuarios add column if not exists intentos_fallidos int not null default 0;
+alter table usuarios add column if not exists bloqueado_hasta timestamptz;
+alter table sesiones add column if not exists persona text;
+alter table sesiones add column if not exists ip text;
+alter table sesiones add column if not exists dispositivo text;
+alter table auditoria add column if not exists dispositivo text;
+alter table reportes add column if not exists espera_quien text;
+alter table reportes add column if not exists espera_proveedor_id int references proveedores(id);
+alter table reportes add column if not exists espera_compromiso date;
+alter table reportes add column if not exists aviso_compromiso_en timestamptz;
+alter table reportes add column if not exists motivo_prioridad text;
+`;
+
 export async function migrar(db) {
   // Un candado evita que dos arranques simultáneos migren a la vez
   const c = await db.connect();
   try {
     await c.query('select pg_advisory_lock(84125)');
     await c.query(ESQUEMA);
+    await c.query(CAMBIOS);
   } finally {
     await c.query('select pg_advisory_unlock(84125)').catch(() => {});
     c.release();

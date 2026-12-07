@@ -61,7 +61,16 @@ export const TIPOS_EQUIPO = ['Aire acondicionado', 'TV', 'Motobomba', 'Calentado
 
 export const AJUSTES_POR_DEFECTO = {
   horasVerificacionAuto: 48,
+  /** Si es verdadero, el jefe de mantenimiento también crea y edita usuarios (operadores, administradores y recepción). */
+  jefeGestionaUsuarios: false,
 };
+
+/** Prioridad que corresponde a una habitación fuera de servicio (6.1 del documento de mejoras). */
+export const PRIORIDAD_FUERA_DE_SERVICIO = 'muy_urgente';
+
+/** Bloqueo temporal del usuario después de varios intentos fallidos. */
+export const INTENTOS_BLOQUEO = 5;
+export const MINUTOS_BLOQUEO = 15;
 
 /** Código visible del pendiente: ALD-0001. */
 export const codigoReporte = (sigla, numero) => `${sigla}-${String(numero).padStart(4, '0')}`;
@@ -74,3 +83,10 @@ export function limpiarCedula(c) {
   return String(c ?? '').replace(/[.\s,-]/g, '').trim();
 }
 export const cedulaValida = (c) => /^\d{5,12}$/.test(limpiarCedula(c));
+
+/** Nombre de usuario: texto libre en minúscula, sin espacios (recepcion.aladdin, mtto.hollywood, 1000000001). */
+export function limpiarUsuario(u) {
+  const t = String(u ?? '').trim().toLowerCase();
+  return /^[\d.\s,-]+$/.test(t) ? limpiarCedula(t) : t;
+}
+export const usuarioValido = (u) => /^[a-z0-9][a-z0-9._-]{2,39}$/.test(limpiarUsuario(u));

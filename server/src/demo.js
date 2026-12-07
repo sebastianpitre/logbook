@@ -91,7 +91,12 @@ async function pendiente(c, ctx, p) {
   if (p.final === 'en_espera') {
     avanzar(entre(0.05, 0.2));
     await hist(c, id, 'esperar', 'en_proceso', 'en_espera', p.resp.id, t, p.espera || 'Repuesto: pedido al proveedor');
-    Object.assign(sets, { estado: 'en_espera', espera_desde: new Date(t), espera_motivo: p.espera || 'Repuesto: pedido al proveedor' });
+    Object.assign(sets, { estado: 'en_espera', espera_desde: new Date(t), espera_motivo: p.espera || 'Repuesto: pedido al proveedor',
+      espera_quien: p.esperaQuien || 'Almacén de repuestos', espera_compromiso: p.compromiso || sumarDias(hoyBogota(), 3) });
+    if (p.proveedor) {
+      const { rows: [pv] } = await c.query('select id, nombre from proveedores where nombre = $1', [p.proveedor]);
+      Object.assign(sets, { espera_proveedor_id: pv.id, espera_quien: pv.nombre });
+    }
   }
   if (hasta >= 3) {
     if (p.espera && p.final !== 'en_espera') {
@@ -144,12 +149,25 @@ async function pendiente(c, ctx, p) {
   return id;
 }
 
+/** [clave, usuario, cédula, nombre, rol, unidades, extra]. Todo inventado. */
+export const USUARIOS_DEMO = [
+  ['gerente', 'gerente.demo', '1000000001', 'Gerencia Demo', 'gerencia', null, { cargo: 'Gerente' }],
+  ['jefe', 'jefe.mantenimiento', '1000000002', 'Jorge Mantenimiento', 'jefe', null, { todas: true, cargo: 'Jefe de mantenimiento' }],
+  ['op1', 'oscar.tecnico', '1000000003', 'Óscar Técnico', 'operador', 'ALD', { cargo: 'Técnico de mantenimiento' }],
+  ['op2', 'pablo.tecnico', '1000000004', 'Pablo Técnico', 'operador', 'AMBAS', { cargo: 'Técnico de mantenimiento' }],
+  ['op3', 'ramiro.tecnico', '1000000005', 'Ramiro Técnico', 'operador', 'HOL', { cargo: 'Técnico de mantenimiento' }],
+  ['adminAld', 'admin.aladdin', '1000000006', 'Adriana Administra', 'admin', 'ALD', { cargo: 'Administradora' }],
+  ['adminHol', 'admin.hollywood', '1000000007', 'Hernán Administra', 'admin', 'HOL', { cargo: 'Administrador' }],
+  ['recAld', 'recepcion.aladdin', null, 'Recepción Aladdin', 'recepcion', 'ALD', { compartido: true, nombres: ['Laura', 'Camila', 'Diana'] }],
+  ['recHol', 'recepcion.hollywood', '1000000009', 'Rosa Recepción', 'recepcion', 'HOL', { cargo: 'Recepcionista' }],
+];
+
 export async function cargarDemo({ databaseUrl, dirFotos, admin = {}, log = console }) {
   const db = crearPool(databaseUrl);
   try {
     await migrar(db);
     await db.query(`truncate table chequeos, listas_chequeo, materiales, notificaciones, suscripciones_push, bloqueos, reporte_historial, reporte_fotos, comentarios,
-      reportes, preventivos, equipos, auditoria, sesiones, usuario_unidades, usuarios, ubicaciones, unidades, categorias, prioridades, ajustes restart identity cascade`);
+      reportes, preventivos, equipos, proveedores, auditoria, sesiones, usuario_unidades, usuarios, ubicaciones, unidades, categorias, prioridades, ajustes restart identity cascade`);
     fs.rmSync(path.join(dirFotos, 'demo'), { recursive: true, force: true });
     await sembrar(db, { warn: (m) => log.log(m) }, admin);
     await sembrarChequeo(db);
@@ -171,24 +189,23 @@ export async function cargarDemo({ databaseUrl, dirFotos, admin = {}, log = cons
       const { rows: cats } = await c.query('select * from categorias');
       const cat = (n) => cats.find((x) => x.nombre === n);
 
-      // ---- Un usuario por rol (cédulas y nombres inventados)
+      // ---- Proveedores del directorio (nombres inventados)
+      for (const [nombre, especialidad, telefono, cert, vence] of [
+        ['Refrigeración Demo S.A.S.', 'Aires acondicionados', '300 000 0001', 'Certificado en buenas prácticas de refrigeración', sumarDias(hoyBogota(), 200)],
+        ['Bombas y Jacuzzis Demo', 'Jacuzzis, saunas y motobombas', '300 000 0002', null, null],
+        ['Extintores Demo Ltda.', 'Recarga de extintores', '300 000 0003', 'Recargador autorizado', sumarDias(hoyBogota(), 20)],
+        ['Tanques Limpios Demo', 'Lavado y desinfección de tanques', '300 000 0004', 'Concepto sanitario', sumarDias(hoyBogota(), 120)],
+      ]) await c.query('insert into proveedores (nombre, especialidad, telefono, certificacion, certificacion_vence) values ($1,$2,$3,$4,$5)', [nombre, especialidad, telefono, cert, vence]);
+
+      // ---- Un usuario por rol (usuarios, cédulas y nombres inventados). Recepción Aladdin es una cuenta compartida.
       const hash = await hashClave(CLAVE_DEMO);
       const usuarios = {};
-      for (const [k, cedula, nombre, rol, uns, extra] of [
-        ['gerente', '1000000001', 'Gerencia Demo', 'gerencia', [], {}],
-        ['jefe', '1000000002', 'Jorge Mantenimiento', 'jefe', [], { todas: true }],
-        ['op1', '1000000003', 'Óscar Técnico', 'operador', [ald.id], {}],
-        ['op2', '1000000004', 'Pablo Técnico', 'operador', [ald.id, hol.id], {}],
-        ['op3', '1000000005', 'Ramiro Técnico', 'operador', [hol.id], {}],
-        ['adminAld', '1000000006', 'Adriana Administra', 'admin', [ald.id], {}],
-        ['adminHol', '1000000007', 'Hernán Administra', 'admin', [hol.id], {}],
-        ['recAld', '1000000008', 'Recepción Aladdin', 'recepcion', [ald.id], { compartido: true }],
-        ['recHol', '1000000009', 'Rosa Recepción', 'recepcion', [hol.id], {}],
-      ]) {
-        const { rows: [u] } = await c.query(`insert into usuarios (cedula, nombre, rol, clave_hash, compartido, todas_unidades, debe_cambiar_clave) values ($1,$2,$3,$4,$5,$6,false) returning id, nombre`,
-          [cedula, nombre, rol, hash, !!extra.compartido, !!extra.todas]);
+      for (const [k, login, cedula, nombre, rol, uns, extra] of USUARIOS_DEMO.map((x) => [...x.slice(0, 5), x[5] === 'ALD' ? [ald.id] : x[5] === 'HOL' ? [hol.id] : x[5] === 'AMBAS' ? [ald.id, hol.id] : [], x[6] || {}])) {
+        const { rows: [u] } = await c.query(`insert into usuarios (usuario, cedula, nombre, cargo, rol, clave_hash, compartido, todas_unidades, debe_cambiar_clave, nombres_frecuentes)
+          values ($1,$2,$3,$4,$5,$6,$7,$8,false,$9) returning id, nombre`,
+        [login, cedula, nombre, extra.cargo || null, rol, hash, !!extra.compartido, !!extra.todas, extra.nombres || []]);
         for (const un of uns) await c.query('insert into usuario_unidades (usuario_id, unidad_id) values ($1, $2)', [u.id, un]);
-        usuarios[k] = { ...u, cedula, rol };
+        usuarios[k] = { ...u, usuario: login, rol };
       }
       const U = usuarios;
       const ctx = { dirFotos, ahora, jefe: U.jefe, recepcion: (un) => (un.id === ald.id ? U.recAld : U.recHol) };
@@ -223,7 +240,7 @@ export async function cargarDemo({ databaseUrl, dirFotos, admin = {}, log = cons
       await pendiente(c, ctx, { unidad: ald, ubicacion: habit(ald, 102), categoria: cat('Plomería'), titulo: 'Fuga grave en el baño', descripcion: 'Sale agua por debajo del lavamanos y moja el piso de la habitación.', prioridad: 'muy_urgente', creado: ahora - 1.5 * H, final: 'reportado', reporta: U.recAld, ...nombreRecAld('Laura'), fuera: true });
       await pendiente(c, ctx, { unidad: ald, ubicacion: habit(ald, 107), categoria: cat('Aire acondicionado'), titulo: 'El aire no enfría', prioridad: 'urgente', creado: ahora - 20 * H, final: 'asignado', reporta: U.recAld, ...nombreRecAld('Camila'), resp: U.op1 });
       await pendiente(c, ctx, { unidad: ald, ubicacion: habit(ald, 110), categoria: cat('TV y señal'), titulo: 'TV sin señal', prioridad: 'normal', creado: h(1.2), final: 'en_proceso', reporta: U.recAld, ...nombreRecAld('Diana'), resp: U.op2, comentario: [U.op2, 'Revisé el cable: el problema es del decodificador. Pedí uno a la oficina.'] });
-      await pendiente(c, ctx, { unidad: ald, ubicacion: habit(ald, 103), categoria: cat('Jacuzzi o sauna'), titulo: 'Bomba del jacuzzi hace ruido', prioridad: 'urgente', creado: h(2), final: 'en_espera', espera: 'Proveedor externo: técnico de bombas viene el viernes', reporta: U.adminAld, resp: U.op1 });
+      await pendiente(c, ctx, { unidad: ald, ubicacion: habit(ald, 103), categoria: cat('Jacuzzi o sauna'), titulo: 'Bomba del jacuzzi hace ruido', prioridad: 'urgente', creado: h(2), final: 'en_espera', espera: 'Proveedor externo: el técnico de bombas viene el viernes', proveedor: 'Bombas y Jacuzzis Demo', compromiso: sumarDias(hoyBogota(), 2), reporta: U.adminAld, resp: U.op1 });
       await pendiente(c, ctx, { unidad: ald, ubicacion: area(ald, 'Lavandería'), categoria: cat('Electrodomésticos y equipos'), titulo: 'Lavadora no centrifuga', prioridad: 'normal', creado: h(3.5), final: 'reportado', reporta: U.adminAld });
       await pendiente(c, ctx, { unidad: ald, ubicacion: habit(ald, 105), categoria: cat('Eléctrico'), titulo: 'No prende la luz del baño', prioridad: 'urgente', creado: ahora - 9 * H, final: 'terminado', reporta: U.recAld, ...nombreRecAld('Laura'), resp: U.op1, solucion: 0.25, materiales: [['Bombillo LED', 2, 8000]] });
       await pendiente(c, ctx, { unidad: ald, ubicacion: habit(ald, 104), categoria: cat('Plomería'), titulo: 'Sanitario tapado', prioridad: 'urgente', creado: h(1.6), final: 'reabierto', reabrir: true, reporta: U.recAld, ...nombreRecAld('Camila'), resp: U.op2, solucion: 0.3 });
@@ -234,7 +251,7 @@ export async function cargarDemo({ databaseUrl, dirFotos, admin = {}, log = cons
       await pendiente(c, ctx, { unidad: hol, ubicacion: habit(hol, 301), categoria: cat('Mobiliario'), titulo: 'Espejo roto', prioridad: 'normal', creado: h(5), final: 'reportado', reporta: U.recHol });
       await pendiente(c, ctx, { unidad: hol, ubicacion: area(hol, 'Cuarto de máquinas'), categoria: cat('Eléctrico'), titulo: 'Breaker se dispara', prioridad: 'urgente', creado: ahora - 14 * H, final: 'en_proceso', reporta: U.adminHol, resp: U.op2 });
       await pendiente(c, ctx, { unidad: hol, ubicacion: habit(hol, 206), categoria: cat('Aire acondicionado'), titulo: 'El aire gotea', prioridad: 'urgente', creado: h(1.1), final: 'terminado', reporta: U.recHol, resp: U.op3, solucion: 0.6 });
-      await pendiente(c, ctx, { unidad: hol, ubicacion: habit(hol, 208), categoria: cat('Carpintería'), titulo: 'Puerta descuadrada', prioridad: 'puede_esperar', creado: h(9), final: 'en_espera', espera: 'Autorización: cambio de marco completo', reporta: U.adminHol, resp: U.op3 });
+      await pendiente(c, ctx, { unidad: hol, ubicacion: habit(hol, 208), categoria: cat('Carpintería'), titulo: 'Puerta descuadrada', prioridad: 'puede_esperar', creado: h(9), final: 'en_espera', espera: 'Autorización: cambio de marco completo', esperaQuien: 'Gerencia', compromiso: sumarDias(hoyBogota(), -1), reporta: U.adminHol, resp: U.op3 });
       await pendiente(c, ctx, { unidad: hol, ubicacion: habit(hol, 202), categoria: cat('Jacuzzi o sauna'), titulo: 'No calienta el agua del jacuzzi', prioridad: 'urgente', creado: h(3), final: 'verificado', reporta: U.recHol, resp: U.op3, solucion: 0.5 });
 
       await c.query(`insert into auditoria (usuario_id, accion, detalle) values ($1, 'importacion', '{"demo": true}')`, [U.gerente.id]);
@@ -254,7 +271,7 @@ async function cargarExtrasDemo(db) {
   await tx(db, async (c) => {
     const ub = async (sigla, nombre) => (await c.query('select u.* from ubicaciones u join unidades x on x.id = u.unidad_id where x.sigla = $1 and u.nombre = $2', [sigla, nombre])).rows[0];
     const cat = async (n) => (await c.query('select id from categorias where nombre = $1', [n])).rows[0].id;
-    const usuario = async (ced) => (await c.query('select id from usuarios where cedula = $1', [ced])).rows[0].id;
+    const usuario = async (login) => (await c.query('select id from usuarios where usuario = $1', [login])).rows[0].id;
     const equipo = async (sigla, lugar, tipo, nombre, marca, compra, garantia) => {
       const u = lugar ? await ub(sigla, lugar) : null;
       const { rows: [e] } = await c.query(`insert into equipos (unidad_id, ubicacion_id, tipo, nombre, marca, modelo, fecha_compra, garantia_hasta)
@@ -278,7 +295,7 @@ async function cargarExtrasDemo(db) {
       where e.ubicacion_id = r.ubicacion_id and e.tipo = 'Jacuzzi' and r.categoria_id = ca.id`);
 
     // Mantenimiento preventivo
-    const op1 = await usuario('1000000003'), op3 = await usuario('1000000005');
+    const op1 = await usuario('oscar.tecnico'), op3 = await usuario('ramiro.tecnico');
     const prev = async (sigla, lugar, catNom, titulo, cada, unidad, proxima, resp, equipoId = null) => {
       const u = await ub(sigla, lugar);
       await c.query(`insert into preventivos (unidad_id, ubicacion_id, equipo_id, categoria_id, titulo, prioridad, cada, unidad_tiempo, proxima, responsable_id)
@@ -306,8 +323,5 @@ if (esPrincipal) {
   });
   console.log(`\nDemo cargada: ${r.reportes} pendientes ficticios en Motel Aladdin (ALD) y Motel Hollywood (HOL).`);
   console.log(`Todos los usuarios de la demo tienen la clave: ${r.clave}\n`);
-  console.table([
-    ['1000000001', 'Gerencia'], ['1000000002', 'Jefe de mantenimiento (todas)'], ['1000000003', 'Operador (ALD)'], ['1000000004', 'Operador (ALD y HOL)'],
-    ['1000000005', 'Operador (HOL)'], ['1000000006', 'Administrador (ALD)'], ['1000000007', 'Administrador (HOL)'], ['1000000008', 'Recepción ALD (compartido)'], ['1000000009', 'Recepción (HOL)'],
-  ].map(([cedula, rol]) => ({ cedula, rol })));
+  console.table(USUARIOS_DEMO.map((x) => ({ usuario: x[1], rol: x[4], unidades: x[5] || 'todas', compartido: x[6]?.compartido ? 'sí' : '' })));
 }

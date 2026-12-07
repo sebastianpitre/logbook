@@ -1,6 +1,6 @@
 // Flujo de estados de un pendiente: qué acción se puede hacer, desde qué estado, quién y con qué datos.
 // El servidor rechaza todo lo que no esté aquí; la web lo usa para mostrar solo los botones válidos.
-import { ABIERTOS, PENDIENTES } from './constantes.js';
+import { ABIERTOS, PENDIENTES, PRIORIDAD_FUERA_DE_SERVICIO } from './constantes.js';
 
 const TODOS = ['gerencia', 'jefe', 'operador', 'admin', 'recepcion'];
 
@@ -67,7 +67,8 @@ const texto = (v) => (typeof v === 'string' ? v.trim() : '');
 
 /**
  * Valida la acción completa: permiso, estado y datos obligatorios.
- * `datos`: { responsableId, motivo, comentario, nota, fotos, prioridad }.
+ * `datos`: { responsableId, motivo, quien, proveedorId, compromiso, comentario, nota, fotos, prioridad }.
+ * `reporte.fueraDeServicio`: la habitación sigue bloqueada por este pendiente.
  * Devuelve { error } o { estado, responsableId }.
  */
 export function validarAccion(accion, reporte, usuario, datos = {}) {
@@ -87,6 +88,9 @@ export function validarAccion(accion, reporte, usuario, datos = {}) {
       break;
     case 'esperar':
       if (!texto(datos.motivo)) return { error: 'Escriba el motivo de la espera.' };
+      // Quién: un proveedor del directorio o un texto (gerencia, un repuesto pedido a…)
+      if (!datos.proveedorId && !texto(datos.quien)) return { error: 'Indique de quién se espera (proveedor o persona).' };
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(datos.compromiso || ''))) return { error: 'Escriba la fecha de compromiso.' };
       break;
     case 'terminar':
       if (!texto(datos.nota)) return { error: 'Escriba una nota de lo que se hizo.' };
@@ -103,6 +107,9 @@ export function validarAccion(accion, reporte, usuario, datos = {}) {
     case 'prioridad':
       if (!datos.prioridad) return { error: 'Elija la nueva prioridad.' };
       if (datos.prioridad === reporte.prioridad) return { error: 'El pendiente ya tiene esa prioridad.' };
+      if (reporte.fueraDeServicio && datos.prioridad !== PRIORIDAD_FUERA_DE_SERVICIO && texto(datos.comentario).length < 5) {
+        return { error: 'La habitación está fuera de servicio: escriba por qué se baja la prioridad.' };
+      }
       break;
     case 'comentar':
       if (!texto(datos.comentario) && !(datos.fotos?.length)) return { error: 'Escriba un comentario o agregue una foto.' };

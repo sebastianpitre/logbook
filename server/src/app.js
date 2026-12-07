@@ -17,7 +17,7 @@ import { crearTareas } from './tareas.js';
 import { rutasInformes } from './informes.js';
 import { rutasExtras, generarPreventivos, sembrarChequeo } from './extras.js';
 import { veUnidad } from './logic/permisos.js';
-import { CATEGORIAS_INICIALES, PRIORIDADES_INICIALES, AJUSTES_POR_DEFECTO } from './logic/constantes.js';
+import { CATEGORIAS_INICIALES, PRIORIDADES_INICIALES, AJUSTES_POR_DEFECTO, limpiarUsuario } from './logic/constantes.js';
 
 /** Datos iniciales: categorías, prioridades, ajustes y el usuario de gerencia. No toca lo que ya existe. */
 export async function sembrar(db, log, { usuario, clave }) {
@@ -32,8 +32,8 @@ export async function sembrar(db, log, { usuario, clave }) {
   const { rows: [u] } = await db.query('select count(*)::int as n from usuarios');
   if (!u.n) {
     const clave0 = clave || Math.random().toString(36).slice(2, 12);
-    await db.query(`insert into usuarios (cedula, nombre, rol, clave_hash, todas_unidades, debe_cambiar_clave) values ($1, 'Gerencia', 'gerencia', $2, true, true)`,
-      [(usuario || 'gerencia').toLowerCase(), await hashClave(clave0)]);
+    await db.query(`insert into usuarios (usuario, nombre, rol, clave_hash, todas_unidades, debe_cambiar_clave) values ($1, 'Gerencia', 'gerencia', $2, true, true)`,
+      [limpiarUsuario(usuario || 'gerencia'), await hashClave(clave0)]);
     if (!clave) log.warn(`Usuario inicial creado: ${usuario || 'gerencia'} / ${clave0} (debe cambiarla al ingresar).`);
   }
 }

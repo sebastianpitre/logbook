@@ -37,11 +37,11 @@ export function ProveedorAvisos({ children }) {
 export const useAvisos = () => useContext(CtxAvisos);
 
 // ---------- Modal (hoja inferior en el celular, ventana en el computador)
-export function Modal({ titulo, onCerrar, children, pie, ancho = false, descripcion }) {
+export function Modal({ titulo, onCerrar, children, pie, ancho = false, descripcion, sinCerrar = false }) {
   const ref = useRef(null);
   useEffect(() => {
     const previo = document.activeElement;
-    const tecla = (e) => { if (e.key === 'Escape') onCerrar(); };
+    const tecla = (e) => { if (e.key === 'Escape' && !sinCerrar) onCerrar(); };
     document.addEventListener('keydown', tecla);
     const foco = ref.current?.querySelector('[data-foco], input:not([type=file]), select, textarea');
     (foco || ref.current)?.focus({ preventScroll: true });
@@ -49,11 +49,11 @@ export function Modal({ titulo, onCerrar, children, pie, ancho = false, descripc
     return () => { document.removeEventListener('keydown', tecla); document.body.style.overflow = ''; previo?.focus?.({ preventScroll: true }); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return createPortal(
-    <div className="velo" onMouseDown={(e) => { if (e.target === e.currentTarget) onCerrar(); }}>
+    <div className="velo" onMouseDown={(e) => { if (e.target === e.currentTarget && !sinCerrar) onCerrar(); }}>
       <div className={`modal ${ancho ? 'ancho' : ''}`} role="dialog" aria-modal="true" aria-label={titulo} ref={ref} tabIndex={-1}>
         <div className="modal-cab">
           <div><h2>{titulo}</h2>{descripcion && <p className="tenue peq" style={{ marginTop: 4 }}>{descripcion}</p>}</div>
-          <button className="btn btn-fantasma btn-icono" onClick={onCerrar} aria-label="Cerrar"><Icon n="cerrar" /></button>
+          {!sinCerrar && <button className="btn btn-fantasma btn-icono" onClick={onCerrar} aria-label="Cerrar"><Icon n="cerrar" /></button>}
         </div>
         <div className="modal-cuerpo">{children}</div>
         {pie && <div className="modal-pie">{pie}</div>}
@@ -110,14 +110,16 @@ export function Semaforo({ r, conTexto = true }) {
   if (s.cerrado) texto = NOMBRE_SEMAFORO[s.estado];
   else if (s.estado === 'vencido') texto = `Vencido hace ${duracion(-s.restante)}`;
   else texto = `Vence en ${duracion(s.restante)}`;
-  return <span className={`semaforo ${s.estado}`} title={`${NOMBRE_SEMAFORO[s.estado]}: ${Math.round(s.usado * 100)} % del tiempo objetivo (${r.horasObjetivo} h)`}>{conTexto && texto}</span>;
+  // En espera el reloj está pausado: no corre el tiempo objetivo
+  if (s.pausado) texto = s.estado === 'vencido' ? `Pausado (vencido por ${duracion(-s.restante)})` : `Pausado · quedan ${duracion(s.restante)}`;
+  return <span className={`semaforo ${s.estado}${s.pausado ? ' pausado' : ''}`} title={`${NOMBRE_SEMAFORO[s.estado]}${s.pausado ? ' (reloj pausado mientras está en espera)' : ''}: ${Math.round(s.usado * 100)} % del tiempo objetivo (${r.horasObjetivo} h)`}>{conTexto && texto}</span>;
 }
 
 export function Espera({ r }) {
   const { ahora } = useApp();
   const t = tiempoEspera(r, ahora);
   if (!t) return null;
-  return <span className="pill" title="Tiempo en espera (no se descuenta del semáforo)"><Icon n="pausa" t={12} />{duracion(t)} en espera</span>;
+  return <span className="pill" title="Tiempo en espera: no cuenta para el tiempo objetivo"><Icon n="pausa" t={12} />{duracion(t)} en espera</span>;
 }
 
 // ---------- Fotos

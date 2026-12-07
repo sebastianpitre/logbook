@@ -456,3 +456,16 @@ details.rol-ayuda > div { padding: 0 1rem 1rem; }
 @keyframes pulso { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, currentColor 0%, transparent); } }
 @keyframes latido { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--acento) 60%, transparent); } 100% { box-shadow: 0 0 0 14px transparent; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* ---------- Fase 1 de mejoras: cuentas del dispositivo, persona de la cuenta compartida */
+.cuentas-dispositivo { display: grid; gap: .4rem; }
+.cuenta-dispositivo { display: flex; align-items: stretch; border: 1px solid var(--linea-fuerte); border-radius: var(--r); background: var(--panel); overflow: hidden; }
+.cuenta-dispositivo[aria-pressed='true'] { border-color: var(--acento); box-shadow: 0 0 0 2px color-mix(in srgb, var(--acento) 25%, transparent); }
+.cuenta-dispositivo > button:first-child { flex: 1; display: flex; align-items: center; gap: .6rem; padding: .55rem .75rem; background: none; border: 0; text-align: left; cursor: pointer; color: var(--tinta); min-height: 48px; font: inherit; }
+.cuenta-dispositivo > button:first-child span { display: flex; flex-direction: column; line-height: 1.2; }
+.cuenta-dispositivo small { color: var(--tinta-3); font-size: .78rem; }
+.cuenta-dispositivo .quitar { border: 0; border-left: 1px solid var(--linea); background: none; width: 44px; cursor: pointer; color: var(--tinta-2); display: grid; place-items: center; }
+.persona-actual { display: flex; align-items: center; gap: .4rem; font-size: .82rem; margin-top: .35rem; }
+.persona-actual button { background: none; border: 0; color: var(--acento); font-weight: 700; cursor: pointer; padding: 0; font: inherit; font-size: .82rem; }
+.nombres-rapidos { display: flex; flex-wrap: wrap; gap: .4rem; }
+.semaforo.pausado { color: var(--tinta-3); }

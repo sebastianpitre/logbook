@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { useApp } from './estado.jsx';
+import { useApp, cuentasDelDispositivo } from './estado.jsx';
 import { api } from './api.js';
 import Icon from './ui/Icon.jsx';
-import { useAvisos } from './ui/componentes.jsx';
+import { Modal, useAvisos } from './ui/componentes.jsx';
 import { enviarCola, iniciarEnvioAutomatico, listarCola, quitarDeCola } from './ui/cola.js';
 
 // Menú por rol. `permiso` usa las reglas de @logica/permisos.js
@@ -52,6 +52,10 @@ function Menu({ alNavegar }) {
       </nav>
       <div className="barra-pie">
         <div className="quien">{usuario.nombre}</div>
+        {usuario.compartido && (
+          <div className="persona-actual"><Icon n="persona" t={14} /><span>Usando: <strong>{usuario.persona || 'sin indicar'}</strong></span>
+            <button onClick={() => { alNavegar?.(); window.dispatchEvent(new CustomEvent('logbook:elegir-persona')); }}>Cambiar</button></div>
+        )}
         <div className="rol">{nombreRol}{usuario.unidadesDetalle?.length && !usuario.todas ? ` · ${usuario.unidadesDetalle.map((u) => u.sigla).join(', ')}` : ''}</div>
         <div className="fila" style={{ marginTop: '.75rem' }}>
           <button className="btn btn-chico" onClick={() => setTema(tema === 'oscuro' ? 'claro' : 'oscuro')} aria-label={tema === 'oscuro' ? 'Usar tema claro' : 'Usar tema oscuro'}>
@@ -88,12 +92,58 @@ export default function Marco() {
         </NavLink>
         <button onClick={() => setCajon(true)} aria-label="Más opciones"><Icon n="menu" t={22} />Más</button>
       </nav>
+      <ElegirPersona />
       {cajon && (
         <div className="cajon" onClick={(e) => { if (e.target === e.currentTarget) setCajon(false); }}>
           <div className="cajon-panel" role="dialog" aria-label="Menú"><Menu alNavegar={() => setCajon(false)} /></div>
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * Cuenta compartida (p. ej. recepcion.aladdin): al entrar se pregunta quién la está usando. Ese nombre queda en
+ * la sesión de este dispositivo y en el historial de todo lo que haga («Laura (Recepción Aladdin)»).
+ */
+function ElegirPersona() {
+  const { usuario, cambiarPersona } = useApp();
+  const avisar = useAvisos();
+  const [abierto, setAbierto] = useState(false);
+  const [nombre, setNombre] = useState('');
+  const [enviando, setEnviando] = useState(false);
+  const falta = !!usuario?.compartido && !usuario.persona && !usuario.sinConexion && !usuario.debeCambiar;
+  useEffect(() => {
+    const abrir = () => { setNombre(''); setAbierto(true); };
+    window.addEventListener('logbook:elegir-persona', abrir);
+    return () => window.removeEventListener('logbook:elegir-persona', abrir);
+  }, []);
+  if (!usuario?.compartido || (!falta && !abierto)) return null;
+  const locales = cuentasDelDispositivo().find((c) => c.usuario === usuario.usuario)?.nombres || [];
+  const frecuentes = [...new Set([...locales, ...(usuario.nombresFrecuentes || [])])].slice(0, 12);
+  const guardar = async (n) => {
+    const v = (n ?? nombre).trim();
+    if (v.length < 2) return;
+    setEnviando(true);
+    try { await cambiarPersona(v); setAbierto(false); avisar(`Listo: ${v} está usando la cuenta.`); } catch (e) { avisar(e.message, 'error'); } finally { setEnviando(false); }
+  };
+  return (
+    <Modal titulo="¿Quién está usando la cuenta?" descripcion={`${usuario.nombre} es una cuenta compartida. Su nombre queda en lo que reporte y verifique.`}
+      sinCerrar={falta} onCerrar={() => setAbierto(false)}
+      pie={<button className="btn btn-primario" disabled={enviando || nombre.trim().length < 2} onClick={() => guardar()}>Continuar</button>}>
+      {frecuentes.length > 0 && (
+        <div className="pila-chica">
+          <span className="negrita peq">Elegir rápido</span>
+          <div className="nombres-rapidos">
+            {frecuentes.map((n) => <button key={n} className="chip" disabled={enviando} onClick={() => guardar(n)}><Icon n="persona" t={14} />{n}</button>)}
+          </div>
+        </div>
+      )}
+      <label className="campo"><span>{frecuentes.length ? 'U otro nombre' : 'Su nombre'}</span>
+        <input className="entrada" value={nombre} onChange={(e) => setNombre(e.target.value)} maxLength={80} autoComplete="off" placeholder="Nombre y apellido"
+          onKeyDown={(e) => { if (e.key === 'Enter') guardar(); }} />
+      </label>
+    </Modal>
   );
 }
 
@@ -153,7 +203,7 @@ function ColaSinSenal() {
   return (
     <div className="banda alerta" style={{ borderRadius: 0, flexWrap: 'wrap' }} role="status">
       <Icon n="nube" />
-      <span className="crece">{cola.length} reporte{cola.length > 1 ? 's' : ''} guardado{cola.length > 1 ? 's' : ''} en el celular{conError.length ? `, ${conError.length} con problema` : ': se enviará solo al volver la señal'}.</span>
+      <span className="crece">{cola.length} reporte{cola.length > 1 ? 's' : ''} guardado{cola.length > 1 ? 's' : ''} en el celular{conError.length ? `, ${conError.length} con problema` : cola.length > 1 ? ': se enviarán solos al volver la señal' : ': se enviará solo al volver la señal'}.</span>
       {enLinea && <button className="btn btn-chico" onClick={() => enviarCola().then(() => listarCola().then(setCola))}>Enviar ahora</button>}
       <button className="btn btn-chico btn-fantasma" onClick={() => setVer(!ver)}>{ver ? 'Ocultar' : 'Ver'}</button>
       {ver && (

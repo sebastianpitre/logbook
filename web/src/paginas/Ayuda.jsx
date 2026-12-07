@@ -43,8 +43,10 @@ const MANUAL = {
         <li>Si quedó bien, toque <strong>Verificar</strong>. Si no, toque <strong>Reabrir</strong> y escriba qué falta: vuelve al mismo técnico.</li>
       </ol>
       <p>Si nadie verifica en 48 horas, el sistema lo verifica solo y lo deja anotado.</p>
-      <h3>Usuario compartido</h3>
-      <p>Si varias personas usan el mismo usuario de recepción, el sistema le pide su nombre al reportar, comentar o verificar. Se recuerda en ese celular.</p>
+      <h3>Cuenta compartida</h3>
+      <p>Si varias personas usan la misma cuenta (por ejemplo <em>recepcion.aladdin</em>), al entrar el sistema pregunta «¿Quién está usando la cuenta?». Ese nombre queda en todo lo que reporte, comente o verifique, así: «Laura (Recepción Aladdin)». Al cambiar de turno, toque <strong>Cambiar</strong> en el menú, debajo del nombre de la cuenta.</p>
+      <h3>En espera</h3>
+      <p>Al poner un pendiente en espera se indica de quién se espera (un proveedor del directorio o una persona) y la fecha de compromiso. Mientras está en espera, el reloj del tiempo objetivo se pausa; si la fecha de compromiso pasa, el sistema avisa.</p>
     </>
   ),
   operador: (
@@ -93,7 +95,8 @@ const MANUAL = {
       <ul>
         <li><strong>Configuración › Unidades</strong>: cada motel con su sigla (ALD, HOL). Al crear una se agregan sus áreas comunes.</li>
         <li><strong>Habitaciones y áreas</strong>: agregue varias de una vez (101-120). Nada se borra: se desactiva y el historial queda.</li>
-        <li><strong>Usuarios</strong>: el usuario es la cédula. Cada rol ve solo sus unidades. Desactivar quita el acceso de inmediato.</li>
+        <li><strong>Usuarios</strong>: cada uno entra con un usuario libre (recepcion.aladdin, mtto.hollywood); la cédula es opcional. Las cuentas pueden ser personales o compartidas. Solo gerencia los administra (y el jefe de mantenimiento, si se habilita en Tiempos y ajustes). Después de 5 intentos fallidos el usuario se bloquea 15 minutos; restablecer la clave lo desbloquea. Desactivar quita el acceso de inmediato.</li>
+        <li><strong>Fuera de servicio</strong>: un reporte con la habitación fuera de servicio queda «Muy urgente», salvo que quien reporta escriba por qué debe tener otra prioridad.</li>
         <li><strong>Importar Excel</strong>: descargue la plantilla, llénela y súbala. Muestra errores antes de guardar y no duplica.</li>
         <li><strong>Tiempos objetivo</strong> por prioridad y horas para la verificación automática.</li>
         <li><strong>Informes</strong>: abiertos, vencidos, cerrados, tiempos (promedio y mediana), cumplimiento, retrabajo, habitaciones bloqueadas, ubicaciones con más fallas, costos y desempeño por operador. Excel y PDF.</li>

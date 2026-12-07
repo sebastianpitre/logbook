@@ -34,8 +34,9 @@ Después, para actualizar: `cd ~/logbook && sudo ./logbook.sh actualizar`.
 | **Lista de chequeo** | Revisión de una habitación ítem por ítem (bien, malo, no aplica). Cada ítem malo crea un pendiente con su categoría y prioridad; si ya había uno abierto igual, no lo repite. |
 | **Materiales y costos** | Repuestos (cantidad y valor) y contratista externo al terminar o después; suman en el detalle, en la hoja de vida del equipo y en los informes por unidad, habitación y categoría. |
 | **Sin señal** | Si no hay internet, el reporte y sus fotos se guardan en el celular y se envían solos al volver la señal. La app abre aunque no haya conexión. |
-| **Auditoría** | Ingresos (y los intentos fallidos) y cambios de configuración y usuarios. Solo gerencia. |
-| **Configuración** | Mi cuenta, unidades, habitaciones y áreas (se agregan por rangos: 101-120), usuarios, categorías, tiempos objetivo e importación desde Excel. |
+| **Auditoría** | Ingresos (con IP y dispositivo), intentos fallidos, bloqueos por intentos y cambios de configuración y usuarios. Solo gerencia. |
+| **Configuración** | Mi cuenta, unidades, habitaciones y áreas (se agregan por rangos: 101-120), usuarios, proveedores, categorías, tiempos y ajustes, e importación desde Excel. |
+| **Proveedores** | Directorio de técnicos y empresas externas (aires, jacuzzi, cerrajería, tanques, extintores) con contacto, especialidad, certificación y su vencimiento. Se eligen al poner un pendiente en espera. |
 | **Ayuda** | Manual corto para cada rol. |
 
 ### Roles
@@ -43,12 +44,12 @@ Después, para actualizar: `cd ~/logbook && sudo ./logbook.sh actualizar`.
 | Rol | Alcance | Qué puede hacer |
 |---|---|---|
 | Gerencia | Todas las unidades | Todo: unidades, usuarios de cualquier rol, catálogos, tiempos objetivo, anular |
-| Jefe de mantenimiento | Todas o las asignadas | Asignar, cambiar prioridad, poner en espera, terminar, verificar, reabrir, anular |
+| Jefe de mantenimiento | Todas o las asignadas | Asignar, cambiar prioridad, poner en espera, terminar, verificar, reabrir, anular, proveedores. Usuarios (operadores, administradores y recepción) solo si gerencia lo habilita |
 | Operador de mantenimiento | Sus unidades | Mis tareas, tomar, iniciar, avances, terminar con foto |
-| Administrador de motel | Su motel | Verificar, reabrir, anular, usuarios de recepción de su motel |
+| Administrador de motel | Su motel | Verificar, reabrir, anular |
 | Recepción | Su unidad | Reportar, ver pendientes, comentar, verificar terminados |
 
-El usuario es el **número de cédula**. La clave inicial se muestra una sola vez y se cambia en el primer ingreso. Los permisos se validan en el servidor en cada petición (rol + unidades).
+**Usuarios.** Cada cuenta entra con un **usuario libre** (recepcion.aladdin, mtto.hollywood, jefe.mantenimiento); la cédula es un dato opcional del perfil, solo para cuentas personales. Hay cuentas **personales** y **compartidas**: en una compartida, al entrar se pregunta «¿Quién está usando la cuenta?» (con botones de nombres frecuentes) y ese nombre queda en todo lo que haga: «Laura (Recepción Aladdin)». No hay auto-registro. La pantalla de ingreso no muestra una lista de usuarios: con «Recordar usuario en este dispositivo» solo aparecen las cuentas que ya entraron en ese celular. La clave inicial se muestra una sola vez y se cambia en el primer ingreso. **5 intentos fallidos bloquean el usuario 15 minutos** (queda en Auditoría); restablecer la clave lo desbloquea. Los permisos se validan en el servidor en cada petición (rol + unidades).
 
 ### Flujo de estados
 
@@ -63,10 +64,13 @@ Push de la PWA (Web Push, claves VAPID que crea `logbook.sh instalar`) y la mism
 - **Asignado** → el operador.
 - **Terminado** → administrador y recepción de esa unidad, para verificar.
 - **Vencido** → jefe y gerencia (un solo aviso por pendiente).
+- **Fecha de compromiso vencida** de un pendiente en espera → jefe, gerencia y el responsable.
 
 ### Semáforo y tiempos objetivo
 
-Muy urgente 4 h · Urgente 24 h · Normal 72 h · Puede esperar 15 días (configurables por gerencia). El semáforo se calcula en horas corridas desde el reporte: a tiempo, por vencer (más del 75 % del tiempo usado) o vencido.
+Muy urgente 4 h · Urgente 24 h · Normal 72 h · Puede esperar 15 días (configurables por gerencia). El semáforo se calcula en horas corridas desde el reporte **sin contar el tiempo en espera**: mientras un pendiente está En espera, su reloj se pausa (el detalle muestra aparte el tiempo propio y el tiempo en espera), y el cumplimiento de los informes usa el tiempo propio. Poner en espera pide de quién se espera (un proveedor del directorio o una persona) y la fecha de compromiso; si pasa, el sistema avisa.
+
+Una habitación **fuera de servicio** es «Muy urgente»: al marcarla, la prioridad sube sola; para dejar otra hay que escribir por qué (queda en el historial). Bajar después la prioridad de una habitación que sigue bloqueada también pide el motivo. El tiempo de bloqueo se muestra solo en el pendiente que bloqueó la habitación; los demás de esa habitación dicen «Habitación bloqueada por ALD-0002».
 
 ## Decisiones tomadas (donde el pedido no lo decía)
 
@@ -93,6 +97,29 @@ Muy urgente 4 h · Urgente 24 h · Normal 72 h · Puede esperar 15 días (config
 21. **Equipos**: los puede ver el operador y el administrador; los crean y editan el jefe y gerencia. Dar de baja un equipo conserva su hoja de vida.
 22. **Puerto**: el documento pedía 127.0.0.1:8083, pero en el servidor ese puerto ya lo tenía otro proyecto. `instalar` usa el 8083 si está libre y, si no, el siguiente libre (respetando lo que escucha, lo que nginx usa y lo reservado), y lo deja anotado. El nginx de Logbook apunta siempre al puerto elegido.
 
+### Mejoras pedidas por gerencia (06/12/2026)
+
+El documento «Logbook – Requerimientos de mejora para el programador» se entrega en cuatro fases:
+
+| Fase | Contenido | Estado |
+|---|---|---|
+| 1 | Usuarios sin cédula y cuentas compartidas, correcciones de lógica (secciones 1 y 6) | Hecha |
+| 2 | Activos con hoja de vida ampliada, carga masiva por Excel y etiquetas QR (sección 5) | Pendiente |
+| 3 | Cronograma anual, ejecución activo por activo, exportación a Excel y PDF (secciones 2 y 3) | Pendiente |
+| 4 | Formatos PDF para entes de control y mejoras adicionales (secciones 4 y 7) | Pendiente |
+
+Decisiones de la fase 1:
+
+23. **Migración de usuarios**: el usuario de cada cuenta existente pasa a ser su cédula actual (o el texto que tenía, como «gerencia»); nadie pierde su historial. Lo que no es una cédula de verdad (5 a 12 dígitos) deja de guardarse como cédula. Gerencia puede cambiar el usuario cuando quiera.
+24. **El administrador de motel ya no crea usuarios de recepción**: el documento dice que solo gerencia (y el jefe, si se habilita) administra usuarios. El ajuste está en Configuración → Tiempos y ajustes; el jefe nunca crea gerencia ni otros jefes y solo maneja sus unidades.
+25. **Persona de la cuenta compartida**: se pregunta al entrar y se guarda en la sesión de ese dispositivo (no en la cuenta), así dos recepcionistas en dos celulares quedan bien registradas. Se puede cambiar en el menú («Cambiar», debajo del nombre). En cada reporte el nombre sigue apareciendo ya lleno y se puede corregir.
+26. **Cuentas recordadas**: solo se guarda en el celular el usuario y el nombre de la cuenta (nunca la clave). Se pueden quitar con la ×.
+27. **Bloqueo por intentos**: cuenta solo las fallas de usuarios que existen; además sigue el límite por IP y usuario (8 en 5 minutos) para frenar a quien prueba usuarios inventados. Con el usuario bloqueado ni la clave correcta entra hasta que pase el tiempo o gerencia lo desbloquee.
+28. **Reloj en espera**: se eligió pausar el reloj (la primera opción del documento). El aviso de vencido tampoco sale mientras está en espera.
+29. **Fuera de servicio y prioridad**: sin motivo escrito (mínimo 5 letras) la prioridad sube sola a «Muy urgente»; el motivo queda en el pendiente y en el historial.
+30. **Proveedores**: el directorio (que el documento pide en la sección 7.4) se adelantó a la fase 1 porque «En espera» lo necesita. Es uno solo para todas las unidades.
+31. **Dispositivo en Auditoría**: se guarda una descripción corta («Android · Chrome») a partir del navegador, para todos los eventos, no solo los ingresos.
+
 ## Desarrollo
 
 Requisitos: Node 22 y PostgreSQL 16.
@@ -110,19 +137,19 @@ Para trabajar: `npm --prefix server run dev` (API en :3000) y `npm --prefix web 
 
 ### Datos de prueba
 
-`npm run demo` (o `sudo ./logbook.sh demo` en el servidor) carga **datos ficticios**: Motel Aladdin (ALD) y Motel Hollywood (HOL), habitaciones y áreas, un usuario por rol y pendientes en todos los estados, con fotos dibujadas (nunca fotos reales). Todos los usuarios de la demo tienen la clave `Demo2026`:
+`npm run demo` (o `sudo ./logbook.sh demo` en el servidor) carga **datos ficticios**: Motel Aladdin (ALD) y Motel Hollywood (HOL), habitaciones y áreas, un usuario por rol, proveedores inventados y pendientes en todos los estados, con fotos dibujadas (nunca fotos reales). Todos los usuarios de la demo tienen la clave `Demo2026`:
 
-| Cédula | Rol |
+| Usuario | Rol |
 |---|---|
-| 1000000001 | Gerencia |
-| 1000000002 | Jefe de mantenimiento (todas) |
-| 1000000003 | Operador (ALD) |
-| 1000000004 | Operador (ALD y HOL) |
-| 1000000005 | Operador (HOL) |
-| 1000000006 | Administrador (ALD) |
-| 1000000007 | Administrador (HOL) |
-| 1000000008 | Recepción ALD (usuario compartido) |
-| 1000000009 | Recepción HOL |
+| gerente.demo | Gerencia |
+| jefe.mantenimiento | Jefe de mantenimiento (todas) |
+| oscar.tecnico | Operador (ALD) |
+| pablo.tecnico | Operador (ALD y HOL) |
+| ramiro.tecnico | Operador (HOL) |
+| admin.aladdin | Administrador (ALD) |
+| admin.hollywood | Administrador (HOL) |
+| recepcion.aladdin | Recepción ALD (cuenta compartida: Laura, Camila, Diana) |
+| recepcion.hollywood | Recepción HOL |
 
 ### Estructura
 

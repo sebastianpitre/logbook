@@ -1,9 +1,12 @@
 // Permisos por rol (qué secciones ve cada uno). La unidad de cada dato se valida aparte en el servidor.
 
-/** Roles que puede crear cada rol. */
-export function rolesQuePuedeCrear(rol) {
+/**
+ * Roles que puede crear (y editar) cada rol. Solo gerencia administra usuarios; el jefe de mantenimiento
+ * también, si gerencia lo habilita en Ajustes (nunca crea gerencia ni otros jefes). No hay auto-registro.
+ */
+export function rolesQuePuedeCrear(rol, ajustes = {}) {
   if (rol === 'gerencia') return ['gerencia', 'jefe', 'operador', 'admin', 'recepcion'];
-  if (rol === 'admin') return ['recepcion'];
+  if (rol === 'jefe' && ajustes.jefeGestionaUsuarios) return ['operador', 'admin', 'recepcion'];
   return [];
 }
 
@@ -12,7 +15,8 @@ export const P = {
   unidades: (rol) => rol === 'gerencia',
   catalogos: (rol) => rol === 'gerencia', // categorías, tiempos objetivo, ajustes, importación
   ubicaciones: (rol) => ['gerencia', 'jefe'].includes(rol),
-  usuarios: (rol) => ['gerencia', 'admin'].includes(rol),
+  usuarios: (rol, ajustes = {}) => rol === 'gerencia' || (rol === 'jefe' && !!ajustes.jefeGestionaUsuarios),
+  proveedores: (rol) => ['gerencia', 'jefe'].includes(rol),
   auditoria: (rol) => rol === 'gerencia',
   preventivo: (rol) => ['gerencia', 'jefe'].includes(rol),
   equipos: (rol) => ['gerencia', 'jefe', 'operador', 'admin'].includes(rol),

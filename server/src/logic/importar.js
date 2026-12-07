@@ -1,6 +1,6 @@
 // Importación inicial desde Excel: habitaciones, áreas y usuarios.
 // La web lee el archivo y envía las filas; aquí se buscan las columnas por su texto y se validan.
-import { ROLES, NOMBRE_ROL, cedulaValida, limpiarCedula } from './constantes.js';
+import { ROLES, NOMBRE_ROL, cedulaValida, limpiarCedula, limpiarUsuario, usuarioValido } from './constantes.js';
 
 export const normalizar = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 
@@ -16,14 +16,19 @@ export const COLUMNAS = {
     nombre: ['area', 'nombre', 'zona'],
   },
   usuarios: {
-    cedula: ['cedula', 'documento', 'usuario', 'cc', 'numero de cedula'],
+    usuario: ['usuario', 'nombre de usuario', 'login'],
+    cedula: ['cedula', 'documento', 'cc', 'numero de cedula'],
     nombre: ['nombre', 'nombre completo', 'nombres'],
-    rol: ['rol', 'cargo', 'perfil'],
+    rol: ['rol', 'perfil'],
+    cargo: ['cargo', 'puesto'],
     unidades: ['unidades', 'unidad', 'moteles', 'motel', 'siglas'],
     compartido: ['compartido', 'usuario compartido'],
   },
 };
-const OBLIGATORIAS = { habitaciones: ['unidad', 'nombre'], areas: ['unidad', 'nombre'], usuarios: ['cedula', 'nombre', 'rol'] };
+// Un arreglo dentro de la lista significa «cualquiera de estas»: los archivos viejos traen solo la cédula (que pasa a ser el usuario)
+const OBLIGATORIAS = { habitaciones: ['unidad', 'nombre'], areas: ['unidad', 'nombre'], usuarios: [['usuario', 'cedula'], 'nombre', 'rol'] };
+const tiene = (pos, o) => (Array.isArray(o) ? o.some((c) => pos[c] != null) : pos[o] != null);
+const textoObligatorias = (tipo) => OBLIGATORIAS[tipo].map((o) => (Array.isArray(o) ? o.join(' o ') : o)).join(', ');
 
 /** Busca la fila de encabezados (la primera que tenga todas las columnas obligatorias) y arma objetos. */
 export function leerTabla(filas, tipo) {
@@ -35,7 +40,7 @@ export function leerTabla(filas, tipo) {
       const j = cab.findIndex((c) => nombres.includes(c));
       if (j >= 0) pos[campo] = j;
     }
-    if (OBLIGATORIAS[tipo].every((c) => pos[c] != null)) {
+    if (OBLIGATORIAS[tipo].every((o) => tiene(pos, o))) {
       const datos = [];
       for (let k = i + 1; k < filas.length; k++) {
         const f = filas[k] || [];
@@ -47,7 +52,7 @@ export function leerTabla(filas, tipo) {
       return { encontrada: true, datos };
     }
   }
-  return { encontrada: false, datos: [], error: `No se encontró la fila de títulos. Debe tener: ${OBLIGATORIAS[tipo].join(', ')}.` };
+  return { encontrada: false, datos: [], error: `No se encontró la fila de títulos. Debe tener: ${textoObligatorias(tipo)}.` };
 }
 
 const SINONIMOS_ROL = {
@@ -92,11 +97,15 @@ export function validarImportacion({ habitaciones = [], areas = [], usuarios = [
     }
   }
 
-  const cedulas = new Set();
+  const cedulas = new Set(), logins = new Set();
   for (const x of usuarios) {
     const cedula = limpiarCedula(x.cedula);
-    if (!cedulaValida(cedula)) { errores.push({ hoja: 'usuarios', fila: x.fila, mensaje: `Cédula «${x.cedula}» inválida (solo números, 5 a 12 dígitos).` }); continue; }
-    if (cedulas.has(cedula)) { errores.push({ hoja: 'usuarios', fila: x.fila, mensaje: `La cédula ${cedula} está repetida en el archivo.` }); continue; }
+    const compartido = siNo(x.compartido);
+    const usuario = limpiarUsuario(x.usuario || cedula);
+    if (!usuarioValido(usuario)) { errores.push({ hoja: 'usuarios', fila: x.fila, mensaje: `Usuario «${x.usuario || x.cedula || ''}» inválido: de 3 a 40 letras minúsculas, números, punto o guion, sin espacios.` }); continue; }
+    if (logins.has(usuario)) { errores.push({ hoja: 'usuarios', fila: x.fila, mensaje: `El usuario «${usuario}» está repetido en el archivo.` }); continue; }
+    if (cedula && !cedulaValida(cedula)) { errores.push({ hoja: 'usuarios', fila: x.fila, mensaje: `Cédula «${x.cedula}» inválida (solo números, 5 a 12 dígitos).` }); continue; }
+    if (cedula && cedulas.has(cedula)) { errores.push({ hoja: 'usuarios', fila: x.fila, mensaje: `La cédula ${cedula} está repetida en el archivo.` }); continue; }
     if (!x.nombre) { errores.push({ hoja: 'usuarios', fila: x.fila, mensaje: 'Falta el nombre.' }); continue; }
     const rol = rolDesdeTexto(x.rol);
     if (!rol) { errores.push({ hoja: 'usuarios', fila: x.fila, mensaje: `Rol «${x.rol}» no reconocido. Use: ${ROLES.map((r) => NOMBRE_ROL[r]).join(', ')}.` }); continue; }
@@ -109,8 +118,9 @@ export function validarImportacion({ habitaciones = [], areas = [], usuarios = [
     if (!todas && !encontradas.length) { errores.push({ hoja: 'usuarios', fila: x.fila, mensaje: 'Indique al menos una unidad (o «todas» para jefe de mantenimiento).' }); continue; }
     if (todas && !['gerencia', 'jefe'].includes(rol)) { errores.push({ hoja: 'usuarios', fila: x.fila, mensaje: 'Solo gerencia y jefe de mantenimiento pueden ver todas las unidades.' }); continue; }
     if (rol === 'recepcion' && encontradas.length !== 1) { errores.push({ hoja: 'usuarios', fila: x.fila, mensaje: 'Recepción debe tener una sola unidad.' }); continue; }
-    cedulas.add(cedula);
-    reg.usuarios.push({ fila: x.fila, cedula, nombre: x.nombre, rol, todas, unidades: [...new Set(encontradas)], compartido: siNo(x.compartido) });
+    if (cedula) cedulas.add(cedula);
+    logins.add(usuario);
+    reg.usuarios.push({ fila: x.fila, usuario, cedula: compartido ? null : cedula || null, nombre: x.nombre, cargo: x.cargo || null, rol, todas, unidades: [...new Set(encontradas)], compartido });
   }
   return { registros: reg, errores };
 }

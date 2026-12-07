@@ -30,7 +30,7 @@ export function FormClave({ alTerminar }) {
       </label>
       <label className="campo"><span>Nueva contraseña</span>
         <input className="entrada" type="password" autoComplete="new-password" value={d.nueva} onChange={(e) => setD({ ...d, nueva: e.target.value })} />
-        <small>Mínimo 8 caracteres. No use su cédula.</small>
+        <small>Mínimo 8 caracteres. No use su cédula ni su usuario.</small>
       </label>
       <label className="campo"><span>Repita la nueva contraseña</span>
         <input className="entrada" type="password" autoComplete="new-password" value={d.repetir} onChange={(e) => setD({ ...d, repetir: e.target.value })} />

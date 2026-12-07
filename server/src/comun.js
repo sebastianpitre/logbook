@@ -32,6 +32,8 @@ export function mapReporte(r) {
     anuladoEn: r.anulado_en, motivoAnulacion: r.motivo_anulacion, vecesReabierto: r.veces_reabierto,
     fotoId: r.foto_id ?? null, nComentarios: r.n_comentarios ?? 0, costo: Number(r.costo ?? 0),
     contratista: r.contratista, costoContratista: Number(r.costo_contratista ?? 0), actualizado: r.actualizado,
+    esperaQuien: r.espera_quien ?? null, esperaProveedorId: r.espera_proveedor_id ?? null, esperaCompromiso: r.espera_compromiso ?? null,
+    motivoPrioridad: r.motivo_prioridad ?? null,
   };
 }
 

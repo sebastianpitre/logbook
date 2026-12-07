@@ -17,9 +17,9 @@ beforeAll(async () => {
   habHol = cat.ubicaciones.find((u) => u.unidadId === hol.id && u.nombre === '9');
   cocinaHol = cat.ubicaciones.find((u) => u.unidadId === hol.id && u.nombre === 'Cocina');
   cats = Object.fromEntries(cat.categorias.map((x) => [x.nombre, x.id]));
-  J = await c.crearUsuario(G, { cedula: '2000000001', nombre: 'Jefe Prueba', rol: 'jefe', todas: true });
-  O = await c.crearUsuario(G, { cedula: '2000000002', nombre: 'Operador Prueba', rol: 'operador', unidades: [ald.id] });
-  R = await c.crearUsuario(G, { cedula: '2000000003', nombre: 'Recepción Prueba', rol: 'recepcion', unidades: [ald.id] });
+  J = await c.crearUsuario(G, { usuario: 'jefe.x', cedula: '2000000001', nombre: 'Jefe Prueba', rol: 'jefe', todas: true });
+  O = await c.crearUsuario(G, { usuario: 'operador.x', nombre: 'Operador Prueba', rol: 'operador', unidades: [ald.id] });
+  R = await c.crearUsuario(G, { usuario: 'recepcion.x', nombre: 'Recepción Prueba', rol: 'recepcion', unidades: [ald.id] });
 });
 afterAll(async () => { await app?.close(); });
 

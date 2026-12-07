@@ -21,7 +21,7 @@ beforeAll(async () => {
   const dirFotos = fs.mkdtempSync(path.join(os.tmpdir(), 'logbook-demo-'));
   await cargarDemo({ databaseUrl: URL, dirFotos, admin: { usuario: 'gerencia', clave: 'Inicial123' }, log: { log: () => {} } });
   app = await crearApp({ databaseUrl: URL, logger: false, dirFotos, tareas: false, push: false });
-  for (const [k, ced] of [['g', '1000000001'], ['j', '1000000002'], ['op', '1000000003'], ['aH', '1000000007'], ['r', '1000000008']]) {
+  for (const [k, ced] of [['g', 'gerente.demo'], ['j', 'jefe.mantenimiento'], ['op', 'oscar.tecnico'], ['aH', 'admin.hollywood'], ['r', 'recepcion.aladdin']]) {
     const r = await app.inject({ method: 'POST', url: '/api/auth/login', headers: H, payload: { usuario: ced, clave: 'Demo2026' } });
     expect(r.statusCode, r.body).toBe(200);
     sesion[k] = `logbook_sesion=${r.cookies.find((x) => x.name === 'logbook_sesion').value}`;

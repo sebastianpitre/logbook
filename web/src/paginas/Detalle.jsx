@@ -8,7 +8,9 @@ import Icon from '../ui/Icon.jsx';
 import { CampoFotos, Cargando, Espera, Galeria, Modal, PillEstado, PillPrioridad, Semaforo, Vacio, fechaHora, idsFotos, fotosListas, lugarDe, pesos, numero, useAvisos } from '../ui/componentes.jsx';
 import { BotonesAccion, CamposCostos, materialesValidos, useAcciones, ICONO_ACCION } from '../ui/acciones.jsx';
 import { NOMBRE_ESTADO } from '@logica/constantes.js';
-import { duracion, ms } from '@logica/fechas.js';
+import { plural } from '@logica/texto.js';
+import { duracion, ms, hoyBogota, formatoFecha } from '@logica/fechas.js';
+import { tiempoPropio, tiempoEspera } from '@logica/tiempos.js';
 
 const TEXTO_ACCION = {
   reportar: 'Reportó el daño', asignar: 'Asignó', tomar: 'Tomó el trabajo', iniciar: 'Inició el trabajo', esperar: 'Puso en espera', reanudar: 'Reanudó el trabajo',
@@ -28,7 +30,7 @@ export default function Detalle() {
   const [comentario, setComentario] = useState('');
   const [fotosCom, setFotosCom] = useState([]);
   const [verFotosCom, setVerFotosCom] = useState(false);
-  const [nombre, setNombre] = useState(() => leerLocal('logbook:nombre-reportante', ''));
+  const [nombre, setNombre] = useState(() => usuario.persona || leerLocal('logbook:nombre-reportante', ''));
   const [enviando, setEnviando] = useState(false);
   const [editarCostos, setEditarCostos] = useState(false);
 
@@ -79,7 +81,7 @@ export default function Detalle() {
             <PillEstado estado={r.estado} />
             <span className="pill"><Icon n={r.categoriaIcono} t={13} />{r.categoria}</span>
             {r.fueraDeServicio && <span className={`pill ${['verificado', 'anulado'].includes(r.estado) ? '' : 'fuera'}`}><Icon n="bloqueo" t={12} />{['verificado', 'anulado'].includes(r.estado) ? 'Estuvo fuera de servicio' : 'Fuera de servicio'}</span>}
-            {r.vecesReabierto > 0 && <span className="pill"><Icon n="deshacer" t={12} />Reabierto {r.vecesReabierto} {r.vecesReabierto === 1 ? 'vez' : 'veces'}</span>}
+            {r.vecesReabierto > 0 && <span className="pill"><Icon n="deshacer" t={12} />Reabierto {plural(r.vecesReabierto, 'vez', 'veces')}</span>}
           </div>
           <div className="fila envolver" style={{ gap: '.4rem 1rem' }}>
             <Semaforo r={r} />
@@ -88,7 +90,17 @@ export default function Detalle() {
             {r.origen === 'chequeo' && <span className="pill"><Icon n="lista" t={12} />Lista de chequeo</span>}
           </div>
           {r.descripcion && <p className="suave" style={{ whiteSpace: 'pre-wrap' }}>{r.descripcion}</p>}
-          {r.estado === 'en_espera' && r.esperaMotivo && <div className="banda alerta"><Icon n="pausa" />En espera: {r.esperaMotivo}</div>}
+          {r.estado === 'en_espera' && r.esperaMotivo && (
+            <div className={`banda ${r.esperaCompromiso && r.esperaCompromiso < hoyBogota() ? 'peligro' : 'alerta'}`}><Icon n="pausa" />
+              <span>En espera: {r.esperaMotivo}{r.esperaQuien ? ` · de ${r.esperaQuien}` : ''}
+                {r.esperaCompromiso && <> · compromiso {formatoFecha(r.esperaCompromiso)}{r.esperaCompromiso < hoyBogota() ? ' (ya pasó)' : ''}</>}
+                <span className="peq" style={{ display: 'block', fontWeight: 400 }}>El reloj del tiempo objetivo está pausado mientras espera.</span></span>
+            </div>
+          )}
+          {r.motivoPrioridad && <div className="banda info"><Icon n="bandera" />Fuera de servicio con prioridad {prioridad(r.prioridad)?.nombre?.toLowerCase()}: {r.motivoPrioridad}</div>}
+          {r.bloqueadaPor?.length > 0 && (
+            <div className="banda info"><Icon n="bloqueo" /><span>Habitación bloqueada por {r.bloqueadaPor.map((b, i) => <span key={b.id}>{i ? ', ' : ''}<Link to={`/pendiente/${b.id}`}>{b.codigo}</Link></span>)}</span></div>
+          )}
           {r.estado === 'anulado' && <div className="banda"><Icon n="anular" />Anulado: {r.motivoAnulacion}</div>}
         </section>
 
@@ -108,13 +120,15 @@ export default function Detalle() {
             <div><span>Reportado por</span><strong>{r.reportadoPor || '—'}</strong></div>
             <div><span>Responsable</span><strong>{r.responsable || 'Sin asignar'}</strong></div>
             <div><span>Tiempo objetivo</span><strong>{numero(r.horasObjetivo, 1)} h</strong></div>
-            <div><span>{['terminado', 'verificado'].includes(r.estado) ? 'Tiempo de solución' : 'Tiempo transcurrido'}</span><strong>{duracion((r.terminadoEn ? ms(r.terminadoEn) : r.anuladoEn ? ms(r.anuladoEn) : ahora) - ms(r.creado))}</strong></div>
+            <div><span>{['terminado', 'verificado'].includes(r.estado) ? 'Tiempo de solución (propio)' : 'Tiempo propio'}</span><strong>{duracion(tiempoPropio(r, r.terminadoEn ?? r.anuladoEn ?? ahora))}</strong></div>
+            {tiempoEspera(r, ahora) > 0 && <div><span>Tiempo en espera</span><strong>{duracion(tiempoEspera(r, r.terminadoEn ? ms(r.terminadoEn) : ahora))}</strong></div>}
             {r.iniciadoEn && <div><span>Inició</span><strong>{fechaHora(r.iniciadoEn)}</strong></div>}
             {r.terminadoEn && <div><span>Terminó</span><strong>{fechaHora(r.terminadoEn)}</strong></div>}
             {r.verificadoEn && <div><span>Verificado</span><strong>{fechaHora(r.verificadoEn)}{r.verificacionAuto ? ' (automático)' : ''}</strong></div>}
             {r.capturadoEn && <div><span>Capturado sin señal</span><strong>{fechaHora(r.capturadoEn)}</strong></div>}
             {r.equipo && <div><span>Equipo</span><strong><Link to={`/equipos/${r.equipo.id}`}>{r.equipo.tipo}{r.equipo.nombre ? ` · ${r.equipo.nombre}` : ''}</Link></strong></div>}
-            {r.habitacionBloqueadaDesde && <div><span>Habitación bloqueada</span><strong className="texto-alta">{duracion(ahora - ms(r.habitacionBloqueadaDesde))}</strong></div>}
+            {r.habitacionBloqueadaDesde && <div><span>Habitación bloqueada</span><strong className="texto-alta">{duracion(ahora - ms(r.habitacionBloqueadaDesde) + (r.segundosBloqueo || 0) * 1000)}</strong></div>}
+            {!r.habitacionBloqueadaDesde && r.segundosBloqueo > 0 && <div><span>Estuvo bloqueada</span><strong>{duracion(r.segundosBloqueo * 1000)}</strong></div>}
           </div>
         </section>
 

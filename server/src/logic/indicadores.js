@@ -1,7 +1,7 @@
 // Indicadores de gestión de mantenimiento. Funciones puras: reciben la lista de pendientes y el rango de fechas.
 import { PENDIENTES, NOMBRE_ESTADO } from './constantes.js';
 import { DIA, HORA, MESES, fechaBogota, finDia, inicioDia, lunesDe, ms, primeroDeMes, sumarDias, sumarMeses } from './fechas.js';
-import { duracionUnion } from './tiempos.js';
+import { duracionUnion, tiempoPropio, cumplio } from './tiempos.js';
 
 export function promedio(l) {
   const v = l.filter((x) => x != null && !Number.isNaN(x));
@@ -76,7 +76,7 @@ export function calcularIndicadores({ reportes, bloqueos = [], prioridades = [],
   const pendientes = validos.filter((r) => PENDIENTES.includes(r.estado));
   const porVerificar = validos.filter((r) => r.estado === 'terminado');
   const vencidos = pendientes
-    .map((r) => ({ ...r, horasVencido: (ahora - ms(r.creado)) / HORA - Number(r.horasObjetivo) }))
+    .map((r) => ({ ...r, horasVencido: tiempoPropio(r, ahora) / HORA - Number(r.horasObjetivo) }))
     .filter((r) => r.horasVencido > 0)
     .sort((a, b) => b.horasVencido - a.horasVencido);
   const antiguedad = RANGOS_ANTIGUEDAD.map((g) => ({ ...g, n: 0 }));
@@ -102,12 +102,13 @@ export function calcularIndicadores({ reportes, bloqueos = [], prioridades = [],
   const horas = (a, b) => (a != null && b != null ? (ms(b) - ms(a)) / HORA : null);
   const tiempos = {
     respuesta: estadistica(creadosRango.map((r) => horas(r.creado, r.iniciadoEn)).filter((x) => x != null)),
-    solucion: estadistica(creadosRango.map((r) => horas(r.creado, r.terminadoEn)).filter((x) => x != null)),
+    // Tiempo de solución propio: sin lo que estuvo en espera (repuesto, proveedor, autorización)
+    solucion: estadistica(creadosRango.filter((r) => r.terminadoEn != null).map((r) => tiempoPropio(r, r.terminadoEn) / HORA)),
     total: estadistica(creadosRango.map((r) => (r.estado === 'verificado' ? horas(r.creado, r.verificadoEn) : null)).filter((x) => x != null)),
   };
 
   const resueltos = creadosRango.filter((r) => r.terminadoEn != null);
-  const cumple = (r) => (ms(r.terminadoEn) - ms(r.creado)) / HORA <= Number(r.horasObjetivo);
+  const cumple = (r) => cumplio(r) === true;
   const porPrioridad = prioridades.map((p) => {
     const l = resueltos.filter((r) => r.prioridad === p.codigo);
     const c = l.filter(cumple).length;
@@ -137,7 +138,7 @@ export function calcularIndicadores({ reportes, bloqueos = [], prioridades = [],
   const porOperador = new Map();
   for (const r of terminadosRango) {
     const e = porOperador.get(r.responsableId) || { responsableId: r.responsableId, responsable: r.responsable, horas: [], reabiertos: 0 };
-    e.horas.push(horas(r.creado, r.terminadoEn));
+    e.horas.push(tiempoPropio(r, r.terminadoEn) / HORA);
     if (Number(r.vecesReabierto) > 0) e.reabiertos += 1;
     porOperador.set(r.responsableId, e);
   }

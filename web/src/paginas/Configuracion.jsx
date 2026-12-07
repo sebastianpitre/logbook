@@ -12,14 +12,16 @@ import { estadoPush, activarPush, desactivarPush } from '../pwa.js';
 const Usuarios = lazy(() => import('./config/Usuarios.jsx'));
 const Ubicaciones = lazy(() => import('./config/Ubicaciones.jsx'));
 const Importar = lazy(() => import('./config/Importar.jsx'));
+const Proveedores = lazy(() => import('./config/Proveedores.jsx'));
 
 const SECCIONES = [
   { k: 'cuenta', t: 'Mi cuenta' },
   { k: 'unidades', t: 'Unidades', permiso: 'unidades' },
   { k: 'ubicaciones', t: 'Habitaciones y áreas', permiso: 'ubicaciones' },
   { k: 'usuarios', t: 'Usuarios', permiso: 'usuarios' },
+  { k: 'proveedores', t: 'Proveedores', permiso: 'proveedores' },
   { k: 'categorias', t: 'Categorías', permiso: 'catalogos' },
-  { k: 'tiempos', t: 'Tiempos objetivo', permiso: 'catalogos' },
+  { k: 'tiempos', t: 'Tiempos y ajustes', permiso: 'catalogos' },
   { k: 'chequeo', t: 'Lista de chequeo', permiso: 'editarChequeo' },
   { k: 'importar', t: 'Importar Excel', permiso: 'catalogos' },
 ];
@@ -30,7 +32,7 @@ export default function Configuracion() {
   const visibles = SECCIONES.filter((s) => !s.permiso || puede(s.permiso));
   const actual = visibles.find((s) => s.k === seccion);
   if (!actual) return <Navigate to="/configuracion" replace />;
-  const C = { cuenta: Cuenta, unidades: Unidades, ubicaciones: Ubicaciones, usuarios: Usuarios, categorias: Categorias, tiempos: Tiempos, chequeo: ItemsChequeo, importar: Importar }[actual.k];
+  const C = { cuenta: Cuenta, unidades: Unidades, ubicaciones: Ubicaciones, usuarios: Usuarios, proveedores: Proveedores, categorias: Categorias, tiempos: Tiempos, chequeo: ItemsChequeo, importar: Importar }[actual.k];
   return (
     <>
       <Cabecera titulo="Configuración" sub={actual.t} />
@@ -61,7 +63,7 @@ function Cuenta() {
   return (
     <div className="rejilla-informe">
       <section className="panel panel-cuerpo pila">
-        <div><h2>{usuario.nombre}</h2><p className="tenue">{nombreRol} · cédula {usuario.cedula}</p>
+        <div><h2>{usuario.nombre}</h2><p className="tenue">{nombreRol} · usuario {usuario.usuario}{usuario.cedula ? ` · cédula ${usuario.cedula}` : ''}{usuario.compartido ? ' · cuenta compartida' : ''}</p>
           <p className="peq suave" style={{ marginTop: 4 }}>{usuario.todas ? 'Todas las unidades' : usuario.unidadesDetalle?.map((u) => u.nombre).join(', ')}</p></div>
         <div className="fila envolver">
           <span className="negrita peq">Tema</span>
@@ -176,16 +178,18 @@ function Tiempos() {
   const avisar = useAvisos();
   const [horas, setHoras] = useState(() => Object.fromEntries(catalogo.prioridades.map((p) => [p.codigo, p.horasObjetivo])));
   const [auto, setAuto] = useState(catalogo.ajustes.horasVerificacionAuto ?? 48);
+  const [jefeUsuarios, setJefeUsuarios] = useState(!!catalogo.ajustes.jefeGestionaUsuarios);
   const guardar = async () => {
     try {
       for (const p of catalogo.prioridades) if (Number(horas[p.codigo]) !== p.horasObjetivo) await api.put(`/api/prioridades/${p.codigo}`, { horasObjetivo: Number(horas[p.codigo]) });
       if (Number(auto) !== catalogo.ajustes.horasVerificacionAuto) await api.put('/api/ajustes', { horasVerificacionAuto: Number(auto) });
-      await cargarCatalogo(); avisar('Tiempos guardados. Aplican a los pendientes que se reporten desde ahora.');
+      if (jefeUsuarios !== !!catalogo.ajustes.jefeGestionaUsuarios) await api.put('/api/ajustes', { jefeGestionaUsuarios: jefeUsuarios });
+      await cargarCatalogo(); avisar('Ajustes guardados. Los tiempos aplican a los pendientes que se reporten desde ahora.');
     } catch (e) { avisar(e.message, 'error'); }
   };
   return (
     <section className="panel">
-      <div className="panel-cab"><div><h2>Tiempos objetivo</h2><p>En horas corridas desde el reporte. Cambiarlos no altera los pendientes ya reportados.</p></div></div>
+      <div className="panel-cab"><div><h2>Tiempos objetivo y ajustes</h2><p>En horas corridas desde el reporte, sin contar el tiempo en espera. Cambiarlos no altera los pendientes ya reportados.</p></div></div>
       <div className="panel-cuerpo pila">
         {catalogo.prioridades.map((p) => (
           <label key={p.codigo} className="fila-entre" style={{ borderLeft: `5px solid ${p.color}`, paddingLeft: '.7rem' }}>
@@ -197,7 +201,11 @@ function Tiempos() {
           <span><strong>Verificación automática</strong><span className="tenue peq" style={{ display: 'block' }}>Si nadie verifica un trabajo terminado en este tiempo, se verifica solo y queda anotado.</span></span>
           <span className="fila"><input className="entrada" type="number" min="1" max="720" style={{ width: 96 }} value={auto} onChange={(e) => setAuto(e.target.value)} />h</span>
         </label>
-        <div><button className="btn btn-primario" onClick={guardar}>Guardar tiempos</button></div>
+        <label className="interruptor" style={{ borderTop: '1px solid var(--linea)', paddingTop: '.9rem' }}>
+          <span><strong>El jefe de mantenimiento administra usuarios</strong><span className="tenue peq" style={{ display: 'block' }}>Podrá crear, editar, desactivar y restablecer claves de operadores, administradores y recepción de sus unidades. Gerencia siempre puede.</span></span>
+          <input type="checkbox" checked={jefeUsuarios} onChange={(e) => setJefeUsuarios(e.target.checked)} />
+        </label>
+        <div><button className="btn btn-primario" onClick={guardar}>Guardar ajustes</button></div>
       </div>
     </section>
   );

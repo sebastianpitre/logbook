@@ -1,11 +1,16 @@
 // Bitácora de auditoría: ingresos y cambios de configuración y usuarios.
 import { esFechaValida, inicioDia, finDia } from './logic/fechas.js';
 import { prohibido } from './errores.js';
+import { dispositivo } from './logic/texto.js';
 
+/**
+ * Registra un evento. `req` es la petición de Fastify (o un objeto con ip, headers, usuario y log).
+ * Ojo: no pasar `{ ...req }`: la IP de Fastify es un getter y se pierde al copiar (por eso los ingresos no la mostraban).
+ */
 export async function auditar(db, req, accion, detalle = {}) {
   try {
-    await db.query('insert into auditoria (usuario_id, ip, accion, detalle) values ($1, $2, $3, $4)',
-      [req?.usuario?.id ?? null, req?.ip ?? null, accion, JSON.stringify(detalle)]);
+    await db.query('insert into auditoria (usuario_id, ip, dispositivo, accion, detalle) values ($1, $2, $3, $4, $5)',
+      [req?.usuario?.id ?? null, req?.ip ?? null, dispositivo(req?.headers?.['user-agent']), accion, JSON.stringify(detalle)]);
   } catch (e) {
     req?.log?.error?.(e);
   }
@@ -14,6 +19,9 @@ export async function auditar(db, req, accion, detalle = {}) {
 export const NOMBRE_ACCION = {
   ingreso: 'Ingresó',
   ingreso_fallido: 'Intento de ingreso fallido',
+  usuario_bloqueado: 'Usuario bloqueado por intentos fallidos',
+  usuario_desbloqueado: 'Desbloqueó un usuario',
+  persona_cuenta: 'Indicó quién usa la cuenta compartida',
   cambio_clave: 'Cambió su contraseña',
   usuario_creado: 'Creó un usuario',
   usuario_editado: 'Editó un usuario',
@@ -32,6 +40,8 @@ export const NOMBRE_ACCION = {
   equipo_creado: 'Creó un equipo',
   equipo_editado: 'Editó un equipo',
   chequeo_item: 'Cambió la lista de chequeo',
+  proveedor_creado: 'Creó un proveedor',
+  proveedor_editado: 'Editó un proveedor',
 };
 
 export function rutasAuditoria(app, { db }) {
@@ -46,7 +56,7 @@ export function rutasAuditoria(app, { db }) {
     const p = Math.max(1, Number(pagina) || 1);
     val.push(100, (p - 1) * 100);
     const { rows } = await db.query(
-      `select a.id, a.accion, a.detalle, a.ip, a.creado, u.nombre as usuario, u.cedula
+      `select a.id, a.accion, a.detalle, a.ip, a.dispositivo, a.creado, u.nombre as usuario, u.usuario as login
          from auditoria a left join usuarios u on u.id = a.usuario_id
         ${cond.length ? `where ${cond.join(' and ')}` : ''}
         order by a.id desc limit $${val.length - 1} offset $${val.length}`, val);

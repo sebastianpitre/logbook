@@ -17,7 +17,7 @@ export default function Chequeo() {
   const [ubicacionId, setUbicacionId] = useState(Number(p.get('ubicacion')) || null);
   const [buscar, setBuscar] = useState('');
   const [res, setRes] = useState({});
-  const [nombre, setNombre] = useState(() => leerLocal('logbook:nombre-reportante', ''));
+  const [nombre, setNombre] = useState(() => usuario.persona || leerLocal('logbook:nombre-reportante', ''));
   const [enviando, setEnviando] = useState(false);
   const [listo, setListo] = useState(null);
   useEffect(() => { api.get('/api/chequeo/items').then(setItems).catch((e) => avisar(e.message, 'error')); }, [avisar]);

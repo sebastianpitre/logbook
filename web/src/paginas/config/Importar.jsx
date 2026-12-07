@@ -7,6 +7,7 @@ import { useAvisos } from '../../ui/componentes.jsx';
 import { leerXlsx, crearXlsx, descargar } from '../../ui/xlsx.js';
 import { normalizar } from '@logica/importar.js';
 import { NOMBRE_ROL } from '@logica/constantes.js';
+import { plural } from '@logica/texto.js';
 
 const HOJAS = { habitaciones: ['habitaciones', 'habitacion', 'cuartos'], areas: ['areas', 'area', 'zonas'], usuarios: ['usuarios', 'usuario', 'personal'] };
 
@@ -24,7 +25,10 @@ export default function Importar() {
     descargar(crearXlsx([
       { nombre: 'Habitaciones', filas: [['Unidad', 'Habitación', 'Tipo'], [u, '101', 'Sencilla'], [u, '102', 'Jacuzzi']] },
       { nombre: 'Áreas', filas: [['Unidad', 'Área'], [u, 'Terraza']] },
-      { nombre: 'Usuarios', filas: [['Cédula', 'Nombre', 'Rol', 'Unidades', 'Compartido'], ['1000000001', 'Nombre Apellido', 'Recepción', u, 'sí'], ['1000000002', 'Nombre Apellido', 'Operador de mantenimiento', u, ''], ['1000000003', 'Nombre Apellido', 'Jefe de mantenimiento', 'todas', '']] },
+      { nombre: 'Usuarios', filas: [['Usuario', 'Nombre', 'Rol', 'Unidades', 'Compartido', 'Cédula', 'Cargo'],
+        [`recepcion.${u.toLowerCase()}`, `Recepción ${u}`, 'Recepción', u, 'sí', '', ''],
+        ['nombre.apellido', 'Nombre Apellido', 'Operador de mantenimiento', u, '', '1000000002', 'Técnico'],
+        ['jefe.mantenimiento', 'Nombre Apellido', 'Jefe de mantenimiento', 'todas', '', '', 'Jefe de mantenimiento']] },
     ]), 'plantilla-logbook.xlsx');
   };
 
@@ -51,7 +55,7 @@ export default function Importar() {
       avisar('Importación terminada.');
     } catch (e) { avisar(e.message, 'error'); } finally { setOcupado(false); }
   };
-  const descargarClaves = () => descargar(crearXlsx([{ nombre: 'Claves iniciales', filas: [['Cédula (usuario)', 'Nombre', 'Rol', 'Clave inicial'], ...resultado.claves.map((c) => [c.cedula, c.nombre, NOMBRE_ROL[c.rol], c.clave])] }]), 'claves-iniciales-logbook.xlsx');
+  const descargarClaves = () => descargar(crearXlsx([{ nombre: 'Claves iniciales', filas: [['Usuario', 'Nombre', 'Rol', 'Clave inicial'], ...resultado.claves.map((c) => [c.usuario, c.nombre, NOMBRE_ROL[c.rol], c.clave])] }]), 'claves-iniciales-logbook.xlsx');
 
   return (
     <div className="pila">
@@ -69,9 +73,9 @@ export default function Importar() {
         <section className="panel panel-cuerpo pila">
           <h2>Vista previa</h2>
           <div className="fila envolver">
-            <span className="pill">{vista.resumen.habitaciones} habitaciones nuevas</span>
-            <span className="pill">{vista.resumen.areas} áreas nuevas</span>
-            <span className="pill">{vista.resumen.usuarios} usuarios nuevos</span>
+            <span className="pill">{plural(vista.resumen.habitaciones, 'habitación nueva', 'habitaciones nuevas')}</span>
+            <span className="pill">{plural(vista.resumen.areas, 'área nueva', 'áreas nuevas')}</span>
+            <span className="pill">{plural(vista.resumen.usuarios, 'usuario nuevo', 'usuarios nuevos')}</span>
           </div>
           {vista.errores.length > 0 && (
             <div className="banda peligro" style={{ alignItems: 'flex-start', flexDirection: 'column' }}>
@@ -84,15 +88,15 @@ export default function Importar() {
               <ul className="peq suave">{vista.avisos.slice(0, 60).map((e, i) => <li key={i}>{e.hoja}{e.fila ? `, fila ${e.fila}` : ''}: {e.mensaje}</li>)}</ul></details>
           )}
           {vista.nuevas.usuarios.length > 0 && (
-            <div className="tabla-envoltura"><table className="tabla"><thead><tr><th>Cédula</th><th>Nombre</th><th>Rol</th><th>Unidades</th></tr></thead>
-              <tbody>{vista.nuevas.usuarios.slice(0, 50).map((u) => <tr key={u.cedula}><td>{u.cedula}</td><td>{u.nombre}</td><td>{NOMBRE_ROL[u.rol]}</td><td>{u.todas ? 'Todas' : u.unidades.map((id) => catalogo.unidades.find((x) => x.id === id)?.sigla).join(', ')}</td></tr>)}</tbody></table></div>
+            <div className="tabla-envoltura"><table className="tabla"><thead><tr><th>Usuario</th><th>Nombre</th><th>Rol</th><th>Unidades</th></tr></thead>
+              <tbody>{vista.nuevas.usuarios.slice(0, 50).map((u) => <tr key={u.usuario}><td>{u.usuario}{u.compartido ? ' (compartida)' : ''}</td><td>{u.nombre}</td><td>{NOMBRE_ROL[u.rol]}</td><td>{u.todas ? 'Todas' : u.unidades.map((id) => catalogo.unidades.find((x) => x.id === id)?.sigla).join(', ')}</td></tr>)}</tbody></table></div>
           )}
           <div><button className="btn btn-primario" disabled={ocupado || vista.errores.length > 0 || !Object.values(vista.resumen).some(Boolean)} onClick={confirmar}><Icon n="check" />Importar todo</button></div>
         </section>
       )}
       {resultado && (
         <section className="panel panel-cuerpo pila">
-          <div className="banda ok"><Icon n="check" />Se importaron {resultado.resumen.habitaciones} habitaciones, {resultado.resumen.areas} áreas y {resultado.resumen.usuarios} usuarios.</div>
+          <div className="banda ok"><Icon n="check" />Se importaron {plural(resultado.resumen.habitaciones, 'habitación', 'habitaciones')}, {plural(resultado.resumen.areas, 'área', 'áreas')} y {plural(resultado.resumen.usuarios, 'usuario', 'usuarios')}.</div>
           {resultado.claves.length > 0 && (
             <>
               <p>Las claves iniciales se muestran <strong>solo ahora</strong>. Descárguelas y entréguelas a cada persona; deberán cambiarlas al entrar.</p>

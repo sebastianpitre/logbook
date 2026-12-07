@@ -20,14 +20,15 @@ beforeAll(async () => {
   await c.pedir(G, 'POST', '/api/ubicaciones', { unidadId: hol.id, clase: 'habitacion', nombre: '201', tipo: 'Suite' });
   const cat = (await c.pedir(G, 'GET', '/api/catalogo')).json();
   const ub = (u, n) => cat.ubicaciones.find((x) => x.unidadId === u && x.nombre === n);
+  idHab103 = ub(ald.id, '103').id;
   hab101 = ub(ald.id, '101'); hab102 = ub(ald.id, '102'); hab201 = ub(hol.id, '201'); cocina = ub(ald.id, 'Cocina');
   plomeria = cat.categorias.find((x) => x.nombre === 'Plomería'); electrico = cat.categorias.find((x) => x.nombre === 'Eléctrico');
-  J = await c.crearUsuario(G, { cedula: '1000000001', nombre: 'Jefe Prueba', rol: 'jefe', todas: true });
-  O1 = await c.crearUsuario(G, { cedula: '1000000002', nombre: 'Operador Uno', rol: 'operador', unidades: [ald.id] });
-  O2 = await c.crearUsuario(G, { cedula: '1000000003', nombre: 'Operador Dos', rol: 'operador', unidades: [ald.id, hol.id] });
-  A = await c.crearUsuario(G, { cedula: '1000000004', nombre: 'Admin Aladdin', rol: 'admin', unidades: [ald.id] });
-  R = await c.crearUsuario(A, { cedula: '1000000005', nombre: 'Recepción Aladdin', rol: 'recepcion', unidades: [ald.id], compartido: true });
-  RH = await c.crearUsuario(G, { cedula: '1000000006', nombre: 'Recepción Hollywood', rol: 'recepcion', unidades: [hol.id] });
+  J = await c.crearUsuario(G, { usuario: 'jefe.prueba', cedula: '1000000001', nombre: 'Jefe Prueba', rol: 'jefe', todas: true });
+  O1 = await c.crearUsuario(G, { usuario: '1000000002', nombre: 'Operador Uno', rol: 'operador', unidades: [ald.id] });
+  O2 = await c.crearUsuario(G, { usuario: 'operador.dos', nombre: 'Operador Dos', rol: 'operador', unidades: [ald.id, hol.id] });
+  A = await c.crearUsuario(G, { usuario: 'admin.aladdin', nombre: 'Admin Aladdin', rol: 'admin', unidades: [ald.id] });
+  R = await c.crearUsuario(G, { usuario: 'recepcion.aladdin', nombre: 'Recepción Aladdin', rol: 'recepcion', unidades: [ald.id], compartido: true, nombresFrecuentes: ['Laura', 'Camila'] });
+  RH = await c.crearUsuario(G, { usuario: 'recepcion.hollywood', nombre: 'Recepción Hollywood', rol: 'recepcion', unidades: [hol.id] });
 });
 afterAll(async () => { await app?.close(); });
 
@@ -37,6 +38,9 @@ async function reportar(s, datos = {}) {
   return r;
 }
 const accion = (s, id, a, cuerpo = {}) => c.pedir(s, 'POST', `/api/reportes/${id}/${a}`, cuerpo);
+const notis = async (s) => (await c.pedir(s, 'GET', '/api/notificaciones')).json();
+let idHab103 = null;
+const hab103Id = () => idHab103;
 
 describe('seguridad e ingreso', () => {
   it('pide sesión y la cabecera propia para escribir', async () => {
@@ -56,22 +60,60 @@ describe('seguridad e ingreso', () => {
     expect(ultimo.statusCode).toBe(429);
     expect(ultimo.json().error).toMatch(/Demasiados intentos/);
   });
-  it('el usuario es la cédula (acepta puntos) y la clave inicial obliga a cambiarla', async () => {
-    const r = await c.pedir(G, 'POST', '/api/usuarios', { cedula: '1.000.000.099', nombre: 'Nuevo Prueba', rol: 'operador', unidades: [ald.id] });
-    expect(r.json().cedula).toBe('1000000099');
-    const s = await c.entrar('1.000.000.099', r.json().clave);
+  it('el usuario es texto libre (la cédula es opcional) y la clave inicial obliga a cambiarla', async () => {
+    const r = await c.pedir(G, 'POST', '/api/usuarios', { usuario: 'Mtto.Prueba', cedula: '1.000.000.099', nombre: 'Nuevo Prueba', rol: 'operador', unidades: [ald.id] });
+    expect(r.statusCode, r.body).toBe(200);
+    expect(r.json().usuario).toBe('mtto.prueba');
+    const s = await c.entrar('MTTO.prueba', r.json().clave);
     expect((await c.pedir(s, 'GET', '/api/catalogo')).statusCode).toBe(428);
-    expect((await c.pedir(s, 'GET', '/api/auth/yo')).json().usuario.debeCambiar).toBe(true);
+    const yo = (await c.pedir(s, 'GET', '/api/auth/yo')).json().usuario;
+    expect(yo).toMatchObject({ debeCambiar: true, usuario: 'mtto.prueba', cedula: '1000000099' });
     expect((await c.pedir(s, 'PUT', '/api/auth/clave', { actual: r.json().clave, nueva: '1000000099' })).statusCode).toBe(400);
+    expect((await c.pedir(s, 'PUT', '/api/auth/clave', { actual: r.json().clave, nueva: 'mtto.prueba' })).statusCode).toBe(400);
     expect((await c.pedir(s, 'PUT', '/api/auth/clave', { actual: r.json().clave, nueva: 'OtraClave99' })).statusCode).toBe(200);
     expect((await c.pedir(s, 'GET', '/api/catalogo')).statusCode).toBe(200);
+    // Sin cédula, con nombre repetido o con espacios: no
+    expect((await c.pedir(G, 'POST', '/api/usuarios', { usuario: 'sin.cedula', nombre: 'Sin Cédula', rol: 'operador', unidades: [ald.id] })).statusCode).toBe(200);
+    const rep = await c.pedir(G, 'POST', '/api/usuarios', { usuario: 'SIN.CEDULA', nombre: 'Otro', rol: 'operador', unidades: [ald.id] });
+    expect(rep.statusCode).toBe(400);
+    expect(rep.json().error).toMatch(/Ya existe el usuario/);
+    expect((await c.pedir(G, 'POST', '/api/usuarios', { usuario: 'con espacio', nombre: 'Otro', rol: 'operador', unidades: [ald.id] })).statusCode).toBe(400);
+    // Una cuenta compartida no lleva cédula
+    expect((await c.pedir(G, 'POST', '/api/usuarios', { usuario: 'rec.x', cedula: '1000000077', nombre: 'Rec X', rol: 'recepcion', unidades: [ald.id], compartido: true })).statusCode).toBe(400);
+  });
+  it('5 intentos fallidos bloquean el usuario 15 minutos y queda en auditoría con IP y dispositivo', async () => {
+    const r = await c.pedir(G, 'POST', '/api/usuarios', { usuario: 'bloqueo.prueba', nombre: 'Bloqueo Prueba', rol: 'operador', unidades: [ald.id] });
+    const ua = { ...H, 'user-agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36' };
+    const codigos = [];
+    for (let i = 0; i < 5; i++) codigos.push((await app.inject({ method: 'POST', url: '/api/auth/login', headers: ua, payload: { usuario: 'bloqueo.prueba', clave: 'mala' } })).statusCode);
+    expect(codigos).toEqual([401, 401, 401, 401, 423]);
+    // Ni con la clave correcta entra mientras está bloqueado
+    const b = await app.inject({ method: 'POST', url: '/api/auth/login', headers: ua, payload: { usuario: 'bloqueo.prueba', clave: r.json().clave } });
+    expect(b.statusCode).toBe(423);
+    expect(b.json().error).toMatch(/bloqueado/);
+    const lista = (await c.pedir(G, 'GET', '/api/usuarios')).json();
+    expect(lista.find((u) => u.usuario === 'bloqueo.prueba').bloqueadoHasta).toBeTruthy();
+    const aud = (await c.pedir(G, 'GET', '/api/auditoria?accion=usuario_bloqueado')).json().filas;
+    expect(aud[0]).toMatchObject({ login: 'bloqueo.prueba', dispositivo: 'Android · Chrome' });
+    expect(aud[0].ip).toBeTruthy();
+    // Gerencia lo desbloquea y entra
+    expect((await c.pedir(G, 'POST', `/api/usuarios/${r.json().id}/desbloquear`)).statusCode).toBe(200);
+    const s = await c.entrar('bloqueo.prueba', r.json().clave);
+    expect(s.cookie).toBeTruthy();
+  });
+  it('los ingresos guardan IP y dispositivo', async () => {
+    await app.inject({ method: 'POST', url: '/api/auth/login', headers: { ...H, 'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Version/17.0 Mobile/15E148 Safari/604.1' }, payload: { usuario: 'gerencia', clave: CLAVE } });
+    const f = (await c.pedir(G, 'GET', '/api/auditoria?accion=ingreso')).json().filas[0];
+    expect(f.ip).toBeTruthy();
+    expect(f.dispositivo).toBe('iPhone · Safari');
+    expect(f.detalle.dispositivo).toBe('iPhone · Safari');
   });
   it('desactivar un usuario le quita el acceso al instante', async () => {
-    const r = await c.pedir(G, 'POST', '/api/usuarios', { cedula: '1000000098', nombre: 'Temporal Prueba', rol: 'recepcion', unidades: [ald.id] });
-    const s = await c.primerIngreso('1000000098', r.json().clave);
+    const r = await c.pedir(G, 'POST', '/api/usuarios', { usuario: 'temporal', nombre: 'Temporal Prueba', rol: 'recepcion', unidades: [ald.id] });
+    const s = await c.primerIngreso('temporal', r.json().clave);
     expect((await c.pedir(G, 'PUT', `/api/usuarios/${r.json().id}`, { activo: false })).statusCode).toBe(200);
     expect((await c.pedir(s, 'GET', '/api/catalogo')).statusCode).toBe(401);
-    const a = await app.inject({ method: 'POST', url: '/api/auth/login', headers: H, payload: { usuario: '1000000098', clave: CLAVE } });
+    const a = await app.inject({ method: 'POST', url: '/api/auth/login', headers: H, payload: { usuario: 'temporal', clave: CLAVE } });
     expect(a.statusCode).toBe(401);
   });
 });
@@ -91,17 +133,25 @@ describe('configuración y permisos', () => {
     expect(cat.ubicaciones.every((u) => u.unidadId === hol.id)).toBe(true);
     expect((await c.pedir(O2, 'GET', '/api/catalogo')).json().unidades).toHaveLength(2);
   });
-  it('el administrador solo crea recepción de su motel', async () => {
-    expect((await c.pedir(A, 'POST', '/api/usuarios', { cedula: '1000000050', nombre: 'Op Prueba', rol: 'operador', unidades: [ald.id] })).statusCode).toBe(403);
-    expect((await c.pedir(A, 'POST', '/api/usuarios', { cedula: '1000000051', nombre: 'Rec Prueba', rol: 'recepcion', unidades: [hol.id] })).statusCode).toBe(403);
-    expect((await c.pedir(J, 'POST', '/api/usuarios', { cedula: '1000000052', nombre: 'Rec Prueba', rol: 'recepcion', unidades: [ald.id] })).statusCode).toBe(403);
-    const lista = (await c.pedir(A, 'GET', '/api/usuarios')).json();
-    expect(lista.every((u) => u.rol === 'recepcion')).toBe(true);
+  it('solo gerencia administra usuarios; el jefe, si gerencia lo habilita', async () => {
+    expect((await c.pedir(A, 'POST', '/api/usuarios', { usuario: 'rec.prueba', nombre: 'Rec Prueba', rol: 'recepcion', unidades: [ald.id] })).statusCode).toBe(403);
+    expect((await c.pedir(A, 'GET', '/api/usuarios')).statusCode).toBe(403);
+    expect((await c.pedir(J, 'POST', '/api/usuarios', { usuario: 'rec.prueba', nombre: 'Rec Prueba', rol: 'recepcion', unidades: [ald.id] })).statusCode).toBe(403);
+    expect((await c.pedir(G, 'PUT', '/api/ajustes', { jefeGestionaUsuarios: true })).statusCode).toBe(200);
+    const r = await c.pedir(J, 'POST', '/api/usuarios', { usuario: 'rec.prueba', nombre: 'Rec Prueba', rol: 'recepcion', unidades: [ald.id] });
+    expect(r.statusCode, r.body).toBe(200);
+    expect((await c.pedir(J, 'POST', '/api/usuarios', { usuario: 'otro.gerente', nombre: 'Otro Gerente', rol: 'gerencia' })).statusCode).toBe(403);
+    const lista = (await c.pedir(J, 'GET', '/api/usuarios')).json();
+    expect(lista.some((u) => u.rol === 'gerencia')).toBe(false);
+    const g = (await c.pedir(G, 'GET', '/api/auth/yo')).json().usuario;
+    expect((await c.pedir(J, 'PUT', `/api/usuarios/${g.id}`, { nombre: 'Cambiado' })).statusCode).toBe(403);
+    expect((await c.pedir(G, 'PUT', '/api/ajustes', { jefeGestionaUsuarios: false })).statusCode).toBe(200);
+    expect((await c.pedir(J, 'GET', '/api/usuarios')).statusCode).toBe(403);
     expect((await c.pedir(O1, 'GET', '/api/usuarios')).statusCode).toBe(403);
   });
   it('recepción tiene una sola unidad; solo jefe y gerencia ven todas', async () => {
-    expect((await c.pedir(G, 'POST', '/api/usuarios', { cedula: '1000000053', nombre: 'Rec Doble', rol: 'recepcion', unidades: [ald.id, hol.id] })).statusCode).toBe(400);
-    expect((await c.pedir(G, 'POST', '/api/usuarios', { cedula: '1000000054', nombre: 'Op Todas', rol: 'operador', todas: true })).statusCode).toBe(400);
+    expect((await c.pedir(G, 'POST', '/api/usuarios', { usuario: 'rec.doble', nombre: 'Rec Doble', rol: 'recepcion', unidades: [ald.id, hol.id] })).statusCode).toBe(400);
+    expect((await c.pedir(G, 'POST', '/api/usuarios', { usuario: 'op.todas', nombre: 'Op Todas', rol: 'operador', todas: true })).statusCode).toBe(400);
   });
   it('no se puede quedar sin gerencia', async () => {
     const yo = (await c.pedir(G, 'GET', '/api/auth/yo')).json().usuario;
@@ -183,7 +233,10 @@ describe('flujo completo de estados', () => {
     expect((await accion(O2, rep.id, 'iniciar')).statusCode).toBe(400); // es de otro
     expect((await accion(O1, rep.id, 'iniciar')).json().estado).toBe('en_proceso');
     expect((await accion(O1, rep.id, 'esperar', {})).statusCode).toBe(400);
-    expect((await accion(O1, rep.id, 'esperar', { motivo: 'Repuesto: bombillo' })).json()).toMatchObject({ estado: 'en_espera', esperaMotivo: 'Repuesto: bombillo' });
+    expect((await accion(O1, rep.id, 'esperar', { motivo: 'Repuesto: bombillo' })).statusCode).toBe(400); // falta quién y la fecha
+    expect((await accion(O1, rep.id, 'esperar', { motivo: 'Repuesto: bombillo', quien: 'Almacén', compromiso: '2020-01-01' })).statusCode).toBe(400); // fecha pasada
+    expect((await accion(O1, rep.id, 'esperar', { motivo: 'Repuesto: bombillo', quien: 'Almacén', compromiso: '2099-01-01' })).json())
+      .toMatchObject({ estado: 'en_espera', esperaMotivo: 'Repuesto: bombillo', esperaQuien: 'Almacén', esperaCompromiso: '2099-01-01' });
   });
   it('reanudar acumula el tiempo en espera', async () => {
     await app.db.query(`update reportes set espera_desde = now() - interval '2 hours' where id = $1`, [rep.id]);
@@ -306,7 +359,6 @@ describe('tablero, mis tareas y comentarios', () => {
 });
 
 describe('notificaciones y tareas programadas', () => {
-  const notis = async (s) => (await c.pedir(s, 'GET', '/api/notificaciones')).json();
   it('muy urgente avisa a jefe y operadores de la unidad; asignar avisa al operador; terminar avisa a administración y recepción', async () => {
     await c.pedir(O1, 'POST', '/api/notificaciones/leer', {});
     const rep = (await reportar(RH, { ubicacionId: hab201.id, titulo: 'Sin agua caliente', prioridad: 'muy_urgente' })).json();
@@ -343,11 +395,78 @@ describe('notificaciones y tareas programadas', () => {
   });
 });
 
+describe('cuentas compartidas y correcciones de lógica', () => {
+  it('cuenta compartida: quien la usa queda en la sesión y en el historial', async () => {
+    const yo = (await c.pedir(R, 'GET', '/api/auth/yo')).json().usuario;
+    expect(yo).toMatchObject({ compartido: true, persona: null, nombresFrecuentes: ['Laura', 'Camila'] });
+    expect((await c.pedir(O1, 'PUT', '/api/auth/persona', { persona: 'Alguien' })).statusCode).toBe(400); // cuenta personal
+    expect((await c.pedir(R, 'PUT', '/api/auth/persona', { persona: '  Camila   Ruiz ' })).json().persona).toBe('Camila Ruiz');
+    expect((await c.pedir(R, 'GET', '/api/auth/yo')).json().usuario.persona).toBe('Camila Ruiz');
+    const r = await reportar(R, { ubicacionId: hab103Id(), titulo: 'Cortina dañada' });
+    expect(r.statusCode, r.body).toBe(200);
+    expect(r.json().reportadoPor).toBe('Camila Ruiz (Recepción Aladdin)');
+    // Si escribe otro nombre en el reporte, gana el escrito
+    expect((await reportar(R, { ubicacionId: hab103Id(), titulo: 'Silla rota', nombreReportante: 'Laura' })).json().reportadoPor).toBe('Laura (Recepción Aladdin)');
+    await c.pedir(R, 'PUT', '/api/auth/persona', { persona: 'Laura' });
+  });
+  it('6.1: fuera de servicio sube sola a «Muy urgente», salvo que se escriba el motivo', async () => {
+    const a = (await reportar(J, { ubicacionId: hab103Id(), prioridad: 'urgente', fueraDeServicio: true, titulo: 'Sin agua caliente' })).json();
+    expect(a.prioridad).toBe('muy_urgente');
+    expect(a.horasObjetivo).toBe(4);
+    const b = (await reportar(J, { ubicacionId: hab103Id(), prioridad: 'normal', fueraDeServicio: true, titulo: 'Olor a humedad', motivoPrioridad: 'Se vende igual como última opción' })).json();
+    expect(b).toMatchObject({ prioridad: 'normal', motivoPrioridad: 'Se vende igual como última opción' });
+    // Bajar la prioridad de una habitación bloqueada pide el motivo
+    expect((await accion(J, a.id, 'prioridad', { prioridad: 'urgente' })).statusCode).toBe(400);
+    expect((await accion(J, a.id, 'prioridad', { prioridad: 'urgente', comentario: 'Ya se puede vender con ducha del lado' })).json().prioridad).toBe('urgente');
+    // 6.4: el tiempo bloqueado solo sale en el que bloqueó; el otro dice quién bloquea
+    const da = (await c.pedir(J, 'GET', `/api/reportes/${a.id}`)).json();
+    expect(da.habitacionBloqueadaDesde).toBeTruthy();
+    expect(da.bloqueadaPor).toEqual([]);
+    const otro = (await reportar(J, { ubicacionId: hab103Id(), titulo: 'Bombillo fundido' })).json();
+    const dOtro = (await c.pedir(J, 'GET', `/api/reportes/${otro.id}`)).json();
+    expect(dOtro.habitacionBloqueadaDesde).toBeNull();
+    expect(dOtro.bloqueadaPor.map((x) => x.codigo).sort()).toEqual([a.codigo, b.codigo].sort());
+    for (const x of [a, b, otro]) await accion(J, x.id, 'anular', { motivo: 'Prueba' });
+  });
+  it('6.2: en espera el reloj se pausa (no se descuenta del tiempo objetivo)', async () => {
+    const r = (await reportar(J, { ubicacionId: hab103Id(), prioridad: 'muy_urgente', titulo: 'Bomba sin presión' })).json();
+    await accion(J, r.id, 'iniciar');
+    const pv = (await c.pedir(J, 'POST', '/api/proveedores', { nombre: 'Bombas Prueba S.A.S.', especialidad: 'Motobombas' })).json();
+    const e = (await accion(J, r.id, 'esperar', { motivo: 'Proveedor externo', proveedorId: pv.id, compromiso: '2099-01-01' })).json();
+    expect(e).toMatchObject({ esperaQuien: 'Bombas Prueba S.A.S.', esperaProveedorId: pv.id });
+    // Lleva 10 h creado y 9 h en espera: le queda tiempo (4 h objetivo, 1 h propia)
+    await app.db.query(`update reportes set creado = now() - interval '10 hours', espera_desde = now() - interval '9 hours' where id = $1`, [r.id]);
+    await app.tareas.ejecutar();
+    expect((await notis(J)).filas.some((x) => x.reporteId === r.id && x.tipo === 'vencido')).toBe(false);
+    const { semaforo } = await import('../src/logic/tiempos.js');
+    const det = (await c.pedir(J, 'GET', `/api/reportes/${r.id}`)).json();
+    const s = semaforo(det);
+    expect(s).toMatchObject({ estado: 'a_tiempo', pausado: true });
+    expect(Math.round(s.transcurrido / 36e5)).toBe(1);
+    await accion(J, r.id, 'reanudar');
+    await accion(J, r.id, 'terminar', { nota: 'Cambio de sello', fotos: [await c.foto(J)] });
+    const fin = (await c.pedir(J, 'GET', `/api/reportes/${r.id}`)).json();
+    expect(semaforo(fin).estado).toBe('cumplido');
+  });
+  it('6.3: avisa cuando pasa la fecha de compromiso de una espera', async () => {
+    const r = (await reportar(J, { ubicacionId: hab103Id(), titulo: 'Puerta no cierra' })).json();
+    await accion(J, r.id, 'iniciar');
+    await accion(J, r.id, 'esperar', { motivo: 'Autorización', quien: 'Gerencia', compromiso: '2099-01-01' });
+    await app.db.query(`update reportes set espera_compromiso = current_date - 2 where id = $1`, [r.id]);
+    await app.tareas.ejecutar();
+    await app.tareas.ejecutar();
+    const n = (await notis(J)).filas.filter((x) => x.reporteId === r.id && x.tipo === 'compromiso');
+    expect(n).toHaveLength(1);
+    expect(n[0].titulo).toMatch(/fecha de compromiso/);
+  });
+});
+
 describe('importación desde Excel', () => {
   const hojas = {
     habitaciones: [['Unidad', 'Habitación', 'Tipo'], ['ALD', '301', 'Suite'], ['ALD', '302', ''], ['HOL', '201', 'Suite']],
     areas: [['Unidad', 'Área'], ['HOL', 'Terraza']],
-    usuarios: [['Cédula', 'Nombre', 'Rol', 'Unidades', 'Compartido'], ['1.000.000.200', 'Camila Prueba', 'Recepción', 'HOL', 'sí'], ['1000000201', 'Mario Prueba', 'Operador', 'ALD, HOL', ''], ['abc', 'Malo', 'Operador', 'ALD', '']],
+    usuarios: [['Usuario', 'Cédula', 'Nombre', 'Rol', 'Unidades', 'Compartido'], ['Recepcion.HOL', '', 'Camila Prueba', 'Recepción', 'HOL', 'sí'],
+      ['', '1.000.000.201', 'Mario Prueba', 'Operador', 'ALD, HOL', ''], ['con espacio', '', 'Malo', 'Operador', 'ALD', '']],
   };
   it('muestra vista previa con errores y omite lo que ya existe', async () => {
     const r = (await c.pedir(G, 'POST', '/api/importar', { hojas })).json();
@@ -361,8 +480,8 @@ describe('importación desde Excel', () => {
     hojas.usuarios.pop();
     const r = (await c.pedir(G, 'POST', '/api/importar', { hojas, confirmar: true })).json();
     expect(r.importado).toBe(true);
-    expect(r.claves.map((x) => x.cedula)).toEqual(['1000000200', '1000000201']);
-    const s = await c.primerIngreso('1000000200', r.claves[0].clave);
+    expect(r.claves.map((x) => x.usuario)).toEqual(['recepcion.hol', '1000000201']);
+    const s = await c.primerIngreso('recepcion.hol', r.claves[0].clave);
     expect((await c.pedir(s, 'GET', '/api/auth/yo')).json().usuario).toMatchObject({ rol: 'recepcion', compartido: true });
     const otra = (await c.pedir(G, 'POST', '/api/importar', { hojas })).json();
     expect(otra.resumen).toEqual({ habitaciones: 0, areas: 0, usuarios: 0 });

@@ -7,7 +7,7 @@
 #   sudo ./logbook.sh respaldo            base de datos + fotos en respaldos/ (se guardan los 14 más recientes)
 #   sudo ./logbook.sh restaurar <archivo> vuelve a un respaldo (pide confirmación y respalda antes)
 #   sudo ./logbook.sh puertos [...]      control de puertos del servidor (también queda como comando «puertos»)
-#   sudo ./logbook.sh estado | logs | clave <cédula> | consola | demo
+#   sudo ./logbook.sh estado | logs | clave <usuario> | consola | demo
 set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -287,14 +287,16 @@ restaurar() {
 
 clave() {
   requiere_docker
-  [[ $# -ge 1 ]] || error "Uso: sudo ./logbook.sh clave <cédula o usuario>"
+  [[ $# -ge 1 ]] || error "Uso: sudo ./logbook.sh clave <usuario o cédula>"
   local nueva; nueva="$(aleatorio 10)"
   "${COMPOSE[@]}" exec -T -e USUARIO="$1" -e CLAVE="$nueva" app node --input-type=module -e "
     import pg from 'pg'; import bcrypt from 'bcryptjs';
     const db = new pg.Client(process.env.DATABASE_URL); await db.connect();
-    const u = process.env.USUARIO.replace(/[.\s]/g, '').toLowerCase();
-    const r = await db.query('update usuarios set clave_hash = \$1, activo = true, debe_cambiar_clave = true where lower(cedula) = \$2', [await bcrypt.hash(process.env.CLAVE, 11), u]);
-    await db.query('delete from sesiones where usuario_id in (select id from usuarios where lower(cedula) = \$1)', [u]);
+    const t = process.env.USUARIO.trim().toLowerCase();
+    const u = /^[0-9.\s,-]+\$/.test(t) ? t.replace(/[.\s,-]/g, '') : t;
+    const donde = '(lower(usuario) = \$1 or cedula = \$1)';
+    const r = await db.query('update usuarios set clave_hash = \$2, activo = true, debe_cambiar_clave = true, intentos_fallidos = 0, bloqueado_hasta = null where ' + donde, [u, await bcrypt.hash(process.env.CLAVE, 11)]);
+    await db.query('delete from sesiones where usuario_id in (select id from usuarios where ' + donde + ')', [u]);
     await db.end(); if (!r.rowCount) { console.error('No existe ese usuario'); process.exit(1); }"
   ok "Nueva clave de $1: $nueva (deberá cambiarla al entrar)"
 }

@@ -4,20 +4,25 @@ import { api, qs } from '../api.js';
 import { Cabecera } from '../Marco.jsx';
 import Icon from '../ui/Icon.jsx';
 import { Cargando, fechaHora } from '../ui/componentes.jsx';
+import { plural } from '@logica/texto.js';
+import { NOMBRE_ROL } from '@logica/constantes.js';
 
 function resumen(d) {
   if (!d || typeof d !== 'object') return '';
   const partes = [];
   if (d.nombre) partes.push(d.nombre);
   if (d.cedula) partes.push(`cédula ${d.cedula}`);
+  if (d.motivo) partes.push(d.motivo);
+  if (d.persona) partes.push(d.persona);
+  if (d.proveedor) partes.push(d.proveedor);
   if (d.sigla) partes.push(d.sigla);
-  if (d.rol) partes.push(d.rol);
+  if (d.rol) partes.push(NOMBRE_ROL[d.rol] || d.rol);
   if (d.usuario) partes.push(`usuario ${d.usuario}`);
   if (d.cambios) partes.push(Object.entries(d.cambios).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : v}`).join(' · '));
-  if (d.habitaciones != null) partes.push(`${d.habitaciones} habitaciones, ${d.areas} áreas, ${d.usuarios} usuarios`);
+  if (d.habitaciones != null) partes.push([plural(d.habitaciones, 'habitación', 'habitaciones'), plural(d.areas, 'área', 'áreas'), plural(d.usuarios, 'usuario', 'usuarios')].join(', '));
   if (d.horasObjetivo != null) partes.push(`${d.codigo || ''} ${d.horasObjetivo} h`);
   if (d.horasVerificacionAuto != null) partes.push(`verificación automática ${d.horasVerificacionAuto} h`);
-  if (d.cantidad != null) partes.push(`${d.cantidad} agregadas`);
+  if (d.cantidad != null) partes.push(`${d.cantidad} ${d.cantidad === 1 ? 'agregada' : 'agregadas'}`);
   if (d.activa === false || d.activo === false) partes.push('desactivado');
   return partes.join(' · ');
 }
@@ -43,15 +48,15 @@ export default function Auditoria() {
         {!d ? <Cargando /> : (
           <div className="panel tabla-envoltura">
             <table className="tabla">
-              <thead><tr><th>Fecha</th><th>Quién</th><th>Qué</th><th>Detalle</th><th>IP</th></tr></thead>
+              <thead><tr><th>Fecha</th><th>Quién</th><th>Qué</th><th>Detalle</th><th>IP y dispositivo</th></tr></thead>
               <tbody>
                 {d.filas.map((x) => (
                   <tr key={x.id}>
                     <td style={{ whiteSpace: 'nowrap' }}>{fechaHora(x.creado)}</td>
-                    <td>{x.usuario || '—'}{x.cedula ? <span className="tenue mini" style={{ display: 'block' }}>{x.cedula}</span> : null}</td>
-                    <td className={x.accion === 'ingreso_fallido' ? 'texto-alta negrita' : 'negrita'}>{x.nombreAccion}</td>
+                    <td>{x.usuario || '—'}{x.login ? <span className="tenue mini" style={{ display: 'block' }}>{x.login}</span> : null}</td>
+                    <td className={['ingreso_fallido', 'usuario_bloqueado'].includes(x.accion) ? 'texto-alta negrita' : 'negrita'}>{x.nombreAccion}</td>
                     <td className="peq suave">{resumen(x.detalle)}</td>
-                    <td className="mini tenue">{x.ip || ''}</td>
+                    <td className="mini tenue">{x.ip || '—'}{x.dispositivo ? <span style={{ display: 'block' }}>{x.dispositivo}</span> : null}</td>
                   </tr>
                 ))}
                 {!d.filas.length && <tr><td colSpan={5} className="tenue">Sin registros.</td></tr>}

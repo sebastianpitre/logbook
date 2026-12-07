@@ -8,6 +8,7 @@ import Icon from '../ui/Icon.jsx';
 import { CampoFotos, PillEstado, idsFotos, normalizar, useAvisos } from '../ui/componentes.jsx';
 import { guardarEnCola } from '../ui/cola.js';
 import { P } from '@logica/permisos.js';
+import { PRIORIDAD_FUERA_DE_SERVICIO } from '@logica/constantes.js';
 
 // Títulos frecuentes por categoría (un toque los escribe)
 const SUGERENCIAS = {
@@ -42,7 +43,8 @@ export default function Reportar() {
   const [verDescripcion, setVerDescripcion] = useState(false);
   const [prio, setPrio] = useState(null);
   const [fuera, setFuera] = useState(false);
-  const [nombre, setNombre] = useState(() => leerLocal('logbook:nombre-reportante', ''));
+  const [motivoPrioridad, setMotivoPrioridad] = useState('');
+  const [nombre, setNombre] = useState(() => usuario.persona || leerLocal('logbook:nombre-reportante', ''));
   const [equipoId, setEquipoId] = useState(null);
   const [equipos, setEquipos] = useState([]);
   const [abiertos, setAbiertos] = useState([]);
@@ -80,6 +82,9 @@ export default function Reportar() {
   if (titulo.trim().length < 3) faltan.push('el título');
   if (!prio) faltan.push('la prioridad');
   if (usuario.compartido && !nombre.trim()) faltan.push('su nombre');
+  // 6.1: fuera de servicio es «Muy urgente»; otra prioridad pide el motivo
+  const pideMotivo = fuera && prio && prio !== PRIORIDAD_FUERA_DE_SERVICIO;
+  if (pideMotivo && motivoPrioridad.trim().length < 5) faltan.push('por qué no es muy urgente');
   const procesando = fotos.some((f) => ['procesando', 'subiendo'].includes(f.estado));
   const conError = fotos.some((f) => f.estado === 'error');
 
@@ -89,6 +94,7 @@ export default function Reportar() {
     const datos = {
       unidadId, ubicacionId, categoriaId, titulo: titulo.trim(), descripcion: descripcion.trim() || null, prioridad: prio,
       fueraDeServicio: fuera, equipoId: equipoId || null, nombreReportante: usuario.compartido ? nombre.trim() : null,
+      motivoPrioridad: pideMotivo ? motivoPrioridad.trim() : null,
     };
     if (usuario.compartido) guardarLocal('logbook:nombre-reportante', nombre.trim());
     const sinSenal = !navigator.onLine || fotos.some((f) => f.estado === 'sin-senal');
@@ -192,7 +198,13 @@ export default function Reportar() {
           {ubicacion?.clase === 'habitacion' && (
             <label className="interruptor" style={{ marginTop: '.75rem' }}>
               <span><strong>¿Habitación fuera de servicio?</strong><span className="tenue peq" style={{ display: 'block' }}>Queda bloqueada hasta que se verifique el arreglo.</span></span>
-              <input type="checkbox" checked={fuera} onChange={(e) => { setFuera(e.target.checked); if (e.target.checked && !prio) setPrio('muy_urgente'); }} />
+              <input type="checkbox" checked={fuera} onChange={(e) => { setFuera(e.target.checked); if (e.target.checked) setPrio(PRIORIDAD_FUERA_DE_SERVICIO); }} />
+            </label>
+          )}
+          {pideMotivo && (
+            <label className="campo" style={{ marginTop: '.75rem' }}><span>La habitación queda fuera de servicio: ¿por qué no es «Muy urgente»?</span>
+              <textarea className="entrada" rows={2} maxLength={300} value={motivoPrioridad} onChange={(e) => setMotivoPrioridad(e.target.value)} placeholder="Ej.: es la última habitación que se vende; hay otras libres" />
+              <small>Sin motivo, se reporta como «Muy urgente».</small>
             </label>
           )}
         </section>
@@ -201,7 +213,7 @@ export default function Reportar() {
           <section className="paso">
             <label className="campo"><span>¿Quién reporta?</span>
               <input className="entrada" value={nombre} onChange={(e) => setNombre(e.target.value)} placeholder="Su nombre" autoComplete="name" maxLength={80} />
-              <small>Este usuario es compartido: escriba su nombre.</small>
+              <small>Cuenta compartida: queda «{nombre.trim() || 'su nombre'} ({usuario.nombre})» en el historial.</small>
             </label>
           </section>
         )}

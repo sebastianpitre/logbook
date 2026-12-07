@@ -30,16 +30,37 @@ export function crearTareas({ db, eventos, notificar, log, dirFotos, extras = []
     return rows.length;
   }
 
-  /** Un solo aviso por pendiente vencido, para el jefe de mantenimiento y gerencia. */
+  /**
+   * Un solo aviso por pendiente vencido, para el jefe de mantenimiento y gerencia. Se mide con tiempo propio:
+   * lo que estuvo en espera no cuenta, y mientras está en espera el reloj está pausado.
+   */
   async function avisarVencidos() {
     const { rows } = await db.query(
       `update reportes set aviso_vencido_en = now()
-        where estado = any($1) and aviso_vencido_en is null and creado + make_interval(secs => horas_objetivo * 3600) < now()
+        where estado = any($1) and estado <> 'en_espera' and aviso_vencido_en is null
+          and creado + make_interval(secs => horas_objetivo * 3600 + segundos_espera) < now()
         returning id`, [PENDIENTES]);
     for (const { id } of rows) {
       const rep = await leerReporte(db, id);
       await notificar({ usuarios: await usuariosDeUnidad(db, rep.unidadId, ['jefe', 'gerencia']), reporte: rep, tipo: 'vencido',
         titulo: `Vencido: ${rep.codigo}`, texto: `${rep.titulo} · ${lugar(rep)} (${rep.sigla})${rep.responsable ? ` · ${rep.responsable}` : ' · sin asignar'}` });
+      eventos.emitir({ tipo: 'reporte', unidadId: rep.unidadId, id });
+    }
+    return rows.length;
+  }
+
+  /** 6.3: la fecha de compromiso de una espera pasó y el pendiente sigue en espera. Un aviso por espera. */
+  async function avisarCompromisos() {
+    const { rows } = await db.query(
+      `update reportes set aviso_compromiso_en = now()
+        where estado = 'en_espera' and aviso_compromiso_en is null and espera_compromiso is not null
+          and espera_compromiso < (now() at time zone 'America/Bogota')::date
+        returning id`);
+    for (const { id } of rows) {
+      const rep = await leerReporte(db, id);
+      const usuarios = [...(await usuariosDeUnidad(db, rep.unidadId, ['jefe', 'gerencia'])), ...(rep.responsableId ? [rep.responsableId] : [])];
+      await notificar({ usuarios, reporte: rep, tipo: 'compromiso', titulo: `Se pasó la fecha de compromiso: ${rep.codigo}`,
+        texto: `${rep.titulo} · ${lugar(rep)} (${rep.sigla}) · esperando a ${rep.esperaQuien || 'un tercero'}` });
       eventos.emitir({ tipo: 'reporte', unidadId: rep.unidadId, id });
     }
     return rows.length;
@@ -60,6 +81,7 @@ export function crearTareas({ db, eventos, notificar, log, dirFotos, extras = []
     try {
       r.verificados = await verificarAutomaticos();
       r.vencidos = await avisarVencidos();
+      r.compromisos = await avisarCompromisos();
       for (const t of extras) Object.assign(r, await t());
       await limpiar();
     } catch (e) {

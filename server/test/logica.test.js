@@ -1,11 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import { ACCIONES, accionesDisponibles, motivoNoPuede, siguienteEstado, validarAccion } from '../src/logic/flujo.js';
-import { semaforo, tiempoEspera, cumplio, duracionUnion, compararTablero } from '../src/logic/tiempos.js';
+import { semaforo, tiempoEspera, tiempoPropio, cumplio, duracionUnion, compararTablero } from '../src/logic/tiempos.js';
 import { duracion, fechaBogota, formatoFecha, formatoFechaHora, inicioDia, lunesDe, siguienteFecha, sumarMeses, esFechaValida } from '../src/logic/fechas.js';
 import { calcularIndicadores, mediana, promedio, agrupacionPara, clavesSerie } from '../src/logic/indicadores.js';
 import { leerTabla, rolDesdeTexto, validarImportacion } from '../src/logic/importar.js';
 import { quitarMetadatos, tieneExif, esJpeg } from '../src/logic/jpeg.js';
-import { cedulaValida, codigoReporte, ESTADOS, PRIORIDADES_INICIALES, siglaValida } from '../src/logic/constantes.js';
+import { cedulaValida, codigoReporte, ESTADOS, PRIORIDADES_INICIALES, siglaValida, usuarioValido, limpiarUsuario } from '../src/logic/constantes.js';
+import { plural, dispositivo } from '../src/logic/texto.js';
 import { rolesQuePuedeCrear, veUnidad } from '../src/logic/permisos.js';
 
 const H = 3600e3;
@@ -269,7 +270,8 @@ describe('importación desde Excel', () => {
     }, unidades);
     expect(r.registros.habitaciones).toHaveLength(1);
     expect(r.registros.areas[0]).toMatchObject({ unidadId: 2, nombre: 'Cocina' });
-    expect(r.registros.usuarios[0]).toMatchObject({ cedula: '1065000111', rol: 'recepcion', unidades: [1], compartido: true, todas: false });
+    // Sin columna «usuario», la cédula pasa a ser el usuario; una cuenta compartida no guarda cédula
+    expect(r.registros.usuarios[0]).toMatchObject({ usuario: '1065000111', cedula: null, rol: 'recepcion', unidades: [1], compartido: true, todas: false });
     expect(r.registros.usuarios[1]).toMatchObject({ rol: 'jefe', todas: true });
     const msgs = r.errores.map((e) => `${e.hoja}:${e.fila}`);
     expect(msgs).toEqual(['habitaciones:3', 'habitaciones:4', 'usuarios:3', 'usuarios:5', 'usuarios:6']);
@@ -310,10 +312,46 @@ describe('constantes y permisos', () => {
     expect(cedulaValida('12a45')).toBe(false);
   });
   it('quién crea usuarios y quién ve cada unidad', () => {
-    expect(rolesQuePuedeCrear('admin')).toEqual(['recepcion']);
+    expect(rolesQuePuedeCrear('admin')).toEqual([]);
     expect(rolesQuePuedeCrear('jefe')).toEqual([]);
+    expect(rolesQuePuedeCrear('jefe', { jefeGestionaUsuarios: true })).toEqual(['operador', 'admin', 'recepcion']);
     expect(veUnidad({ todas: true }, 9)).toBe(true);
     expect(veUnidad({ todas: false, unidades: [1] }, '1')).toBe(true);
     expect(veUnidad({ todas: false, unidades: [1] }, 2)).toBe(false);
+  });
+});
+
+describe('usuarios, textos y reloj en espera (fase 1 de mejoras)', () => {
+  it('el usuario es texto libre en minúscula, sin espacios', () => {
+    expect(usuarioValido('recepcion.aladdin')).toBe(true);
+    expect(usuarioValido('MTTO.Hollywood')).toBe(true);
+    expect(limpiarUsuario(' MTTO.Hollywood ')).toBe('mtto.hollywood');
+    expect(limpiarUsuario('1.000.000.001')).toBe('1000000001');
+    expect(usuarioValido('ab')).toBe(false);
+    expect(usuarioValido('con espacio')).toBe(false);
+    expect(usuarioValido('ñandú')).toBe(false);
+  });
+  it('singular y plural', () => {
+    expect(plural(1, 'habitación', 'habitaciones')).toBe('1 habitación');
+    expect(plural(0, 'habitación', 'habitaciones')).toBe('0 habitaciones');
+    expect(plural(1200, 'vez', 'veces')).toBe('1.200 veces');
+  });
+  it('describe el dispositivo', () => {
+    expect(dispositivo('Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36')).toBe('Android · Chrome');
+    expect(dispositivo('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36 Edg/131.0')).toBe('Windows · Edge');
+    expect(dispositivo('curl/8.5.0')).toBe('Programa (no navegador)');
+    expect(dispositivo('')).toBeNull();
+  });
+  it('el reloj se pausa en espera y el cumplimiento usa el tiempo propio', () => {
+    const creado = Date.UTC(2026, 0, 1, 12);
+    const r = { creado, horasObjetivo: 4, estado: 'en_espera', esperaDesde: creado + 3 * H, segundosEspera: 0 };
+    const s = semaforo(r, creado + 30 * H);
+    expect(s).toMatchObject({ estado: 'por_vencer', pausado: true });
+    expect(s.transcurrido).toBe(3 * H);
+    // Terminado a las 30 h con 27 h de espera: 3 h propias de 4 → a tiempo
+    const fin = { creado, horasObjetivo: 4, estado: 'terminado', terminadoEn: creado + 30 * H, segundosEspera: 27 * 3600 };
+    expect(semaforo(fin).estado).toBe('cumplido');
+    expect(cumplio(fin)).toBe(true);
+    expect(tiempoPropio(fin)).toBe(3 * H);
   });
 });

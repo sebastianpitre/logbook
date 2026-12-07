@@ -42,7 +42,7 @@ export function cliente(app) {
   async function crearUsuario(admin, datos) {
     const r = await pedir(admin, 'POST', '/api/usuarios', datos);
     expect(r.statusCode, r.body).toBe(200);
-    const s = await primerIngreso(datos.cedula, r.json().clave);
+    const s = await primerIngreso(datos.usuario, r.json().clave);
     s.id = r.json().id;
     return s;
   }

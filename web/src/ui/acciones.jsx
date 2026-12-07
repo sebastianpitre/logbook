@@ -5,6 +5,8 @@ import { useApp, leerLocal, guardarLocal } from '../estado.jsx';
 import Icon from './Icon.jsx';
 import { CampoFotos, Modal, fotosListas, idsFotos, pesos, useAvisos } from './componentes.jsx';
 import { ACCIONES } from '@logica/flujo.js';
+import { PRIORIDAD_FUERA_DE_SERVICIO } from '@logica/constantes.js';
+import { hoyBogota } from '@logica/fechas.js';
 
 export const ICONO_ACCION = { asignar: 'persona', tomar: 'mano', iniciar: 'play', esperar: 'pausa', reanudar: 'play', terminar: 'check', verificar: 'doblecheck', reabrir: 'deshacer', anular: 'anular', prioridad: 'bandera' };
 export const NOMBRE_BOTON = { asignar: 'Asignar', tomar: 'Tomar', iniciar: 'Iniciar', esperar: 'En espera', reanudar: 'Reanudar', terminar: 'Terminar', verificar: 'Verificar', reabrir: 'Reabrir', anular: 'Anular', prioridad: 'Prioridad' };
@@ -90,18 +92,28 @@ export function DialogoAccion({ accion, reporte, onCerrar, onListo }) {
   const [prio, setPrio] = useState(reporte.prioridad);
   const [verCostos, setVerCostos] = useState(false);
   const [costos, setCostos] = useState({ materiales: [], contratista: '', costoContratista: '' });
-  const [nombre, setNombre] = useState(() => leerLocal('logbook:nombre-reportante', ''));
+  const [nombre, setNombre] = useState(() => usuario.persona || leerLocal('logbook:nombre-reportante', ''));
+  const [proveedores, setProveedores] = useState([]);
+  const [quienSel, setQuienSel] = useState('');
+  const [quienTexto, setQuienTexto] = useState('');
+  const [compromiso, setCompromiso] = useState('');
 
   useEffect(() => { if (accion === 'asignar') api.get(`/api/responsables?unidad=${reporte.unidadId}`).then(setResponsables).catch((e) => avisar(e.message, 'error')); }, [accion, reporte.unidadId, avisar]);
+  useEffect(() => { if (accion === 'esperar') api.get('/api/proveedores').then((l) => setProveedores(l.filter((p) => p.activo))).catch(() => {}); }, [accion]);
+  const hoy = hoyBogota();
+  // Bajar la prioridad de una habitación que sigue fuera de servicio pide el motivo (6.1)
+  const fueraActiva = reporte.fueraDeServicio && !['verificado', 'anulado'].includes(reporte.estado);
+  const pideMotivoPrioridad = accion === 'prioridad' && fueraActiva && prio !== PRIORIDAD_FUERA_DE_SERVICIO;
+  const quienListo = quienSel && quienSel !== 'otro' ? true : !!quienTexto.trim();
 
   const pideNombre = usuario.compartido && ['verificar', 'reabrir'].includes(accion);
   const listo = {
     asignar: !!responsableId,
-    esperar: !!motivoTipo && (motivoTipo !== 'Otro' || texto.trim()),
+    esperar: !!motivoTipo && (motivoTipo !== 'Otro' || texto.trim()) && quienListo && !!compromiso && compromiso >= hoy,
     terminar: texto.trim() && fotosListas(fotos),
     reabrir: !!texto.trim(),
     anular: !!texto.trim(),
-    prioridad: prio !== reporte.prioridad,
+    prioridad: prio !== reporte.prioridad && (!pideMotivoPrioridad || texto.trim().length >= 5),
     verificar: true,
   }[accion] && (!pideNombre || nombre.trim());
 
@@ -109,7 +121,11 @@ export function DialogoAccion({ accion, reporte, onCerrar, onListo }) {
     setEnviando(true);
     const cuerpo = {};
     if (accion === 'asignar') cuerpo.responsableId = Number(responsableId);
-    if (accion === 'esperar') cuerpo.motivo = texto.trim() ? (motivoTipo === 'Otro' ? texto.trim() : `${motivoTipo}: ${texto.trim()}`) : motivoTipo;
+    if (accion === 'esperar') {
+      cuerpo.motivo = texto.trim() ? (motivoTipo === 'Otro' ? texto.trim() : `${motivoTipo}: ${texto.trim()}`) : motivoTipo;
+      if (quienSel && quienSel !== 'otro') cuerpo.proveedorId = Number(quienSel); else cuerpo.quien = quienTexto.trim();
+      cuerpo.compromiso = compromiso;
+    }
     if (accion === 'terminar') {
       cuerpo.nota = texto.trim(); cuerpo.fotos = idsFotos(fotos);
       if (verCostos) Object.assign(cuerpo, { materiales: materialesValidos(costos.materiales), contratista: costos.contratista.trim() || null, costoContratista: Number(costos.costoContratista) || 0 });
@@ -156,7 +172,24 @@ export function DialogoAccion({ accion, reporte, onCerrar, onListo }) {
           <label className="campo"><span>Detalle {motivoTipo === 'Otro' ? '' : '(opcional)'}</span>
             <input className="entrada" value={texto} onChange={(e) => setTexto(e.target.value)} maxLength={250} placeholder="Ej.: pedir empaque de 1/2 pulgada" />
           </label>
-          <p className="tenue peq">El tiempo en espera se muestra aparte, pero el semáforo sigue contando.</p>
+          <div className="rejilla-campos">
+            <label className="campo"><span>¿De quién se espera?</span>
+              <select className="entrada" value={quienSel} onChange={(e) => setQuienSel(e.target.value)}>
+                <option value="">{proveedores.length ? 'Elegir proveedor…' : 'Escribir abajo'}</option>
+                {proveedores.map((p) => <option key={p.id} value={p.id}>{p.nombre}{p.especialidad ? ` · ${p.especialidad}` : ''}</option>)}
+                {proveedores.length > 0 && <option value="otro">Otro (escribir)</option>}
+              </select>
+            </label>
+            <label className="campo"><span>Fecha de compromiso</span>
+              <input className="entrada" type="date" min={hoy} value={compromiso} onChange={(e) => setCompromiso(e.target.value)} />
+            </label>
+          </div>
+          {(!quienSel || quienSel === 'otro') && (
+            <label className="campo"><span>{proveedores.length ? 'Otro: ¿quién?' : '¿Quién?'}</span>
+              <input className="entrada" value={quienTexto} onChange={(e) => setQuienTexto(e.target.value)} maxLength={120} placeholder="Ej.: gerencia, almacén, técnico de bombas" />
+            </label>
+          )}
+          <p className="tenue peq">Mientras esté en espera, el reloj del tiempo objetivo se pausa. Si pasa la fecha de compromiso, el sistema avisa.</p>
         </>
       )}
       {accion === 'terminar' && (
@@ -183,7 +216,8 @@ export function DialogoAccion({ accion, reporte, onCerrar, onListo }) {
           <div className="prioridades">
             {catalogo.prioridades.map((p) => <button key={p.codigo} aria-pressed={prio === p.codigo} onClick={() => setPrio(p.codigo)} style={{ '--pc': p.color }}><strong>{p.nombre}</strong><small>{p.horasObjetivo} h</small></button>)}
           </div>
-          <label className="campo"><span>Comentario (opcional)</span><input className="entrada" value={texto} onChange={(e) => setTexto(e.target.value)} maxLength={300} /></label>
+          <label className="campo"><span>{pideMotivoPrioridad ? '¿Por qué baja la prioridad si la habitación sigue fuera de servicio?' : 'Comentario (opcional)'}</span>
+            <input className="entrada" value={texto} onChange={(e) => setTexto(e.target.value)} maxLength={300} aria-invalid={pideMotivoPrioridad && texto.trim().length < 5} /></label>
         </>
       )}
       {pideNombre && (

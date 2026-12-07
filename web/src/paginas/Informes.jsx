@@ -8,6 +8,7 @@ import Icon from '../ui/Icon.jsx';
 import { Cargando, Indicador, horas, numero, pesos, useAvisos } from '../ui/componentes.jsx';
 import { BarrasLista, LineaSeries, Leyenda } from '../ui/graficas.jsx';
 import { hoyBogota, sumarDias, sumarMeses, primeroDeMes, formatoFecha } from '@logica/fechas.js';
+import { plural } from '@logica/texto.js';
 
 export const RANGOS = [
   { k: 'mes', t: 'Este mes', r: () => [primeroDeMes(hoyBogota()), hoyBogota()] },
@@ -119,7 +120,7 @@ export default function Informes() {
                   </tbody>
                 </table></div>
               </Panel>
-              <Panel titulo="Cumplimiento por prioridad" nota={`${i.cumplimiento.cumplidos} de ${i.cumplimiento.n} resueltos dentro de su tiempo objetivo`}>
+              <Panel titulo="Cumplimiento por prioridad" nota={`${i.cumplimiento.cumplidos} de ${plural(i.cumplimiento.n, 'resuelto', 'resueltos')} dentro de su tiempo objetivo (sin contar el tiempo en espera)`}>
                 <BarrasLista max={100} formato={(v) => `${numero(v, 1)} %`}
                   datos={i.cumplimiento.porPrioridad.filter((p) => p.n).map((p) => ({ clave: p.prioridad, nombre: p.nombre, n: p.pct ?? 0, color: p.color, detalle: `${p.nombre}: ${p.cumplidos} de ${p.n}` }))} />
                 <p className="peq suave" style={{ marginTop: '.75rem' }}><Icon n="deshacer" t={14} /> Retrabajo: <strong>{i.retrabajo.pct == null ? '—' : `${numero(i.retrabajo.pct, 1)} %`}</strong> reabiertos ({i.retrabajo.reabiertos} de {i.retrabajo.terminados})</p>
@@ -135,9 +136,9 @@ export default function Informes() {
               <Panel titulo="Antigüedad de lo pendiente" nota="Días desde el reporte">
                 <BarrasLista datos={i.antiguedad.map((a) => ({ clave: a.clave, nombre: a.nombre, n: a.n }))} />
               </Panel>
-              <Panel titulo="Habitaciones fuera de servicio" nota={`${i.fueraServicio.habitaciones} habitaciones, ${numero(i.fueraServicio.horas, 1)} h bloqueadas en el periodo · ${i.fueraServicio.ahora} bloqueadas ahora`}
+              <Panel titulo="Habitaciones fuera de servicio" nota={`${plural(i.fueraServicio.habitaciones, 'habitación', 'habitaciones')}, ${numero(i.fueraServicio.horas, 1)} h bloqueadas en el periodo · ${plural(i.fueraServicio.ahora, 'bloqueada', 'bloqueadas')} ahora`}
                 accion={<Link className="btn btn-chico" to="/fuera-de-servicio">Ver ahora</Link>}>
-                <BarrasLista datos={i.fueraServicio.detalle.slice(0, 10).map((d) => ({ clave: d.ubicacionId, nombre: `Hab. ${d.ubicacion} (${d.unidad})`, n: d.horas, detalle: `${d.veces} vez/veces` }))} formato={(v) => `${numero(v, 1)} h`} vacio="Ninguna habitación estuvo fuera de servicio." />
+                <BarrasLista datos={i.fueraServicio.detalle.slice(0, 10).map((d) => ({ clave: d.ubicacionId, nombre: `Hab. ${d.ubicacion} (${d.unidad})`, n: d.horas, detalle: plural(d.veces, 'vez', 'veces') }))} formato={(v) => `${numero(v, 1)} h`} vacio="Ninguna habitación estuvo fuera de servicio." />
               </Panel>
               <Panel titulo="Ubicaciones con más fallas" nota="Top 10 del periodo">
                 <BarrasLista datos={i.topUbicaciones.map((u) => ({ ...u, nombre: `${u.nombre} (${u.unidad})` }))} />
@@ -155,7 +156,7 @@ export default function Informes() {
               )}
             </Panel>
 
-            <Panel titulo="Vencidos" nota={`${i.resumen.vencidos} pendientes pasaron su tiempo objetivo`}>
+            <Panel titulo="Vencidos" nota={`${plural(i.resumen.vencidos, 'pendiente pasó', 'pendientes pasaron')} su tiempo objetivo`}>
               {!i.vencidos.length ? <p className="tenue peq">Nada vencido.</p> : (
                 <div className="tabla-envoltura"><table className="tabla">
                   <thead><tr><th>Número</th><th>Daño</th><th>Ubicación</th><th>Responsable</th><th className="der">Vencido hace</th></tr></thead>

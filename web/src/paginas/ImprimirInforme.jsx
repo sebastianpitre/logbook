@@ -5,6 +5,7 @@ import { useApp } from '../estado.jsx';
 import { useFiltrosInforme, textoFiltros } from './Informes.jsx';
 import { formatoFecha, formatoFechaHora } from '@logica/fechas.js';
 import { horas, numero, pesos } from '../ui/componentes.jsx';
+import { plural } from '@logica/texto.js';
 
 function Barras({ datos, formato = (v) => numero(v), max }) {
   const tope = max ?? Math.max(1, ...datos.map((d) => d.n));
@@ -77,7 +78,7 @@ export default function ImprimirInforme() {
           <tbody>{i.operadores.map((o) => <tr key={o.responsableId}><td>{o.responsable}</td><td>{o.cerrados}</td><td>{horas(o.promedioSolucion)}</td><td>{horas(o.medianaSolucion)}</td><td>{o.reabiertos} ({o.pctReapertura ?? 0} %)</td></tr>)}
             {!i.operadores.length && <tr><td colSpan={5}>Sin trabajos terminados en el periodo.</td></tr>}</tbody></table>
       </div>
-      <div className="bloque"><h3>Fuera de servicio: {i.fueraServicio.habitaciones} habitaciones, {numero(i.fueraServicio.horas, 1)} h bloqueadas</h3>
+      <div className="bloque"><h3>Fuera de servicio: {plural(i.fueraServicio.habitaciones, 'habitación', 'habitaciones')}, {numero(i.fueraServicio.horas, 1)} h bloqueadas</h3>
         <table><thead><tr><th>Habitación</th><th>Unidad</th><th>Veces</th><th>Horas</th></tr></thead>
           <tbody>{i.fueraServicio.detalle.map((d) => <tr key={d.ubicacionId}><td>{d.ubicacion}</td><td>{d.unidad}</td><td>{d.veces}</td><td>{numero(d.horas, 1)}</td></tr>)}
             {!i.fueraServicio.detalle.length && <tr><td colSpan={4}>Ninguna.</td></tr>}</tbody></table>

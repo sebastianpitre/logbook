@@ -11,6 +11,24 @@ export const useApp = () => useContext(Ctx);
 export function leerLocal(k, d = null) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } }
 export function guardarLocal(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* sin almacenamiento */ } }
 
+// ---------- Cuentas recordadas en este dispositivo (nunca una lista pública de usuarios)
+const CUENTAS = 'logbook:cuentas';
+export const cuentasDelDispositivo = () => (leerLocal(CUENTAS, []) || []).filter((c) => c && typeof c.usuario === 'string');
+export function recordarCuenta(c) {
+  const otras = cuentasDelDispositivo().filter((x) => x.usuario !== c.usuario);
+  guardarLocal(CUENTAS, [{ usuario: c.usuario, nombre: c.nombre, compartido: !!c.compartido, nombres: c.nombres || [] }, ...otras].slice(0, 6));
+}
+export function olvidarCuenta(usuario) { guardarLocal(CUENTAS, cuentasDelDispositivo().filter((x) => x.usuario !== usuario)); }
+/** Nombres que ya usaron una cuenta compartida en este dispositivo (para elegir rápido). */
+export function recordarNombre(usuario, nombre) {
+  if (!usuario || !nombre) return;
+  const l = cuentasDelDispositivo();
+  const c = l.find((x) => x.usuario === usuario);
+  if (!c) return;
+  c.nombres = [nombre, ...(c.nombres || []).filter((n) => n !== nombre)].slice(0, 8);
+  guardarLocal(CUENTAS, l);
+}
+
 export function temaInicial() {
   const t = leerLocal('logbook:tema');
   if (t) return t;
@@ -107,7 +125,15 @@ export function ProveedorApp({ children }) {
     return {
       usuario, setUsuario, cargarSesion, catalogo, cargarCatalogo, unidadSel, setUnidadSel, tema, setTema: setTemaRaw,
       noLeidas, setNoLeidas, cargarNoLeidas, enLinea, ahora,
-      rol, nombreRol: NOMBRE_ROL[rol], puede: (permiso) => !!rol && !!P[permiso]?.(rol),
+      rol, nombreRol: NOMBRE_ROL[rol], puede: (permiso) => !!rol && !!P[permiso]?.(rol, catalogo.ajustes || {}),
+      /** Cuenta compartida: quién la está usando en este dispositivo (queda en la sesión y en el historial). */
+      cambiarPersona: async (persona) => {
+        const r = await api.put('/api/auth/persona', { persona });
+        setUsuario((u) => ({ ...u, persona: r.persona }));
+        guardarLocal('logbook:nombre-reportante', r.persona);
+        recordarNombre(usuario?.usuario, r.persona);
+        return r.persona;
+      },
       unidadesActivas,
       unidad: (id) => catalogo.unidades.find((u) => u.id === id),
       prioridad: (c) => prioridadPorCodigo[c],

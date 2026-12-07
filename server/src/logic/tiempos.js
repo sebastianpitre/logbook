@@ -4,9 +4,10 @@ import { HORA, ms } from './fechas.js';
 export const UMBRAL_POR_VENCER = 0.75;
 
 /**
- * Semáforo de un pendiente.
- * r: { creado, horasObjetivo, estado, terminadoEn }
- * - Pendiente: a_tiempo (< 75 % del tiempo usado), por_vencer (≥ 75 %) o vencido (≥ 100 %).
+ * Semáforo de un pendiente. El reloj se pausa mientras está En espera: el tiempo propio es el transcurrido
+ * menos el tiempo en espera (6.2 del documento de mejoras), y con él se mide el cumplimiento.
+ * r: { creado, horasObjetivo, estado, terminadoEn, segundosEspera, esperaDesde }
+ * - Pendiente: a_tiempo (< 75 % del tiempo usado), por_vencer (≥ 75 %) o vencido (≥ 100 %). En espera: pausado = true.
  * - Terminado o verificado: se mide hasta la hora en que se terminó (cumplido o fuera de tiempo).
  * - Anulado: sin semáforo.
  */
@@ -15,13 +16,15 @@ export function semaforo(r, ahora = Date.now()) {
   const objetivo = Number(r.horasObjetivo) * HORA;
   const cerrado = ['terminado', 'verificado'].includes(r.estado) && r.terminadoEn != null;
   const fin = cerrado ? ms(r.terminadoEn) : ahora;
-  const transcurrido = Math.max(0, fin - ms(r.creado));
+  const espera = tiempoEspera(r, fin);
+  const transcurrido = Math.max(0, fin - ms(r.creado) - espera);
   const usado = objetivo > 0 ? transcurrido / objetivo : 0;
-  const vence = ms(r.creado) + objetivo;
+  const vence = ms(r.creado) + objetivo + espera;
+  const pausado = !cerrado && r.estado === 'en_espera';
   let estado;
   if (cerrado) estado = usado <= 1 ? 'cumplido' : 'fuera_de_tiempo';
   else estado = usado >= 1 ? 'vencido' : usado >= UMBRAL_POR_VENCER ? 'por_vencer' : 'a_tiempo';
-  return { estado, usado, transcurrido, objetivo, vence, restante: vence - ahora, cerrado };
+  return { estado, usado, transcurrido, objetivo, vence, restante: vence - ahora, cerrado, pausado, espera };
 }
 
 export const NOMBRE_SEMAFORO = {
@@ -32,16 +35,22 @@ export const NOMBRE_SEMAFORO = {
   fuera_de_tiempo: 'Resuelto fuera de tiempo',
 };
 
-/** Tiempo total en espera (lo acumulado más la espera actual, si está en espera). */
+/** Tiempo total en espera hasta `ahora` (lo acumulado más la espera actual, si está en espera). */
 export function tiempoEspera(r, ahora = Date.now()) {
   const acumulado = (Number(r.segundosEspera) || 0) * 1000;
   return acumulado + (r.estado === 'en_espera' && r.esperaDesde ? Math.max(0, ahora - ms(r.esperaDesde)) : 0);
 }
 
-/** ¿Se resolvió dentro del tiempo objetivo de su prioridad? null si aún no se ha terminado. */
+/** Tiempo propio en milisegundos: desde el reporte hasta `hasta` (o hasta que se terminó), sin el tiempo en espera. */
+export function tiempoPropio(r, hasta = null) {
+  const fin = hasta != null ? ms(hasta) : r.terminadoEn != null ? ms(r.terminadoEn) : Date.now();
+  return Math.max(0, fin - ms(r.creado) - tiempoEspera(r, fin));
+}
+
+/** ¿Se resolvió dentro del tiempo objetivo de su prioridad (con tiempo propio)? null si aún no se ha terminado. */
 export function cumplio(r) {
   if (r.terminadoEn == null) return null;
-  return ms(r.terminadoEn) - ms(r.creado) <= Number(r.horasObjetivo) * HORA;
+  return tiempoPropio(r, r.terminadoEn) <= Number(r.horasObjetivo) * HORA;
 }
 
 /** Orden del tablero: prioridad (más urgente primero) y luego antigüedad (más viejo primero). */
