@@ -15,7 +15,7 @@ const ENLACES = [
   { a: '/informes', n: 'informes', t: 'Informes', permiso: 'informes' },
   { a: '/chequeo', n: 'lista', t: 'Lista de chequeo', permiso: 'chequeo' },
   { a: '/preventivo', n: 'repetir', t: 'Preventivo', permiso: 'preventivo' },
-  { a: '/equipos', n: 'caja', t: 'Equipos', permiso: 'equipos' },
+  { a: '/activos', n: 'activo', t: 'Activos', permiso: 'activos' },
   { a: '/qr', n: 'qr', t: 'Códigos QR', permiso: 'qr' },
   { a: '/notificaciones', n: 'campana', t: 'Avisos' },
   { sep: true },

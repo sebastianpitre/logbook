@@ -126,7 +126,7 @@ export default function Detalle() {
             {r.terminadoEn && <div><span>Terminó</span><strong>{fechaHora(r.terminadoEn)}</strong></div>}
             {r.verificadoEn && <div><span>Verificado</span><strong>{fechaHora(r.verificadoEn)}{r.verificacionAuto ? ' (automático)' : ''}</strong></div>}
             {r.capturadoEn && <div><span>Capturado sin señal</span><strong>{fechaHora(r.capturadoEn)}</strong></div>}
-            {r.equipo && <div><span>Equipo</span><strong><Link to={`/equipos/${r.equipo.id}`}>{r.equipo.tipo}{r.equipo.nombre ? ` · ${r.equipo.nombre}` : ''}</Link></strong></div>}
+            {r.equipo && <div><span>Activo</span><strong><Link to={`/activos/${r.equipo.id}`}>{r.equipo.codigo ? `${r.equipo.codigo} · ` : ''}{r.equipo.nombre || r.equipo.tipo}</Link></strong></div>}
             {r.habitacionBloqueadaDesde && <div><span>Habitación bloqueada</span><strong className="texto-alta">{duracion(ahora - ms(r.habitacionBloqueadaDesde) + (r.segundosBloqueo || 0) * 1000)}</strong></div>}
             {!r.habitacionBloqueadaDesde && r.segundosBloqueo > 0 && <div><span>Estuvo bloqueada</span><strong>{duracion(r.segundosBloqueo * 1000)}</strong></div>}
           </div>

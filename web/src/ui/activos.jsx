@@ -1,0 +1,361 @@
+// Piezas de la hoja de vida de activos: formulario con los campos de cada clase, diálogos (traslado, estado, baja,
+// mantenimiento, documentos), etiquetas QR en PDF e importación desde Excel.
+import { useMemo, useState } from 'react';
+import { api, qs } from '../api.js';
+import { useApp } from '../estado.jsx';
+import Icon from './Icon.jsx';
+import { Modal, normalizar, pesos, useAvisos } from './componentes.jsx';
+import { comprimirFoto } from './fotos.js';
+import { crearXlsx, leerXlsx, descargar } from './xlsx.js';
+import { CAMPOS_BASE, NOMBRE_ESTADO_ACTIVO, NOMBRE_DOCUMENTO, NOMBRE_GRUPO, GRUPOS_ACTIVO, TAMANOS_ETIQUETA, nombreObligatorio } from '@logica/activos.js';
+import { hoyBogota } from '@logica/fechas.js';
+import { plural } from '@logica/texto.js';
+
+export const lugarActivo = (a) => (!a?.ubicacion ? 'Sin ubicación fija' : a.ubicacionClase === 'habitacion' ? `Hab. ${a.ubicacion}` : a.ubicacion);
+export const PillEstadoActivo = ({ estado }) => <span className={`pill act-${estado}`}>{NOMBRE_ESTADO_ACTIVO[estado] || estado}</span>;
+
+/** Texto de un campo propio de la clase (con su unidad). */
+export function valorCampoClase(c, v) {
+  if (v == null || v === '') return '—';
+  if (c.tipo === 'fecha') return String(v).split('-').reverse().join('/');
+  return `${v}${c.unidad ? ` ${c.unidad}` : ''}`;
+}
+
+/** Selector de ubicación agrupado (habitaciones y áreas) de una unidad. */
+export function SelectorUbicacion({ unidadId, valor, onCambio, vacio = 'Sin ubicación fija', excluir = null }) {
+  const { catalogo } = useApp();
+  const ubs = catalogo.ubicaciones.filter((u) => u.activa && u.unidadId === Number(unidadId) && u.id !== excluir);
+  return (
+    <select className="entrada" value={valor ?? ''} onChange={(e) => onCambio(e.target.value ? Number(e.target.value) : null)}>
+      <option value="">{vacio}</option>
+      <optgroup label="Habitaciones">{ubs.filter((u) => u.clase === 'habitacion').map((u) => <option key={u.id} value={u.id}>Hab. {u.nombre}</option>)}</optgroup>
+      <optgroup label="Áreas">{ubs.filter((u) => u.clase === 'area').map((u) => <option key={u.id} value={u.id}>{u.nombre}</option>)}</optgroup>
+    </select>
+  );
+}
+
+const vacioForm = (unidadId) => ({ unidadId, claseId: '', ubicacionId: null, nombre: '', marca: '', modelo: '', serie: '', capacidad: '', voltaje: '', refrigerante: '',
+  dimensiones: '', material: '', proveedorId: null, fechaCompra: '', factura: '', valor: '', garantiaHasta: '', vidaUtilAnos: '', notas: '', datos: {} });
+
+export function FormActivo({ d0, onCerrar, onListo }) {
+  const { catalogo, unidadesActivas } = useApp();
+  const avisar = useAvisos();
+  const [d, setD] = useState(() => ({ ...vacioForm(d0?.unidadId || unidadesActivas[0]?.id), ...Object.fromEntries(Object.entries(d0 || {}).map(([k, v]) => [k, v ?? (k === 'datos' ? {} : '')])) }));
+  const [proveedores, setProveedores] = useState(null);
+  const [enviando, setEnviando] = useState(false);
+  if (proveedores === null) { setProveedores([]); api.get('/api/proveedores').then((l) => setProveedores(l.filter((p) => p.activo))).catch(() => {}); }
+  const clases = catalogo.clasesActivo.filter((c) => c.activa || c.id === d0?.claseId);
+  const clase = clases.find((c) => c.id === Number(d.claseId));
+  const obligatorio = (k) => clase?.obligatorios?.includes(k);
+  const set = (k, v) => setD((x) => ({ ...x, [k]: v }));
+  const setDato = (k, v) => setD((x) => ({ ...x, datos: { ...x.datos, [k]: v } }));
+  const etiqueta = (k, t) => <span>{t}{obligatorio(k) && <span className="texto-media" title="Dato importante para esta clase"> *</span>}</span>;
+  const campo = (k, extra = {}) => {
+    const c = CAMPOS_BASE.find((x) => x.clave === k);
+    return <label className="campo">{etiqueta(k, c.nombre)}<input className="entrada" type={c.tipo === 'fecha' ? 'date' : c.tipo === 'numero' ? 'number' : 'text'} inputMode={c.tipo === 'numero' ? 'decimal' : undefined}
+      value={d[k] ?? ''} onChange={(e) => set(k, e.target.value)} placeholder={c.ayuda || ''} {...extra} /></label>;
+  };
+  const valido = d.nombre.trim().length >= 2 && clase && d.unidadId;
+  const guardar = async () => {
+    setEnviando(true);
+    const t = (v) => (String(v ?? '').trim() || null);
+    const n = (v) => (v === '' || v == null ? null : Number(v));
+    const cuerpo = { unidadId: Number(d.unidadId), claseId: clase.id, ubicacionId: d.ubicacionId || null, nombre: d.nombre.trim(), marca: t(d.marca), modelo: t(d.modelo), serie: t(d.serie),
+      capacidad: t(d.capacidad), voltaje: t(d.voltaje), refrigerante: t(d.refrigerante), dimensiones: t(d.dimensiones), material: t(d.material), proveedorId: d.proveedorId || null,
+      fechaCompra: t(d.fechaCompra), factura: t(d.factura), valor: n(d.valor), garantiaHasta: t(d.garantiaHasta), vidaUtilAnos: n(d.vidaUtilAnos), notas: t(d.notas),
+      datos: Object.fromEntries(Object.entries(d.datos || {}).filter(([, v]) => v !== '' && v != null)) };
+    try {
+      const r = d0?.id ? await api.put(`/api/activos/${d0.id}`, cuerpo) : await api.post('/api/activos', cuerpo);
+      avisar(d0?.id ? 'Hoja de vida guardada.' : `Activo creado: ${r.codigo}.`);
+      onListo(r);
+    } catch (e) { avisar(e.message, 'error'); setEnviando(false); }
+  };
+  const nombreSugerido = (cl, ubId) => {
+    const ub = catalogo.ubicaciones.find((u) => u.id === ubId);
+    return cl ? `${cl.nombre}${ub ? ` ${ub.clase === 'habitacion' ? `hab. ${ub.nombre}` : ub.nombre.toLowerCase()}` : ''}` : '';
+  };
+  const actualizarNombre = (cambios) => setD((x) => {
+    const n = { ...x, ...cambios };
+    const antes = nombreSugerido(clases.find((c) => c.id === Number(x.claseId)), x.ubicacionId);
+    if (!x.nombre || x.nombre === antes) n.nombre = nombreSugerido(clases.find((c) => c.id === Number(n.claseId)), n.ubicacionId);
+    return n;
+  });
+  return (
+    <Modal ancho titulo={d0?.id ? `Editar ${d0.codigo}` : 'Nuevo activo'} descripcion={d0?.id ? 'El código interno y el QR no cambian.' : 'El código interno (ej. ALD-AA-0012) se asigna solo al guardar.'} onCerrar={onCerrar}
+      pie={<><button className="btn" onClick={onCerrar}>Cancelar</button><button className="btn btn-primario" disabled={!valido || enviando} onClick={guardar}>{enviando ? 'Guardando…' : 'Guardar'}</button></>}>
+      <div className="grupo-datos"><h3>Identificación</h3>
+        <div className="rejilla-campos">
+          <label className="campo"><span>Clase</span>
+            <select className="entrada" value={d.claseId} onChange={(e) => actualizarNombre({ claseId: Number(e.target.value), datos: {} })} disabled={!!d0?.id && false}>
+              <option value="">Elegir…</option>
+              {GRUPOS_ACTIVO.map((g) => <optgroup key={g} label={NOMBRE_GRUPO[g]}>{clases.filter((c) => c.grupo === g).map((c) => <option key={c.id} value={c.id}>{c.nombre} ({c.sigla})</option>)}</optgroup>)}
+            </select></label>
+          {unidadesActivas.length > 1 && <label className="campo"><span>Unidad</span>
+            <select className="entrada" value={d.unidadId} onChange={(e) => setD({ ...d, unidadId: Number(e.target.value), ubicacionId: null })} disabled={!!d0?.id}>
+              {unidadesActivas.map((u) => <option key={u.id} value={u.id}>{u.nombre}</option>)}</select></label>}
+          <label className="campo"><span>Ubicación</span><SelectorUbicacion unidadId={d.unidadId} valor={d.ubicacionId} onCambio={(v) => actualizarNombre({ ubicacionId: v })} /></label>
+          <label className="campo"><span>Nombre descriptivo</span><input className="entrada" value={d.nombre} onChange={(e) => set('nombre', e.target.value)} maxLength={80} placeholder="Aire hab. 101" /></label>
+        </div>
+      </div>
+      <div className="grupo-datos"><h3>Datos técnicos</h3>
+        <div className="rejilla-campos">{['marca', 'modelo', 'serie', 'capacidad', 'voltaje', 'refrigerante', 'dimensiones', 'material'].map((k) => <div key={k}>{campo(k, { maxLength: 60 })}</div>)}</div>
+      </div>
+      {clase?.campos?.length > 0 && (
+        <div className="grupo-datos"><h3>Datos de {clase.nombre.toLowerCase()}</h3>
+          <div className="rejilla-campos campos-clase">
+            {clase.campos.map((c) => (
+              <label key={c.clave} className="campo">{etiqueta(`datos.${c.clave}`, `${c.nombre}${c.unidad ? ` (${c.unidad})` : ''}`)}
+                {c.tipo === 'lista' ? (
+                  <select className="entrada" value={d.datos?.[c.clave] ?? ''} onChange={(e) => setDato(c.clave, e.target.value)}><option value="">—</option>{c.opciones.map((o) => <option key={o}>{o}</option>)}</select>
+                ) : <input className="entrada" type={c.tipo === 'fecha' ? 'date' : c.tipo === 'numero' ? 'number' : 'text'} value={d.datos?.[c.clave] ?? ''} onChange={(e) => setDato(c.clave, e.target.value)} />}
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
+      <div className="grupo-datos"><h3>Compra y garantía</h3>
+        <div className="rejilla-campos">
+          <label className="campo">{etiqueta('proveedorId', 'Proveedor')}
+            <select className="entrada" value={d.proveedorId ?? ''} onChange={(e) => set('proveedorId', e.target.value ? Number(e.target.value) : null)}>
+              <option value="">—</option>{(proveedores || []).map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}</select></label>
+          {campo('fechaCompra')}{campo('factura', { maxLength: 60 })}{campo('valor', { min: 0, step: 1000 })}{campo('garantiaHasta')}
+          {campo('vidaUtilAnos', { min: 0, max: 100, step: 0.5, placeholder: clase?.vidaUtilAnos ? `${clase.vidaUtilAnos} (de la clase)` : '' })}
+        </div>
+      </div>
+      <label className="campo"><span>Notas</span><textarea className="entrada" rows={2} maxLength={1000} value={d.notas} onChange={(e) => set('notas', e.target.value)} /></label>
+      {clase?.obligatorios?.length > 0 && <p className="tenue peq">* Datos importantes de esta clase: {clase.obligatorios.map((k) => nombreObligatorio(k, clase)).join(', ')}. Si faltan, la hoja de vida lo avisa.</p>}
+    </Modal>
+  );
+}
+
+/** Sube una foto (comprimida) o un PDF como documento del activo. Devuelve { id }. */
+export async function subirDocumento(activoId, archivo, tipo, nombre) {
+  const esPdf = archivo.type === 'application/pdf' || /\.pdf$/i.test(archivo.name || '');
+  if (esPdf) {
+    if (archivo.size > 8 * 1024 * 1024) throw new Error('El PDF pesa más de 8 MB.');
+    return api.documento(activoId, { archivo, tipo, nombre: nombre || archivo.name });
+  }
+  const f = await comprimirFoto(archivo);
+  return api.documento(activoId, { archivo: f.archivo, tipo, nombre: nombre || (archivo.name || 'foto').replace(/\.[^.]+$/, '') + '.jpg' });
+}
+
+export function DialogoDocumento({ activo, onCerrar, onListo }) {
+  const avisar = useAvisos();
+  const [tipo, setTipo] = useState('foto');
+  const [nombre, setNombre] = useState('');
+  const [archivo, setArchivo] = useState(null);
+  const [enviando, setEnviando] = useState(false);
+  const enviar = async () => {
+    setEnviando(true);
+    try { await subirDocumento(activo.id, archivo, tipo, nombre.trim() || null); avisar('Documento agregado.'); onListo(); } catch (e) { avisar(e.message, 'error'); setEnviando(false); }
+  };
+  return (
+    <Modal titulo="Agregar documento" descripcion={`${activo.codigo} · ${activo.nombre}`} onCerrar={onCerrar}
+      pie={<><button className="btn" onClick={onCerrar}>Cancelar</button><button className="btn btn-primario" disabled={!archivo || enviando} onClick={enviar}><Icon n="subir" />{enviando ? 'Subiendo…' : 'Agregar'}</button></>}>
+      <div className="chips envolver" style={{ flexWrap: 'wrap' }}>
+        {['foto', 'placa', 'factura', 'manual', 'certificado', 'ficha', 'otro'].map((t) => <button key={t} className="chip" aria-pressed={tipo === t} onClick={() => setTipo(t)}>{NOMBRE_DOCUMENTO[t]}</button>)}
+      </div>
+      <label className="campo"><span>Archivo (foto o PDF)</span>
+        <input className="entrada" type="file" accept="image/*,application/pdf" onChange={(e) => setArchivo(e.target.files?.[0] || null)} /></label>
+      <label className="campo"><span>Nombre (opcional)</span><input className="entrada" value={nombre} onChange={(e) => setNombre(e.target.value)} maxLength={120} placeholder="Ej.: Factura de compra 2025" /></label>
+      <p className="tenue peq">Las fotos se reducen y se les quita la ubicación GPS. PDF hasta 8 MB.</p>
+    </Modal>
+  );
+}
+
+export function DialogoTraslado({ activo, onCerrar, onListo }) {
+  const avisar = useAvisos();
+  const [ubicacionId, setUbicacionId] = useState(null);
+  const [motivo, setMotivo] = useState('');
+  const [enviando, setEnviando] = useState(false);
+  const enviar = async () => {
+    setEnviando(true);
+    try { await api.post(`/api/activos/${activo.id}/traslado`, { ubicacionId, motivo: motivo.trim() || null }); avisar('Traslado registrado.'); onListo(); } catch (e) { avisar(e.message, 'error'); setEnviando(false); }
+  };
+  return (
+    <Modal titulo="Trasladar activo" descripcion={`${activo.codigo} · hoy en ${lugarActivo(activo)}. El QR sigue siendo el mismo.`} onCerrar={onCerrar}
+      pie={<><button className="btn" onClick={onCerrar}>Cancelar</button><button className="btn btn-primario" disabled={!ubicacionId || enviando} onClick={enviar}><Icon n="traslado" />Trasladar</button></>}>
+      <label className="campo"><span>¿A dónde?</span><SelectorUbicacion unidadId={activo.unidadId} valor={ubicacionId} onCambio={setUbicacionId} vacio="Elegir…" excluir={activo.ubicacionId} /></label>
+      <label className="campo"><span>Motivo (opcional)</span><input className="entrada" value={motivo} onChange={(e) => setMotivo(e.target.value)} maxLength={300} placeholder="Ej.: cambio por uno nuevo" /></label>
+    </Modal>
+  );
+}
+
+export function DialogoEstado({ activo, onCerrar, onListo }) {
+  const avisar = useAvisos();
+  const reactivar = activo.estado === 'dado_de_baja';
+  const [estado, setEstado] = useState(reactivar ? 'operativo' : '');
+  const [motivo, setMotivo] = useState('');
+  const [enviando, setEnviando] = useState(false);
+  const enviar = async () => {
+    setEnviando(true);
+    try { await api.post(`/api/activos/${activo.id}/estado`, { estado, motivo: motivo.trim() || null }); avisar('Estado actualizado.'); onListo(); } catch (e) { avisar(e.message, 'error'); setEnviando(false); }
+  };
+  return (
+    <Modal titulo={reactivar ? 'Reactivar activo' : 'Cambiar estado'} descripcion={`${activo.codigo} · hoy: ${NOMBRE_ESTADO_ACTIVO[activo.estado]}`} onCerrar={onCerrar}
+      pie={<><button className="btn" onClick={onCerrar}>Cancelar</button><button className="btn btn-primario" disabled={!estado || enviando || (reactivar && motivo.trim().length < 5)} onClick={enviar}>Guardar</button></>}>
+      <div className="chips envolver" style={{ flexWrap: 'wrap' }}>
+        {['operativo', 'en_reparacion', 'fuera_de_servicio'].filter((e) => e !== activo.estado).map((e) => <button key={e} className="chip" aria-pressed={estado === e} onClick={() => setEstado(e)}>{NOMBRE_ESTADO_ACTIVO[e]}</button>)}
+      </div>
+      <label className="campo"><span>{reactivar ? '¿Por qué se reactiva?' : 'Motivo (opcional)'}</span><input className="entrada" value={motivo} onChange={(e) => setMotivo(e.target.value)} maxLength={300} /></label>
+      {!reactivar && <p className="tenue peq">Con un daño abierto ligado al activo, el sistema lo pasa solo a «En reparación» y lo regresa a «Operativo» al cerrarse.</p>}
+    </Modal>
+  );
+}
+
+export function DialogoBaja({ activo, onCerrar, onListo }) {
+  const avisar = useAvisos();
+  const [motivo, setMotivo] = useState('');
+  const [foto, setFoto] = useState(null);
+  const [enviando, setEnviando] = useState(false);
+  const enviar = async () => {
+    setEnviando(true);
+    try {
+      const d = await subirDocumento(activo.id, foto, 'baja', `Baja ${activo.codigo}.jpg`);
+      await api.post(`/api/activos/${activo.id}/baja`, { motivo: motivo.trim(), documentoId: d.id });
+      avisar(`${activo.codigo} quedó dado de baja.`); onListo();
+    } catch (e) { avisar(e.message, 'error'); setEnviando(false); }
+  };
+  return (
+    <Modal titulo="Dar de baja" descripcion={`${activo.codigo} · ${activo.nombre}`} onCerrar={onCerrar}
+      pie={<><button className="btn" onClick={onCerrar}>Cancelar</button><button className="btn btn-peligro-solido" disabled={motivo.trim().length < 5 || !foto || enviando} onClick={enviar}>{enviando ? 'Guardando…' : 'Dar de baja'}</button></>}>
+      <label className="campo"><span>Motivo</span><textarea className="entrada" rows={2} value={motivo} onChange={(e) => setMotivo(e.target.value)} maxLength={500} placeholder="Ej.: compresor dañado, no conviene repararlo" /></label>
+      <label className="campo"><span>Foto del activo (obligatoria)</span><input className="entrada" type="file" accept="image/*" capture="environment" onChange={(e) => setFoto(e.target.files?.[0] || null)} /></label>
+      <p className="tenue peq">Deja de salir en el cronograma y en la lista, pero su hoja de vida se conserva.</p>
+    </Modal>
+  );
+}
+
+export function DialogoMantenimiento({ activo, onCerrar, onListo }) {
+  const { usuario } = useApp();
+  const avisar = useAvisos();
+  const [d, setD] = useState({ tipo: 'preventivo', descripcion: '', materiales: '', costo: '', ejecutor: '', fecha: hoyBogota() });
+  const [enviando, setEnviando] = useState(false);
+  const enviar = async () => {
+    setEnviando(true);
+    try {
+      await api.post(`/api/activos/${activo.id}/mantenimientos`, { tipo: d.tipo, descripcion: d.descripcion.trim(), materiales: d.materiales.trim() || null, costo: Number(d.costo) || 0,
+        ejecutor: d.ejecutor.trim() || null, fecha: d.fecha || null, ...(usuario.compartido ? { nombre: usuario.persona } : {}) });
+      avisar('Mantenimiento registrado en la hoja de vida.'); onListo();
+    } catch (e) { avisar(e.message, 'error'); setEnviando(false); }
+  };
+  return (
+    <Modal titulo="Registrar mantenimiento" descripcion={`${activo.codigo} · ${activo.nombre}`} onCerrar={onCerrar}
+      pie={<><button className="btn" onClick={onCerrar}>Cancelar</button><button className="btn btn-primario" disabled={d.descripcion.trim().length < 3 || enviando} onClick={enviar}><Icon n="herramienta" />Registrar</button></>}>
+      <div className="segmentado"><button aria-pressed={d.tipo === 'preventivo'} onClick={() => setD({ ...d, tipo: 'preventivo' })}>Preventivo</button><button aria-pressed={d.tipo === 'correctivo'} onClick={() => setD({ ...d, tipo: 'correctivo' })}>Correctivo</button></div>
+      <label className="campo"><span>¿Qué se hizo?</span><textarea className="entrada" rows={3} value={d.descripcion} onChange={(e) => setD({ ...d, descripcion: e.target.value })} maxLength={1000} placeholder="Ej.: lavado de filtros y limpieza del serpentín" /></label>
+      <div className="rejilla-campos">
+        <label className="campo"><span>Fecha</span><input className="entrada" type="date" max={hoyBogota()} value={d.fecha} onChange={(e) => setD({ ...d, fecha: e.target.value })} /></label>
+        <label className="campo"><span>Costo</span><input className="entrada" type="number" min="0" inputMode="numeric" value={d.costo} onChange={(e) => setD({ ...d, costo: e.target.value })} placeholder="0" /></label>
+        <label className="campo"><span>Materiales (opcional)</span><input className="entrada" value={d.materiales} onChange={(e) => setD({ ...d, materiales: e.target.value })} maxLength={500} /></label>
+        <label className="campo"><span>Quién lo hizo (si es externo)</span><input className="entrada" value={d.ejecutor} onChange={(e) => setD({ ...d, ejecutor: e.target.value })} maxLength={120} /></label>
+      </div>
+    </Modal>
+  );
+}
+
+/** Etiquetas QR en PDF: por unidad, ubicación o clase; tamaño configurable. */
+export function DialogoEtiquetas({ inicial = {}, onCerrar }) {
+  const { catalogo, unidadesActivas } = useApp();
+  const [f, setF] = useState({ unidad: inicial.unidad || unidadesActivas[0]?.id || '', ubicacion: inicial.ubicacion || null, clase: inicial.clase || '', ids: inicial.ids || '', tam: '5x3', ancho: 5, alto: 3 });
+  const tam = TAMANOS_ETIQUETA.find((t) => t.clave === f.tam);
+  const ancho = tam ? tam.ancho : Number(f.ancho) || 5, alto = tam ? tam.alto : Number(f.alto) || 3;
+  const porHoja = Math.max(1, Math.floor((21.59 - 2 + 0.25) / (ancho + 0.25))) * Math.max(1, Math.floor((27.94 - 2 + 0.25) / (alto + 0.25)));
+  const url = `/api/activos/etiquetas.pdf?${qs(f.ids ? { ids: f.ids, ancho, alto } : { unidad: f.unidad, ubicacion: f.ubicacion, clase: f.clase, ancho, alto })}`;
+  return (
+    <Modal titulo="Etiquetas QR" descripcion="Un PDF en hoja carta para imprimir y pegar en cada activo." onCerrar={onCerrar}
+      pie={<><button className="btn" onClick={onCerrar}>Cerrar</button><a className="btn btn-primario" href={url} target="_blank" rel="noreferrer"><Icon n="imprimir" />Generar PDF</a></>}>
+      {f.ids ? <p className="peq"><strong>{plural(String(f.ids).split(',').length, 'activo elegido', 'activos elegidos')}</strong></p> : (
+        <div className="rejilla-campos">
+          {unidadesActivas.length > 1 && <label className="campo"><span>Unidad</span><select className="entrada" value={f.unidad} onChange={(e) => setF({ ...f, unidad: Number(e.target.value), ubicacion: null })}>
+            {unidadesActivas.map((u) => <option key={u.id} value={u.id}>{u.nombre}</option>)}</select></label>}
+          <label className="campo"><span>Ubicación</span><SelectorUbicacion unidadId={f.unidad} valor={f.ubicacion} onCambio={(v) => setF({ ...f, ubicacion: v })} vacio="Todas" /></label>
+          <label className="campo"><span>Clase</span><select className="entrada" value={f.clase} onChange={(e) => setF({ ...f, clase: e.target.value })}><option value="">Todas</option>
+            {catalogo.clasesActivo.filter((c) => c.activa).map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}</select></label>
+        </div>
+      )}
+      <div className="campo"><span>Tamaño de cada etiqueta</span>
+        <div className="chips envolver" style={{ flexWrap: 'wrap' }}>
+          {TAMANOS_ETIQUETA.map((t) => <button key={t.clave} className="chip" aria-pressed={f.tam === t.clave} onClick={() => setF({ ...f, tam: t.clave })}>{t.nombre}</button>)}
+          <button className="chip" aria-pressed={f.tam === 'otro'} onClick={() => setF({ ...f, tam: 'otro' })}>Otro</button>
+        </div>
+      </div>
+      {f.tam === 'otro' && (
+        <div className="rejilla-campos">
+          <label className="campo"><span>Ancho (cm)</span><input className="entrada" type="number" min="2.5" max="15" step="0.5" value={f.ancho} onChange={(e) => setF({ ...f, ancho: e.target.value })} /></label>
+          <label className="campo"><span>Alto (cm)</span><input className="entrada" type="number" min="1.5" max="15" step="0.5" value={f.alto} onChange={(e) => setF({ ...f, alto: e.target.value })} /></label>
+        </div>
+      )}
+      <p className="tenue peq">{porHoja} etiquetas por hoja carta. Para aires y cuartos de máquinas use papel adhesivo resistente a humedad y calor. Imprima al 100 % (sin «ajustar a la página»).</p>
+    </Modal>
+  );
+}
+
+const COLS_PLANTILLA = ['Unidad', 'Clase', 'Ubicación', 'Nombre', 'Marca', 'Modelo', 'Serie', 'Capacidad', 'Voltaje', 'Refrigerante', 'Dimensiones', 'Material',
+  'Fecha de compra', 'Valor', 'Factura', 'Proveedor', 'Garantía hasta', 'Vida útil (años)', 'Notas'];
+
+/** Carga masiva desde Excel: plantilla, vista previa con errores por fila y confirmación. */
+export function ImportarActivos({ onCerrar, onListo }) {
+  const { catalogo, unidadesActivas } = useApp();
+  const avisar = useAvisos();
+  const [filas, setFilas] = useState(null);
+  const [vista, setVista] = useState(null);
+  const [ocupado, setOcupado] = useState(false);
+  const plantilla = () => {
+    const u = unidadesActivas[0]?.sigla || 'ALD';
+    descargar(crearXlsx([
+      { nombre: 'Activos', filas: [COLS_PLANTILLA,
+        [u, 'Aire acondicionado', '101', 'Aire hab. 101', 'Marca', 'Modelo', 'SERIE-0001', '12.000 BTU', '220 V', 'R-410A', '', '', '2025-03-15', '1650000', 'FV-001', '', '2027-03-15', '10', ''],
+        [u, 'Colchón', '101', 'Colchón hab. 101', 'Marca', '', '', '', '', '', '', '', '2025-01-10', '1200000', '', '', '', '8', '']] },
+      { nombre: 'Clases', filas: [['Clase', 'Sigla', 'Grupo', 'Datos importantes'], ...catalogo.clasesActivo.filter((c) => c.activa).map((c) => [c.nombre, c.sigla, NOMBRE_GRUPO[c.grupo], c.obligatorios.map((k) => nombreObligatorio(k, c)).join(', ')])] },
+      { nombre: 'Ubicaciones', filas: [['Unidad', 'Ubicación'], ...catalogo.ubicaciones.filter((x) => x.activa).map((x) => [catalogo.unidades.find((y) => y.id === x.unidadId)?.sigla, x.nombre])] },
+    ]), 'plantilla-activos-logbook.xlsx');
+  };
+  const elegir = async (archivo) => {
+    if (!archivo) return;
+    setOcupado(true); setVista(null);
+    try {
+      const libro = await leerXlsx(archivo);
+      const hoja = libro.find((h) => normalizar(h.nombre) === 'activos') || libro[0];
+      if (!hoja) throw new Error('El archivo no tiene hojas.');
+      setFilas(hoja.filas);
+      setVista(await api.post('/api/activos/importar', { filas: hoja.filas }));
+    } catch (e) { avisar(e.message, 'error'); } finally { setOcupado(false); }
+  };
+  const confirmar = async () => {
+    setOcupado(true);
+    try { const r = await api.post('/api/activos/importar', { filas, confirmar: true }); avisar(`Se importaron ${plural(r.creados.length, 'activo', 'activos')}.`); onListo(r); } catch (e) { avisar(e.message, 'error'); setOcupado(false); }
+  };
+  const total = useMemo(() => vista?.registros?.reduce((s, x) => s + (Number(x.valor) || 0), 0) || 0, [vista]);
+  return (
+    <Modal ancho titulo="Importar activos desde Excel" descripcion="Una fila por activo. Las series no se repiten: las que ya existen se omiten." onCerrar={onCerrar}
+      pie={<><button className="btn" onClick={onCerrar}>Cerrar</button>{vista && <button className="btn btn-primario" disabled={ocupado || vista.errores.length > 0 || !vista.registros.length} onClick={confirmar}>
+        <Icon n="check" />Importar {plural(vista.registros.length, 'activo', 'activos')}</button>}</>}>
+      <div className="fila envolver">
+        <button className="btn" onClick={plantilla}><Icon n="descargar" />Descargar plantilla</button>
+        <label className="btn btn-primario"><Icon n="subir" />{ocupado ? 'Leyendo…' : 'Elegir archivo'}<input type="file" accept=".xlsx" hidden onChange={(e) => elegir(e.target.files?.[0])} /></label>
+      </div>
+      <p className="tenue peq">Columnas mínimas: Unidad (sigla) y Clase. La ubicación es el número de la habitación o el nombre del área. Fechas en AAAA-MM-DD o DD/MM/AAAA.</p>
+      {vista && (
+        <div className="pila">
+          <div className="fila envolver">
+            <span className="pill estado-terminado">{plural(vista.registros.length, 'activo nuevo', 'activos nuevos')}</span>
+            {vista.errores.length > 0 && <span className="pill estado-reabierto">{plural(vista.errores.length, 'fila con error', 'filas con error')}</span>}
+            {vista.avisos.length > 0 && <span className="pill">{plural(vista.avisos.length, 'aviso', 'avisos')}</span>}
+            {total > 0 && <span className="pill">Valor total {pesos(total)}</span>}
+          </div>
+          {[...vista.errores.map((e) => ({ ...e, error: true })), ...vista.avisos].sort((a, b) => a.fila - b.fila).slice(0, 80).map((e, i) => (
+            <div key={i} className={`banda ${e.error ? 'peligro' : 'alerta'}`} style={{ fontWeight: 400 }}><strong>Fila {e.fila}</strong>{e.mensaje}</div>
+          ))}
+          {vista.registros.length > 0 && (
+            <div className="tabla-envoltura"><table className="tabla">
+              <thead><tr><th>Fila</th><th>Clase</th><th>Nombre</th><th>Ubicación</th><th>Serie</th><th>Marca</th></tr></thead>
+              <tbody>{vista.registros.slice(0, 60).map((x) => <tr key={x.fila}><td>{x.fila}</td><td>{x.clase}</td><td>{x.nombre}</td>
+                <td>{catalogo.ubicaciones.find((u) => u.id === x.ubicacionId)?.nombre || '—'}</td><td>{x.serie || '—'}</td><td>{x.marca || '—'}</td></tr>)}</tbody>
+            </table></div>
+          )}
+        </div>
+      )}
+    </Modal>
+  );
+}

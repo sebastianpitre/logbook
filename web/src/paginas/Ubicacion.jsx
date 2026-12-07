@@ -43,10 +43,10 @@ export default function Ubicacion() {
         )}
         {d.equipos.length > 0 && (
           <section className="panel">
-            <div className="panel-cab"><h2>Equipos aquí</h2></div>
+            <div className="panel-cab"><h2>Activos aquí</h2><Link className="btn btn-chico" to={`/activos?ubicacion=${d.ubicacion.id}`}>Ver todos</Link></div>
             <ul className="lista-simple panel-cuerpo">
               {d.equipos.map((q) => (
-                <li key={q.id}><Icon n="caja" /><Link to={`/equipos/${q.id}`} className="crece">{q.tipo}{q.nombre ? ` · ${q.nombre}` : ''}</Link>
+                <li key={q.id}><Icon n="activo" /><Link to={`/activos/${q.id}`} className="crece"><span className="codigo-activo peq">{q.codigo}</span> {q.nombre || q.tipo}</Link>
                   <span className="tenue peq">{[q.marca, q.modelo].filter(Boolean).join(' ')}{q.garantia_hasta ? ` · garantía hasta ${formatoFecha(q.garantia_hasta)}` : ''}</span></li>
               ))}
             </ul>

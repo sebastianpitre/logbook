@@ -269,6 +269,56 @@ create table if not exists proveedores (
 );
 create unique index if not exists proveedores_nombre on proveedores(lower(nombre));
 
+-- Activos: clases (gerencia define los campos de cada una), consecutivo del código, historial y documentos.
+-- La tabla de activos se sigue llamando «equipos» (y reportes.equipo_id) para no romper instalaciones existentes.
+create table if not exists clases_activo (
+  id serial primary key,
+  nombre text not null,
+  sigla text not null,
+  grupo text not null default 'equipos',
+  campos jsonb not null default '[]',
+  obligatorios text[] not null default '{}',
+  vida_util_anos numeric,
+  activa boolean not null default true,
+  orden int not null default 0
+);
+create unique index if not exists clases_activo_nombre on clases_activo(lower(nombre));
+create unique index if not exists clases_activo_sigla on clases_activo(sigla);
+
+create table if not exists consecutivos_activo (
+  unidad_id int not null references unidades(id),
+  sigla text not null,
+  n int not null default 0,
+  primary key (unidad_id, sigla)
+);
+
+create table if not exists activo_historial (
+  id serial primary key,
+  equipo_id int not null references equipos(id),
+  tipo text not null,
+  descripcion text,
+  datos jsonb not null default '{}',
+  costo numeric not null default 0,
+  usuario_id int references usuarios(id),
+  nombre_actor text,
+  creado timestamptz not null default now()
+);
+create index if not exists activo_historial_equipo on activo_historial(equipo_id, creado);
+
+create table if not exists activo_documentos (
+  id serial primary key,
+  equipo_id int not null references equipos(id),
+  tipo text not null,
+  nombre text,
+  archivo text not null,
+  mime text not null,
+  bytes int not null default 0,
+  activo boolean not null default true,
+  subido_por int references usuarios(id),
+  creado timestamptz not null default now()
+);
+create index if not exists activo_documentos_equipo on activo_documentos(equipo_id);
+
 create table if not exists ajustes (
   clave text primary key,
   valor jsonb not null
@@ -328,6 +378,28 @@ alter table reportes add column if not exists espera_proveedor_id int references
 alter table reportes add column if not exists espera_compromiso date;
 alter table reportes add column if not exists aviso_compromiso_en timestamptz;
 alter table reportes add column if not exists motivo_prioridad text;
+alter table notificaciones add column if not exists enlace text;
+-- Fase 2 de mejoras: hoja de vida de activos
+alter table equipos add column if not exists clase_id int references clases_activo(id);
+alter table equipos add column if not exists codigo text;
+create unique index if not exists equipos_codigo on equipos(codigo);
+alter table equipos add column if not exists estado text not null default 'operativo';
+alter table equipos add column if not exists estado_auto boolean not null default false;
+alter table equipos add column if not exists capacidad text;
+alter table equipos add column if not exists voltaje text;
+alter table equipos add column if not exists refrigerante text;
+alter table equipos add column if not exists dimensiones text;
+alter table equipos add column if not exists material text;
+alter table equipos add column if not exists datos jsonb not null default '{}';
+alter table equipos add column if not exists proveedor_id int references proveedores(id);
+alter table equipos add column if not exists factura text;
+alter table equipos add column if not exists valor numeric;
+alter table equipos add column if not exists vida_util_anos numeric;
+alter table equipos add column if not exists baja_motivo text;
+alter table equipos add column if not exists baja_en timestamptz;
+alter table equipos add column if not exists aviso_garantia_en timestamptz;
+alter table equipos add column if not exists actualizado timestamptz not null default now();
+update equipos set estado = 'dado_de_baja' where not activo and estado <> 'dado_de_baja';
 `;
 
 export async function migrar(db) {

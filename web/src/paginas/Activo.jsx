@@ -1,0 +1,167 @@
+// Hoja de vida de un activo. Se abre desde la lista o escaneando su QR (/activo/ALD-AA-0012).
+// Según el rol: mantenimiento ve todo y registra mantenimientos, traslados y documentos; recepción y administración
+// ven los datos básicos y pueden reportar un daño ya ligado al activo.
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { api } from '../api.js';
+import { useEvento } from '../estado.jsx';
+import { Cabecera } from '../Marco.jsx';
+import Icon from '../ui/Icon.jsx';
+import { Cargando, Indicador, PillEstado, Vacio, fechaHora, numero, pesos } from '../ui/componentes.jsx';
+import { CodigoQR } from './CodigosQR.jsx';
+import { FormActivo, DialogoTraslado, DialogoEstado, DialogoBaja, DialogoMantenimiento, DialogoDocumento, DialogoEtiquetas, PillEstadoActivo, lugarActivo, valorCampoClase } from '../ui/activos.jsx';
+import { NOMBRE_DOCUMENTO } from '@logica/activos.js';
+import { formatoFecha, hoyBogota } from '@logica/fechas.js';
+import { plural } from '@logica/texto.js';
+
+const ICONO_HISTORIAL = { creado: 'mas', codigo: 'etiqueta', editado: 'editar', traslado: 'traslado', estado: 'bandera', baja: 'anular', mantenimiento: 'herramienta', documento: 'documento', dano: 'alerta', cronograma: 'calendario' };
+
+export default function Activo() {
+  const { id, codigo } = useParams();
+  const ref = codigo || id;
+  const nav = useNavigate();
+  const [a, setA] = useState(null);
+  const [error, setError] = useState('');
+  const [dialogo, setDialogo] = useState(null);
+  const cargar = useCallback(() => api.get(`/api/activos/${encodeURIComponent(ref)}`).then((d) => { setA(d); setError(''); }).catch((e) => setError(e.message)), [ref]);
+  useEffect(() => { setA(null); cargar(); }, [cargar]);
+  useEvento((e) => !e || e.tipo === 'activo' || (e.tipo === 'reporte'), cargar);
+  const cerrar = () => setDialogo(null);
+  const listo = () => { setDialogo(null); cargar(); };
+
+  if (error) return <><Cabecera titulo="Activo" volver="/activos" /><div className="contenido"><div className="panel"><Vacio icono="alerta" titulo="No se pudo abrir" texto={error} accion={<Link className="btn" to="/">Ir al tablero</Link>} /></div></div></>;
+  if (!a) return <><Cabecera titulo="Activo" volver="/activos" /><Cargando /></>;
+  const reportar = () => nav(`/reportar?ubicacion=${a.ubicacionId || ''}&activo=${a.id}`);
+  const dato = (t, v) => <div><span>{t}</span><strong>{v == null || v === '' ? '—' : v}</strong></div>;
+  const garantia = a.garantiaHasta ? (a.garantiaHasta >= hoyBogota() ? `Hasta ${formatoFecha(a.garantiaHasta)}` : `Vencida (${formatoFecha(a.garantiaHasta)})`) : null;
+  const fotos = (a.documentos || []).filter((d) => d.mime.startsWith('image/'));
+
+  return (
+    <>
+      <Cabecera titulo={a.codigo} sub={`${a.clase} · ${a.unidad}`} volver="/activos">
+        {a.acciones.editar && <button className="btn" onClick={() => setDialogo('editar')}><Icon n="editar" /><span className="solo-escritorio">Editar</span></button>}
+      </Cabecera>
+      <div className="contenido estrecho">
+        <section className="panel panel-cuerpo pila">
+          <div className="hoja-cab">
+            <div className="pila-chica">
+              <h2 style={{ fontSize: '1.3rem' }}>{a.nombre}</h2>
+              <div className="fila envolver">
+                <PillEstadoActivo estado={a.estado} />
+                <span className="pill"><Icon n="activo" t={12} />{a.clase}</span>
+                {a.ubicacionId ? <Link className="pill" to={`/ubicacion/${a.ubicacionId}`}><Icon n={a.ubicacionClase === 'habitacion' ? 'cama' : 'puerta'} t={12} />{lugarActivo(a)}</Link> : <span className="pill">{lugarActivo(a)}</span>}
+              </div>
+              {a.abiertos > 0 && <div className="banda alerta"><Icon n="alerta" />{plural(a.abiertos, 'daño abierto', 'daños abiertos')} en este activo.</div>}
+              {a.estado === 'dado_de_baja' && <div className="banda"><Icon n="anular" />Dado de baja {a.bajaEn ? `el ${formatoFecha(a.bajaEn)}` : ''}{a.bajaMotivo ? `: ${a.bajaMotivo}` : ''}</div>}
+              {a.faltantes?.length > 0 && <div className="banda alerta"><Icon n="info" /><span>Faltan datos importantes: {a.faltantes.join(', ')}.{a.acciones.editar && <> <button className="btn btn-chico" style={{ marginLeft: 6 }} onClick={() => setDialogo('editar')}>Completar</button></>}</span></div>}
+            </div>
+            <button className="qr-mini" onClick={() => setDialogo('etiqueta')} title="Imprimir etiqueta" aria-label="Imprimir etiqueta QR"><CodigoQR texto={`${window.location.origin}/activo/${a.codigo}`} tam={86} /></button>
+          </div>
+        </section>
+
+        <div className="acciones-grandes">
+          {a.acciones.reportar && <button className="btn btn-grande" style={{ background: 'var(--alta)', borderColor: 'var(--alta)', color: '#fff' }} onClick={reportar}><Icon n="camara" />Reportar daño</button>}
+          {a.acciones.operar && <button className="btn btn-grande btn-primario" onClick={() => setDialogo('mantenimiento')}><Icon n="herramienta" />Mantenimiento</button>}
+          {a.acciones.operar && <button className="btn btn-grande" onClick={() => setDialogo('traslado')}><Icon n="traslado" />Trasladar</button>}
+          {a.acciones.operar && <button className="btn btn-grande" onClick={() => setDialogo('estado')}><Icon n="bandera" />Estado</button>}
+          {a.acciones.operar && <button className="btn btn-grande" onClick={() => setDialogo('documento')}><Icon n="documento" />Documento</button>}
+          {a.acciones.reactivar && <button className="btn btn-grande" onClick={() => setDialogo('estado')}><Icon n="deshacer" />Reactivar</button>}
+          {a.acciones.baja && <button className="btn btn-grande btn-peligro" onClick={() => setDialogo('baja')}><Icon n="anular" />Dar de baja</button>}
+        </div>
+
+        {!a.basico && (
+          <div className="indicadores">
+            <Indicador etiqueta="Fallas" valor={a.indicadores.fallas} />
+            <Indicador etiqueta="Tiempo sin operar" valor={a.indicadores.horasNoOperativo < 48 ? `${numero(a.indicadores.horasNoOperativo, 1)} h` : `${numero(a.indicadores.horasNoOperativo / 24, 1)} d`} />
+            <Indicador etiqueta="Costo de mantenimiento" valor={pesos(a.indicadores.costoTotal)} nota={a.indicadores.pctValor != null ? `${numero(a.indicadores.pctValor, 1)} % del valor de compra` : null}
+              estado={a.indicadores.evaluarReemplazo ? 'malo' : ''} />
+            <Indicador etiqueta="Próximo mantenimiento" valor={a.proximo ? formatoFecha(a.proximo.fecha) : '—'} nota={a.proximo?.titulo} />
+          </div>
+        )}
+        {a.indicadores?.evaluarReemplazo && <div className="banda alerta"><Icon n="dinero" />El mantenimiento ya cuesta la mitad o más de lo que costó el activo: evalúe reemplazarlo.</div>}
+
+        <section className="panel panel-cuerpo pila">
+          <div className="grupo-datos"><h3>Identificación y datos técnicos</h3>
+            <div className="datos">
+              {dato('Código interno', <span className="codigo-activo">{a.codigo}</span>)}{dato('Unidad', a.unidad)}
+              {dato('Marca', a.marca)}{dato('Modelo', a.modelo)}{dato('Serie', a.serie)}{dato('Capacidad', a.capacidad)}
+              {(a.voltaje || !a.basico) && dato('Voltaje', a.voltaje)}{(a.refrigerante || a.claseSigla === 'AA') && dato('Refrigerante', a.refrigerante)}
+              {a.dimensiones && dato('Dimensiones', a.dimensiones)}{a.material && dato('Material', a.material)}
+            </div>
+          </div>
+          {a.camposClase?.length > 0 && (
+            <div className="grupo-datos"><h3>Datos de {a.clase.toLowerCase()}</h3>
+              <div className="datos">{a.camposClase.map((c) => <div key={c.clave}><span>{c.nombre}</span><strong>{valorCampoClase(c, a.datos?.[c.clave])}</strong></div>)}</div>
+            </div>
+          )}
+          {!a.basico && (
+            <div className="grupo-datos"><h3>Compra y garantía</h3>
+              <div className="datos">
+                {dato('Proveedor', a.proveedor)}{dato('Fecha de compra', a.fechaCompra ? formatoFecha(a.fechaCompra) : null)}{dato('Factura', a.factura)}
+                {dato('Valor', a.valor != null ? pesos(a.valor) : null)}{dato('Garantía', garantia)}{dato('Vida útil', a.vidaUtilAnos != null ? `${numero(a.vidaUtilAnos, 1)} años` : null)}
+              </div>
+            </div>
+          )}
+          {a.notas && <p className="suave" style={{ whiteSpace: 'pre-wrap' }}>{a.notas}</p>}
+        </section>
+
+        {!a.basico && (
+          <section className="panel">
+            <div className="panel-cab"><h2>Documentos y fotos</h2>{a.acciones.operar && <button className="btn btn-chico" onClick={() => setDialogo('documento')}><Icon n="mas" t={15} />Agregar</button>}</div>
+            <div className="panel-cuerpo">
+              {!a.documentos.length ? <p className="tenue peq">Sin documentos. Agregue fotos del activo y de su placa, la factura, el manual o los certificados.</p> : (
+                <div className="documentos">
+                  {a.documentos.map((d) => (
+                    <a key={d.id} className="documento" href={`/api/documentos/${d.id}`} target="_blank" rel="noreferrer">
+                      <span className="vista">{d.mime.startsWith('image/') ? <img src={`/api/documentos/${d.id}`} alt="" loading="lazy" /> : <Icon n="documento" t={30} />}</span>
+                      <span className="pie"><strong>{NOMBRE_DOCUMENTO[d.tipo] || d.tipo}</strong><span className="tenue" style={{ display: 'block' }}>{d.nombre || formatoFecha(d.creado)}</span></span>
+                    </a>
+                  ))}
+                </div>
+              )}
+              {fotos.length === 0 && a.documentos.length > 0 && <p className="tenue mini" style={{ marginTop: '.5rem' }}>Aún no hay foto del activo.</p>}
+            </div>
+          </section>
+        )}
+
+        <section className="panel">
+          <div className="panel-cab"><h2>{a.basico ? 'Daños abiertos' : 'Daños y reparaciones'}</h2></div>
+          {!a.reportes.length ? <div className="panel-cuerpo tenue">{a.basico ? 'No hay daños abiertos.' : 'Sin daños registrados.'}</div> : (
+            <div className="tabla-envoltura"><table className="tabla">
+              <thead><tr><th>Número</th><th>Daño</th><th>Fecha</th><th>Estado</th>{!a.basico && <th className="der">Costo</th>}</tr></thead>
+              <tbody>{a.reportes.map((r) => <tr key={r.id}><td><Link to={`/pendiente/${r.id}`} className="codigo">{r.codigo}</Link></td><td>{r.titulo}{r.notaCierre && <span className="tenue mini" style={{ display: 'block' }}>{r.notaCierre}</span>}</td>
+                <td>{formatoFecha(r.creado)}</td><td><PillEstado estado={r.estado} /></td>{!a.basico && <td className="der">{r.costo ? pesos(r.costo) : '—'}</td>}</tr>)}</tbody>
+            </table></div>
+          )}
+        </section>
+
+        {!a.basico && (
+          <section className="panel">
+            <div className="panel-cab"><h2>Historial</h2></div>
+            <div className="panel-cuerpo">
+              {!a.historial.length ? <p className="tenue peq">Sin movimientos.</p> : (
+                <ol className="linea-tiempo">
+                  {a.historial.map((h) => (
+                    <li key={h.id} className={h.tipo === 'baja' ? 'malo' : h.tipo === 'mantenimiento' ? 'bueno' : ''}>
+                      <span className="icono-evento"><Icon n={ICONO_HISTORIAL[h.tipo] || 'info'} t={14} /></span>
+                      <div className="que">{h.tipo === 'mantenimiento' ? `Mantenimiento ${h.datos?.tipo || ''}` : h.descripcion}</div>
+                      <div className="cuando">{h.tipo === 'mantenimiento' && h.datos?.fecha ? formatoFecha(h.datos.fecha) : fechaHora(h.creado)} · {h.usuario || 'Sistema'}</div>
+                      {h.tipo === 'mantenimiento' && <div className="texto">{h.descripcion}{h.datos?.materiales ? ` · Materiales: ${h.datos.materiales}` : ''}{h.datos?.ejecutor ? ` · Ejecutó: ${h.datos.ejecutor}` : ''}{h.costo ? ` · ${pesos(h.costo)}` : ''}</div>}
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </div>
+          </section>
+        )}
+      </div>
+      {dialogo === 'editar' && <FormActivo d0={a} onCerrar={cerrar} onListo={listo} />}
+      {dialogo === 'traslado' && <DialogoTraslado activo={a} onCerrar={cerrar} onListo={listo} />}
+      {dialogo === 'estado' && <DialogoEstado activo={a} onCerrar={cerrar} onListo={listo} />}
+      {dialogo === 'baja' && <DialogoBaja activo={a} onCerrar={cerrar} onListo={listo} />}
+      {dialogo === 'mantenimiento' && <DialogoMantenimiento activo={a} onCerrar={cerrar} onListo={listo} />}
+      {dialogo === 'documento' && <DialogoDocumento activo={a} onCerrar={cerrar} onListo={listo} />}
+      {dialogo === 'etiqueta' && <DialogoEtiquetas inicial={{ ids: String(a.id) }} onCerrar={cerrar} />}
+    </>
+  );
+}

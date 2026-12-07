@@ -3,6 +3,7 @@ import { tx } from './db.js';
 import { invalido, noEncontrado, prohibido, exigirUnidad, nombreActor } from './auth.js';
 import { SQL_REPORTE, mapReporte, usuariosDeUnidad, entero } from './comun.js';
 import { adjuntarFotos } from './fotos.js';
+import { actualizarEstadoPorReportes } from './activos.js';
 import { ABIERTOS, PENDIENTES, ESTADOS, codigoReporte, PRIORIDAD_FUERA_DE_SERVICIO } from './logic/constantes.js';
 import { ACCIONES, accionesDisponibles, validarAccion } from './logic/flujo.js';
 import { esFechaValida, inicioDia, finDia, hoyBogota, formatoFecha } from './logic/fechas.js';
@@ -155,7 +156,7 @@ export function rutasReportes(app, { db, eventos, notificar }) {
       db.query(`select h.*, u.nombre as usuario from reporte_historial h left join usuarios u on u.id = h.usuario_id where h.reporte_id = $1 order by h.id`, [rep.id]),
       db.query(`select k.*, u.nombre as usuario from comentarios k left join usuarios u on u.id = k.usuario_id where k.reporte_id = $1 order by k.id`, [rep.id]),
       db.query('select id, descripcion, cantidad, valor_unitario from materiales where reporte_id = $1 order by id', [rep.id]),
-      rep.equipoId ? db.query('select id, tipo, nombre, marca, modelo from equipos where id = $1', [rep.equipoId]) : { rows: [] },
+      rep.equipoId ? db.query('select id, codigo, tipo, nombre, marca, modelo, estado from equipos where id = $1', [rep.equipoId]) : { rows: [] },
       db.query(`select b.reporte_id, b.desde, b.hasta, r.codigo from bloqueos b join reportes r on r.id = b.reporte_id
         where (b.ubicacion_id = $1 and b.hasta is null) or b.reporte_id = $2 order by b.desde`, [rep.ubicacionId, rep.id]),
     ]);
@@ -223,6 +224,7 @@ export function rutasReportes(app, { db, eventos, notificar }) {
       prioridad, fotos: b.fotos, fueraDeServicio: !!b.fueraDeServicio, reportadoPor: u.id, nombreReportante: nombre, capturadoEn, motivoPrioridad, prioridadSubida,
     }));
     const rep = await leerReporte(db, creado.id);
+    await actualizarEstadoPorReportes(db, rep.equipoId);
     emitir(rep);
     await avisarNuevo(db, notificar, rep, u.id);
     return rep;
@@ -319,6 +321,7 @@ export function rutasReportes(app, { db, eventos, notificar }) {
     });
 
     const rep = await leerReporte(db, resultado.id);
+    if (['verificar', 'anular', 'reabrir'].includes(accion)) await actualizarEstadoPorReportes(db, rep.equipoId);
     emitir(rep);
     // Avisos
     const sitio = `${rep.titulo} · ${lugar(rep)} (${rep.sigla})`;
@@ -400,7 +403,7 @@ export function rutasReportes(app, { db, eventos, notificar }) {
     exigirUnidad(req, ub.unidad_id);
     const [reps, equipos, chequeos, bloqueo] = await Promise.all([
       db.query(`${SQL_REPORTE} where r.ubicacion_id = $1 order by r.creado desc limit 500`, [id]),
-      db.query('select id, tipo, nombre, marca, modelo, fecha_compra, garantia_hasta from equipos where ubicacion_id = $1 and activo order by tipo', [id]),
+      db.query(`select id, codigo, tipo, nombre, marca, modelo, estado, fecha_compra, garantia_hasta from equipos where ubicacion_id = $1 and estado <> 'dado_de_baja' order by tipo, codigo`, [id]),
       db.query(`select ch.id, ch.creado, ch.resultados, ch.reportes, coalesce(ch.nombre_actor, u.nombre) as usuario from chequeos ch left join usuarios u on u.id = ch.usuario_id
         where ch.ubicacion_id = $1 order by ch.id desc limit 10`, [id]),
       db.query('select min(desde) as desde from bloqueos where ubicacion_id = $1 and hasta is null', [id]),

@@ -33,6 +33,14 @@ export const api = {
     if (miniatura) f.append('miniatura', miniatura, 'mini.jpg');
     return pedir('POST', '/api/fotos', undefined, { formulario: f });
   },
+  /** Sube un documento de un activo (foto ya comprimida, PNG o PDF). */
+  documento: (activoId, { archivo, tipo, nombre }) => {
+    const f = new FormData();
+    f.append('tipo', tipo);
+    if (nombre) f.append('nombre', nombre);
+    f.append('archivo', archivo, nombre || 'documento');
+    return pedir('POST', `/api/activos/${activoId}/documentos`, undefined, { formulario: f });
+  },
 };
 
 export const qs = (o) => new URLSearchParams(Object.entries(o).filter(([, v]) => v != null && v !== '' && v !== false)).toString();

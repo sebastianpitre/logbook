@@ -1,11 +1,10 @@
-// Fase 3: mantenimiento preventivo programado, hoja de vida de equipos y lista de chequeo de habitación.
+// Mantenimiento preventivo programado y lista de chequeo de habitación. (La hoja de vida de los activos está en activos.js.)
 import { tx } from './db.js';
 import { invalido, noEncontrado, prohibido, exigirUnidad, nombreActor } from './auth.js';
 import { auditar } from './auditoria.js';
-import { SQL_REPORTE, mapReporte, entero } from './comun.js';
 import { crearReporte, leerReporte, avisarNuevo } from './reportes.js';
 import { adjuntarFotos } from './fotos.js';
-import { ABIERTOS, TIPOS_EQUIPO } from './logic/constantes.js';
+import { ABIERTOS } from './logic/constantes.js';
 import { esFechaValida, hoyBogota, siguienteFecha } from './logic/fechas.js';
 import { P } from './logic/permisos.js';
 
@@ -72,14 +71,7 @@ const mapPreventivo = (r) => ({
   activo: r.activo, ultimaGeneracion: r.ultima_generacion, ultimoReporte: r.ultimo_id ? { id: r.ultimo_id, codigo: r.ultimo_codigo, estado: r.ultimo_estado } : null,
 });
 
-const mapEquipo = (r) => ({
-  id: r.id, unidadId: r.unidad_id, unidad: r.unidad, ubicacionId: r.ubicacion_id, ubicacion: r.ubicacion, ubicacionClase: r.ubicacion_clase,
-  tipo: r.tipo, nombre: r.nombre, marca: r.marca, modelo: r.modelo, serie: r.serie, fechaCompra: r.fecha_compra, garantiaHasta: r.garantia_hasta,
-  notas: r.notas, activo: r.activo, arreglos: r.arreglos ?? 0, abiertos: r.abiertos ?? 0, costo: Number(r.costo ?? 0),
-});
-
 export function rutasExtras(app, { db, eventos, notificar }) {
-  const avisoCambio = () => eventos.emitir({ tipo: 'catalogo' });
 
   // ---------- Mantenimiento preventivo
   const SQL_PREV = `select p.*, u.nombre as unidad, ub.nombre as ubicacion, ub.clase as ubicacion_clase, c.nombre as categoria, us.nombre as responsable,
@@ -159,86 +151,6 @@ export function rutasExtras(app, { db, eventos, notificar }) {
     const [rep] = await generarPreventivos(db, { eventos, notificar }, { soloId: Number(req.params.id), forzar: true });
     return rep;
   });
-
-  // ---------- Equipos (hoja de vida)
-  const SQL_EQ = `select e.*, u.nombre as unidad, ub.nombre as ubicacion, ub.clase as ubicacion_clase,
-      (select count(*) from reportes r where r.equipo_id = e.id and r.estado <> 'anulado')::int as arreglos,
-      (select count(*) from reportes r where r.equipo_id = e.id and r.estado = any($3))::int as abiertos,
-      (select coalesce(sum(r.costo_contratista), 0) + coalesce((select sum(m.cantidad * m.valor_unitario) from materiales m join reportes r2 on r2.id = m.reporte_id where r2.equipo_id = e.id and r2.estado <> 'anulado'), 0)
-         from reportes r where r.equipo_id = e.id and r.estado <> 'anulado') as costo
-    from equipos e join unidades u on u.id = e.unidad_id left join ubicaciones ub on ub.id = e.ubicacion_id
-    where ($1::boolean or e.unidad_id = any($2))`;
-
-  app.get('/api/equipos', async (req) => {
-    const q = req.query;
-    const val = [req.usuario.todas, req.usuario.unidades, ABIERTOS];
-    let extra = '';
-    if (entero(q.ubicacion)) { val.push(entero(q.ubicacion)); extra += ` and e.ubicacion_id = $${val.length} and e.activo`; }
-    else if (!P.equipos(req.usuario.rol)) throw prohibido();
-    if (entero(q.unidad)) { val.push(entero(q.unidad)); extra += ` and e.unidad_id = $${val.length}`; }
-    if (q.todos !== '1' && !entero(q.ubicacion)) extra += ' and e.activo';
-    const { rows } = await db.query(`${SQL_EQ}${extra} order by u.nombre, e.tipo, ub.nombre nulls first, e.nombre`, val);
-    return rows.map(mapEquipo);
-  });
-
-  app.get('/api/equipos/:id', async (req) => {
-    if (!P.equipos(req.usuario.rol)) throw prohibido();
-    const { rows: [e] } = await db.query(`${SQL_EQ} and e.id = $4`, [req.usuario.todas, req.usuario.unidades, ABIERTOS, Number(req.params.id) || 0]);
-    if (!e) throw noEncontrado('El equipo no existe o no es de sus unidades.');
-    const { rows: reps } = await db.query(`${SQL_REPORTE} where r.equipo_id = $1 order by r.creado desc`, [e.id]);
-    const { rows: prevs } = await db.query(`${SQL_PREV} where p.equipo_id = $1 order by p.proxima`, [e.id]);
-    return { ...mapEquipo(e), reportes: reps.map(mapReporte), preventivos: prevs.map(mapPreventivo) };
-  });
-
-  const esquemaEq = { type: 'object', additionalProperties: false, properties: {
-    unidadId: { type: 'integer' }, ubicacionId: { type: ['integer', 'null'] }, tipo: { type: 'string', minLength: 2, maxLength: 40 }, nombre: { type: ['string', 'null'], maxLength: 60 },
-    marca: { type: ['string', 'null'], maxLength: 60 }, modelo: { type: ['string', 'null'], maxLength: 60 }, serie: { type: ['string', 'null'], maxLength: 60 },
-    fechaCompra: { type: ['string', 'null'], maxLength: 10 }, garantiaHasta: { type: ['string', 'null'], maxLength: 10 }, notas: { type: ['string', 'null'], maxLength: 1000 }, activo: { type: 'boolean' } } };
-  const fecha = (v) => { if (v == null || v === '') return null; if (!esFechaValida(v)) throw invalido('Fecha inválida.'); return v; };
-  const txt = (v) => (v == null ? null : String(v).trim() || null);
-
-  async function validarEq(req, b, actual = {}) {
-    const unidadId = b.unidadId ?? actual.unidad_id;
-    exigirUnidad(req, unidadId);
-    const ubicacionId = b.ubicacionId === undefined ? actual.ubicacion_id : b.ubicacionId;
-    if (ubicacionId) {
-      const { rows: [ub] } = await db.query('select unidad_id from ubicaciones where id = $1', [ubicacionId]);
-      if (!ub || ub.unidad_id !== unidadId) throw invalido('La ubicación no es de esa unidad.');
-    }
-    return { unidadId, ubicacionId: ubicacionId || null };
-  }
-
-  app.post('/api/equipos', { schema: { body: { ...esquemaEq, required: ['unidadId', 'tipo'] } } }, async (req) => {
-    if (!P.editarEquipos(req.usuario.rol)) throw prohibido();
-    const b = req.body;
-    const v = await validarEq(req, b);
-    const { rows: [e] } = await db.query(`insert into equipos (unidad_id, ubicacion_id, tipo, nombre, marca, modelo, serie, fecha_compra, garantia_hasta, notas)
-      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id`, [v.unidadId, v.ubicacionId, b.tipo.trim(), txt(b.nombre), txt(b.marca), txt(b.modelo), txt(b.serie), fecha(b.fechaCompra), fecha(b.garantiaHasta), txt(b.notas)]);
-    await auditar(db, req, 'equipo_creado', { id: e.id, tipo: b.tipo, nombre: b.nombre });
-    avisoCambio();
-    return { id: e.id };
-  });
-
-  app.put('/api/equipos/:id', { schema: { body: esquemaEq } }, async (req) => {
-    if (!P.editarEquipos(req.usuario.rol)) throw prohibido();
-    const { rows: [actual] } = await db.query('select * from equipos where id = $1', [Number(req.params.id) || 0]);
-    if (!actual) throw noEncontrado();
-    exigirUnidad(req, actual.unidad_id);
-    const b = req.body;
-    const v = await validarEq(req, b, actual);
-    const has = (k) => k in b;
-    await db.query(`update equipos set unidad_id = $2, ubicacion_id = $3, tipo = coalesce($4, tipo),
-      nombre = case when $5 then $6 else nombre end, marca = case when $7 then $8 else marca end, modelo = case when $9 then $10 else modelo end,
-      serie = case when $11 then $12 else serie end, fecha_compra = case when $13 then $14::date else fecha_compra end,
-      garantia_hasta = case when $15 then $16::date else garantia_hasta end, notas = case when $17 then $18 else notas end, activo = coalesce($19, activo) where id = $1`,
-    [actual.id, v.unidadId, v.ubicacionId, txt(b.tipo), has('nombre'), txt(b.nombre), has('marca'), txt(b.marca), has('modelo'), txt(b.modelo), has('serie'), txt(b.serie),
-      has('fechaCompra'), fecha(b.fechaCompra), has('garantiaHasta'), fecha(b.garantiaHasta), has('notas'), txt(b.notas), b.activo ?? null]);
-    await auditar(db, req, 'equipo_editado', { id: actual.id, cambios: b });
-    avisoCambio();
-    return { ok: true };
-  });
-
-  app.get('/api/tipos-equipo', async () => TIPOS_EQUIPO);
 
   // ---------- Lista de chequeo
   app.get('/api/chequeo/items', async () => {

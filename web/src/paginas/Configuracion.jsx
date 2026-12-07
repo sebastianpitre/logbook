@@ -13,6 +13,7 @@ const Usuarios = lazy(() => import('./config/Usuarios.jsx'));
 const Ubicaciones = lazy(() => import('./config/Ubicaciones.jsx'));
 const Importar = lazy(() => import('./config/Importar.jsx'));
 const Proveedores = lazy(() => import('./config/Proveedores.jsx'));
+const ClasesActivo = lazy(() => import('./config/ClasesActivo.jsx'));
 
 const SECCIONES = [
   { k: 'cuenta', t: 'Mi cuenta' },
@@ -20,6 +21,7 @@ const SECCIONES = [
   { k: 'ubicaciones', t: 'Habitaciones y áreas', permiso: 'ubicaciones' },
   { k: 'usuarios', t: 'Usuarios', permiso: 'usuarios' },
   { k: 'proveedores', t: 'Proveedores', permiso: 'proveedores' },
+  { k: 'clases', t: 'Clases de activo', permiso: 'clasesActivo' },
   { k: 'categorias', t: 'Categorías', permiso: 'catalogos' },
   { k: 'tiempos', t: 'Tiempos y ajustes', permiso: 'catalogos' },
   { k: 'chequeo', t: 'Lista de chequeo', permiso: 'editarChequeo' },
@@ -32,7 +34,7 @@ export default function Configuracion() {
   const visibles = SECCIONES.filter((s) => !s.permiso || puede(s.permiso));
   const actual = visibles.find((s) => s.k === seccion);
   if (!actual) return <Navigate to="/configuracion" replace />;
-  const C = { cuenta: Cuenta, unidades: Unidades, ubicaciones: Ubicaciones, usuarios: Usuarios, proveedores: Proveedores, categorias: Categorias, tiempos: Tiempos, chequeo: ItemsChequeo, importar: Importar }[actual.k];
+  const C = { cuenta: Cuenta, unidades: Unidades, ubicaciones: Ubicaciones, usuarios: Usuarios, proveedores: Proveedores, clases: ClasesActivo, categorias: Categorias, tiempos: Tiempos, chequeo: ItemsChequeo, importar: Importar }[actual.k];
   return (
     <>
       <Cabecera titulo="Configuración" sub={actual.t} />

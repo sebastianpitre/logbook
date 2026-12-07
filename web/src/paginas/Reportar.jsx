@@ -30,6 +30,7 @@ export default function Reportar() {
   const nav = useNavigate();
   const avisar = useAvisos();
   const desdeQr = Number(params.get('ubicacion')) || null;
+  const activoQr = Number(params.get('activo')) || null;
   const ubQr = desdeQr ? catalogo.ubicaciones.find((u) => u.id === desdeQr && u.activa) : null;
 
   const unidades = unidadesActivas;
@@ -70,8 +71,8 @@ export default function Reportar() {
     setAbiertos([]); setEquipos([]); setEquipoId(null);
     if (!ubicacionId || !navigator.onLine) return;
     api.get(`/api/ubicaciones/${ubicacionId}/abiertos`).then(setAbiertos).catch(() => {});
-    api.get(`/api/equipos?ubicacion=${ubicacionId}`).then(setEquipos).catch(() => {});
-  }, [ubicacionId]);
+    api.get(`/api/activos?ubicacion=${ubicacionId}`).then((l) => { setEquipos(l); if (activoQr && l.some((x) => x.id === activoQr)) setEquipoId(activoQr); }).catch(() => {});
+  }, [ubicacionId, activoQr]);
   useEffect(() => { if (ubicacion?.clase !== 'habitacion') setFuera(false); }, [ubicacion]);
 
   const elegirUnidad = unidades.length > 1 && (P.elegirUnidad(usuario.rol) || usuario.unidades?.length > 1 || usuario.todas);
@@ -177,10 +178,10 @@ export default function Reportar() {
             </label>
           ) : <button className="btn btn-fantasma btn-chico" style={{ marginTop: '.5rem' }} onClick={() => setVerDescripcion(true)}><Icon n="mas" t={16} />Agregar detalle</button>}
           {equipos.length > 0 && (
-            <label className="campo" style={{ marginTop: '.7rem' }}><span>Equipo (opcional)</span>
+            <label className="campo" style={{ marginTop: '.7rem' }}><span>Activo (opcional)</span>
               <select className="entrada" value={equipoId ?? ''} onChange={(e) => setEquipoId(e.target.value ? Number(e.target.value) : null)}>
                 <option value="">Ninguno en particular</option>
-                {equipos.map((q) => <option key={q.id} value={q.id}>{q.tipo}{q.nombre ? ` · ${q.nombre}` : ''}{q.marca ? ` (${q.marca})` : ''}</option>)}
+                {equipos.map((q) => <option key={q.id} value={q.id}>{q.codigo} · {q.nombre}{q.marca ? ` (${q.marca})` : ''}</option>)}
               </select>
             </label>
           )}

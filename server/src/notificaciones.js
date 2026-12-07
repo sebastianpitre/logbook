@@ -38,28 +38,33 @@ export function crearNotificador({ db, eventos, log, vapid, push = true }) {
    * Crea la notificación para cada usuario (sin repetir y sin avisarle a quien hizo la acción),
    * la envía en vivo a la campanita y como push al celular.
    */
-  async function notificar({ usuarios, excepto = null, reporte, tipo, titulo, texto }) {
+  async function notificar({ usuarios, excepto = null, reporte, tipo, titulo, texto, enlace = null }) {
     const ids = [...new Set(usuarios.map((u) => (typeof u === 'object' ? u.id : u)))].filter((id) => id && id !== excepto);
+    const url = reporte ? `/pendiente/${reporte.id}` : enlace || '/';
     for (const id of ids) {
-      const { rows } = await db.query('insert into notificaciones (usuario_id, reporte_id, tipo, titulo, texto) values ($1, $2, $3, $4, $5) returning id',
-        [id, reporte?.id ?? null, tipo, titulo, texto]);
+      const { rows } = await db.query('insert into notificaciones (usuario_id, reporte_id, tipo, titulo, texto, enlace) values ($1, $2, $3, $4, $5, $6) returning id',
+        [id, reporte?.id ?? null, tipo, titulo, texto, reporte ? null : enlace]);
       eventos.emitir({ tipo: 'notificacion', usuarioId: id, id: rows[0].id });
-      enviarPush(id, { titulo, texto, url: reporte ? `/pendiente/${reporte.id}` : '/', etiqueta: reporte ? `r${reporte.id}-${tipo}` : tipo })
+      enviarPush(id, { titulo, texto, url, etiqueta: reporte ? `r${reporte.id}-${tipo}` : `${tipo}-${enlace || ''}` })
         .catch((e) => log?.warn?.(e));
+      for (const extra of extras) extra({ usuarioId: id, tipo, titulo, texto, url, reporte }).catch((e) => log?.warn?.(e));
     }
     return ids.length;
   }
+  /** Otros canales (por ejemplo WhatsApp) se enganchan aquí. */
+  const extras = [];
+  const agregarCanal = (fn) => extras.push(fn);
 
-  return { notificar };
+  return { notificar, agregarCanal };
 }
 
 export function rutasNotificaciones(app, { db, vapid }) {
   app.get('/api/notificaciones', async (req) => {
     const { rows } = await db.query(
-      `select n.id, n.reporte_id, n.tipo, n.titulo, n.texto, n.leida, n.creado from notificaciones n
+      `select n.id, n.reporte_id, n.enlace, n.tipo, n.titulo, n.texto, n.leida, n.creado from notificaciones n
         where n.usuario_id = $1 order by n.id desc limit 60`, [req.usuario.id]);
     const { rows: [c] } = await db.query('select count(*)::int as n from notificaciones where usuario_id = $1 and not leida', [req.usuario.id]);
-    return { noLeidas: c.n, filas: rows.map((r) => ({ id: r.id, reporteId: r.reporte_id, tipo: r.tipo, titulo: r.titulo, texto: r.texto, leida: r.leida, creado: r.creado })) };
+    return { noLeidas: c.n, filas: rows.map((r) => ({ id: r.id, reporteId: r.reporte_id, enlace: r.enlace, tipo: r.tipo, titulo: r.titulo, texto: r.texto, leida: r.leida, creado: r.creado })) };
   });
 
   app.post('/api/notificaciones/leer', {

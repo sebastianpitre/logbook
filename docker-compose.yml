@@ -34,6 +34,7 @@ services:
       VAPID_PUBLICA: ${VAPID_PUBLICA:-}
       VAPID_PRIVADA: ${VAPID_PRIVADA:-}
       VAPID_CONTACTO: ${VAPID_CONTACTO:-https://logbook.ocloudev.lat}
+      URL_PUBLICA: ${URL_PUBLICA:-https://logbook.ocloudev.lat}
     volumes:
       - fotos:/datos/fotos
     ports:

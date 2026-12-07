@@ -12,6 +12,7 @@ import { crearReporte } from './reportes.js';
 import { AREAS_INICIALES, PENDIENTES } from './logic/constantes.js';
 import { hoyBogota, sumarDias } from './logic/fechas.js';
 import { sembrarChequeo } from './extras.js';
+import { prepararActivos, actualizarEstadoPorReportes } from './activos.js';
 
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
 const CLAVE_DEMO = 'Demo2026';
@@ -167,7 +168,7 @@ export async function cargarDemo({ databaseUrl, dirFotos, admin = {}, log = cons
   try {
     await migrar(db);
     await db.query(`truncate table chequeos, listas_chequeo, materiales, notificaciones, suscripciones_push, bloqueos, reporte_historial, reporte_fotos, comentarios,
-      reportes, preventivos, equipos, proveedores, auditoria, sesiones, usuario_unidades, usuarios, ubicaciones, unidades, categorias, prioridades, ajustes restart identity cascade`);
+      reportes, preventivos, activo_historial, activo_documentos, consecutivos_activo, equipos, clases_activo, proveedores, auditoria, sesiones, usuario_unidades, usuarios, ubicaciones, unidades, categorias, prioridades, ajustes restart identity cascade`);
     fs.rmSync(path.join(dirFotos, 'demo'), { recursive: true, force: true });
     await sembrar(db, { warn: (m) => log.log(m) }, admin);
     await sembrarChequeo(db);
@@ -272,20 +273,34 @@ async function cargarExtrasDemo(db) {
     const ub = async (sigla, nombre) => (await c.query('select u.* from ubicaciones u join unidades x on x.id = u.unidad_id where x.sigla = $1 and u.nombre = $2', [sigla, nombre])).rows[0];
     const cat = async (n) => (await c.query('select id from categorias where nombre = $1', [n])).rows[0].id;
     const usuario = async (login) => (await c.query('select id from usuarios where usuario = $1', [login])).rows[0].id;
-    const equipo = async (sigla, lugar, tipo, nombre, marca, compra, garantia) => {
+    const equipo = async (sigla, lugar, tipo, nombre, marca, compra, garantia, extra = {}) => {
       const u = lugar ? await ub(sigla, lugar) : null;
-      const { rows: [e] } = await c.query(`insert into equipos (unidad_id, ubicacion_id, tipo, nombre, marca, modelo, fecha_compra, garantia_hasta)
-        values ((select id from unidades where sigla = $1), $2, $3, $4, $5, $6, $7, $8) returning id`, [sigla, u?.id ?? null, tipo, nombre, marca, 'Modelo demo', compra, garantia]);
+      const { rows: [e] } = await c.query(`insert into equipos (unidad_id, ubicacion_id, tipo, nombre, marca, modelo, fecha_compra, garantia_hasta, serie, capacidad, voltaje, refrigerante,
+          material, valor, datos, factura)
+        values ((select id from unidades where sigla = $1), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) returning id`,
+      [sigla, u?.id ?? null, tipo, nombre, marca, extra.modelo || 'Modelo demo', compra, garantia, extra.serie || null, extra.capacidad || null, extra.voltaje || null,
+        extra.refrigerante || null, extra.material || null, extra.valor ?? null, JSON.stringify(extra.datos || {}), extra.factura || null]);
       return e.id;
     };
-    // Aires de las habitaciones de Aladdin y equipos de los cuartos de máquinas (marcas inventadas)
-    for (let n = 101; n <= 112; n++) await equipo('ALD', String(n), 'Aire acondicionado', `Aire hab. ${n}`, 'FríoMax', sumarDias(hoy, -400 - n), sumarDias(hoy, 330 - n * 2));
-    for (const n of ['103', '106', '109', '112']) await equipo('ALD', n, 'Jacuzzi', `Jacuzzi hab. ${n}`, 'AguaSpa', sumarDias(hoy, -700), sumarDias(hoy, -335));
-    const bombaAld = await equipo('ALD', 'Cuarto de máquinas', 'Motobomba', 'Motobomba principal', 'Presión+', sumarDias(hoy, -900), sumarDias(hoy, -170));
-    await equipo('ALD', 'Cuarto de máquinas', 'Calentador', 'Calentador de paso', 'Termo', sumarDias(hoy, -500), sumarDias(hoy, 230));
-    const bombaHol = await equipo('HOL', 'Cuarto de máquinas', 'Motobomba', 'Motobomba principal', 'Presión+', sumarDias(hoy, -300), sumarDias(hoy, 430));
-    for (const n of ['201', '204', '206', '301']) await equipo('HOL', n, 'TV', `TV hab. ${n}`, 'VisionPlus', sumarDias(hoy, -200), sumarDias(hoy, 165));
-    await equipo('HOL', 'Recepción', 'Extintor', 'Extintor recepción', 'Seguro', sumarDias(hoy, -350), null);
+    // Activos de las habitaciones y cuartos de máquinas (marcas, series y facturas inventadas)
+    for (let n = 101; n <= 112; n++) {
+      // Al aire de la 112 le falta la serie (para ver el aviso de datos incompletos)
+      await equipo('ALD', String(n), 'Aire acondicionado', `Aire hab. ${n}`, 'FríoMax', sumarDias(hoy, -400 - n), sumarDias(hoy, 330 - n * 2),
+        { serie: n === 112 ? null : `FMX-DEMO-${n}0`, capacidad: n % 4 === 0 ? '18.000 BTU' : '12.000 BTU', voltaje: '220 V', refrigerante: 'R-410A', valor: n % 4 === 0 ? 2350000 : 1650000,
+          datos: { tipo: 'Mini split' }, factura: 'FV-DEMO-0042' });
+      await equipo('ALD', String(n), 'Colchón', `Colchón hab. ${n}`, 'DescansoDemo', sumarDias(hoy, -500), null,
+        { datos: { medida: n % 4 === 0 ? 'King' : 'Queen', tipo: 'Resortes', firmeza: 'Media', ultimo_volteo: sumarDias(hoy, -60 - n) }, valor: 1200000 });
+    }
+    for (const n of ['103', '106', '109', '112']) await equipo('ALD', n, 'Jacuzzi', `Jacuzzi hab. ${n}`, 'AguaSpa', sumarDias(hoy, -700), sumarDias(hoy, -335), { serie: `AS-DEMO-${n}`, valor: 6800000 });
+    const bombaAld = await equipo('ALD', 'Cuarto de máquinas', 'Motobomba', 'Motobomba principal', 'Presión+', sumarDias(hoy, -900), sumarDias(hoy, -170),
+      { serie: 'PP-DEMO-0001', capacidad: '1 HP', voltaje: '220 V', valor: 1900000, datos: { potencia_hp: 1 } });
+    await equipo('ALD', 'Cuarto de máquinas', 'Calentador', 'Calentador de paso', 'Termo', sumarDias(hoy, -500), sumarDias(hoy, 20), { serie: 'TR-DEMO-0007', datos: { tipo: 'De paso' } });
+    await equipo('ALD', 'Tanques', 'Tanque de agua', 'Tanque elevado', 'Tanques Demo', sumarDias(hoy, -1500), null, { material: 'Polietileno', datos: { volumen: 5000 } });
+    await equipo('ALD', 'Recepción', 'Extintor', 'Extintor recepción', 'Seguro', sumarDias(hoy, -350), null,
+      { capacidad: '20 lb', datos: { agente: 'Polvo químico seco (PQS)', fecha_recarga: sumarDias(hoy, -300), vence_recarga: sumarDias(hoy, 65) } });
+    const bombaHol = await equipo('HOL', 'Cuarto de máquinas', 'Motobomba', 'Motobomba principal', 'Presión+', sumarDias(hoy, -300), sumarDias(hoy, 430), { serie: 'PP-DEMO-0002', valor: 2100000 });
+    for (const n of ['201', '204', '206', '301']) await equipo('HOL', n, 'TV', `TV hab. ${n}`, 'VisionPlus', sumarDias(hoy, -200), sumarDias(hoy, 165), { serie: `VP-DEMO-${n}`, capacidad: '43 pulgadas', valor: 1400000 });
+    await equipo('HOL', 'Recepción', 'Extintor', 'Extintor recepción', 'Seguro', sumarDias(hoy, -350), null, { capacidad: '10 lb' });
     // Los arreglos de aires y TV quedan en la hoja de vida de su equipo
     await c.query(`update reportes r set equipo_id = e.id from equipos e join categorias ca on ca.nombre = 'Aire acondicionado'
       where e.ubicacion_id = r.ubicacion_id and e.tipo = 'Aire acondicionado' and r.categoria_id = ca.id`);
@@ -308,6 +323,10 @@ async function cargarExtrasDemo(db) {
     await prev('HOL', 'Recepción', 'Otro', 'Revisar extintores', 12, 'meses', sumarDias(hoy, 75), null);
     await prev('HOL', 'Tanques', 'Plomería', 'Lavar tanques de agua', 6, 'meses', hoy, op3);
   });
+  // Clase y código interno (ALD-AA-0001…) para los activos de la demo, y su estado según los daños abiertos
+  await prepararActivos(db);
+  const { rows } = await db.query(`select distinct equipo_id from reportes where equipo_id is not null`);
+  for (const r of rows) await actualizarEstadoPorReportes(db, r.equipo_id);
 }
 
 const esPrincipal = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);

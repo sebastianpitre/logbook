@@ -53,3 +53,25 @@ export async function usuariosDeUnidad(db, unidadId, roles) {
 }
 
 export const entero = (v) => (v == null || v === '' ? null : Number.isInteger(Number(v)) ? Number(v) : null);
+
+/** Dirección pública de la app (para los QR): URL_PUBLICA del .env o, si no hay, la de la petición. */
+export function urlPublica(req) {
+  const env = String(process.env.URL_PUBLICA || '').replace(/\/+$/, '');
+  if (/^https?:\/\/[^/]+$/.test(env)) return env;
+  return `${req.protocol}://${req.hostname}${req.port && ![80, 443].includes(Number(req.port)) && !String(req.hostname).includes(':') ? `:${req.port}` : ''}`;
+}
+
+/**
+ * Datos de la empresa para los PDF (razón social, NIT, logo). Gerencia los edita en Configuración.
+ * `logo` es el contenido de la imagen (o null).
+ */
+export async function leerEmpresa(db, dirFotos) {
+  const { rows } = await db.query(`select valor from ajustes where clave = 'empresa'`);
+  const e = rows[0]?.valor || {};
+  let logo = null;
+  if (e.logo) {
+    try { logo = await import('node:fs/promises').then((f) => f.readFile(`${dirFotos}/${e.logo}`)); } catch { logo = null; }
+  }
+  return { razonSocial: e.razonSocial || '', nit: e.nit || '', direccion: e.direccion || '', telefono: e.telefono || '', logoArchivo: e.logo || null, logo,
+    nombreCorto: e.nombreCorto || e.razonSocial || 'Logbook', unidades: e.unidades || {} };
+}

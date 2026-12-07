@@ -16,6 +16,7 @@ import { crearNotificador, prepararVapid, rutasNotificaciones } from './notifica
 import { crearTareas } from './tareas.js';
 import { rutasInformes } from './informes.js';
 import { rutasExtras, generarPreventivos, sembrarChequeo } from './extras.js';
+import { rutasActivos, prepararActivos } from './activos.js';
 import { veUnidad } from './logic/permisos.js';
 import { CATEGORIAS_INICIALES, PRIORIDADES_INICIALES, AJUSTES_POR_DEFECTO, limpiarUsuario } from './logic/constantes.js';
 
@@ -29,6 +30,7 @@ export async function sembrar(db, log, { usuario, clave }) {
   if (!c.n) for (const [i, x] of CATEGORIAS_INICIALES.entries()) await db.query('insert into categorias (nombre, icono, orden) values ($1, $2, $3)', [x.nombre, x.icono, i + 1]);
   await db.query(`insert into ajustes (clave, valor) values ('general', $1) on conflict (clave) do nothing`, [JSON.stringify(AJUSTES_POR_DEFECTO)]);
   await sembrarChequeo(db);
+  await prepararActivos(db);
   const { rows: [u] } = await db.query('select count(*)::int as n from usuarios');
   if (!u.n) {
     const clave0 = clave || Math.random().toString(36).slice(2, 12);
@@ -56,11 +58,12 @@ export async function crearApp({
   await migrar(db);
   await sembrar(db, app.log, admin);
   const claves = await prepararVapid(db, vapid);
-  const { notificar } = crearNotificador({ db, eventos, log: app.log, vapid: claves, push });
+  const { notificar, agregarCanal } = crearNotificador({ db, eventos, log: app.log, vapid: claves, push });
 
   app.decorate('db', db);
   app.decorate('eventos', eventos);
   app.decorate('notificar', notificar);
+  app.decorate('agregarCanal', agregarCanal);
 
   await app.register(cookie);
   await app.register(rateLimit, { global: false, hook: 'preHandler', errorResponseBuilder: () => new ErrorHttp(429, 'Demasiados intentos. Espere unos minutos e intente de nuevo.') });
@@ -94,6 +97,7 @@ export async function crearApp({
   rutasNotificaciones(app, { db, vapid: claves });
   rutasInformes(app, { db });
   rutasExtras(app, { db, eventos, notificar });
+  const activos = rutasActivos(app, { db, eventos, dirFotos, notificar });
 
   // Eventos en vivo: cada quien recibe solo lo de sus unidades y sus propias notificaciones
   app.get('/api/eventos', (req, reply) => {
@@ -102,7 +106,10 @@ export async function crearApp({
   });
 
   const programadas = crearTareas({ db, eventos, notificar, log: app.log, dirFotos,
-    extras: [async () => ({ preventivos: (await generarPreventivos(db, { eventos, notificar })).length })] });
+    extras: [
+      async () => ({ preventivos: (await generarPreventivos(db, { eventos, notificar })).length }),
+      async () => ({ garantias: await activos.avisarGarantias() }),
+    ] });
   app.decorate('tareas', programadas);
   if (tareas) programadas.iniciar();
   app.addHook('onClose', async () => { programadas.detener(); await db.end(); });

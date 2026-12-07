@@ -45,6 +45,8 @@ const MANUAL = {
       <p>Si nadie verifica en 48 horas, el sistema lo verifica solo y lo deja anotado.</p>
       <h3>Cuenta compartida</h3>
       <p>Si varias personas usan la misma cuenta (por ejemplo <em>recepcion.aladdin</em>), al entrar el sistema pregunta «¿Quién está usando la cuenta?». Ese nombre queda en todo lo que reporte, comente o verifique, así: «Laura (Recepción Aladdin)». Al cambiar de turno, toque <strong>Cambiar</strong> en el menú, debajo del nombre de la cuenta.</p>
+      <h3>Activos y su QR</h3>
+      <p>Cada aire, colchón, mueble, tanque o extintor tiene un código (por ejemplo ALD-AA-0012) y una etiqueta con QR. Al escanearla se abre su hoja de vida: desde ahí se reporta un daño ya ligado a ese activo y, si es de mantenimiento, se registra un mantenimiento, un traslado o un documento.</p>
       <h3>En espera</h3>
       <p>Al poner un pendiente en espera se indica de quién se espera (un proveedor del directorio o una persona) y la fecha de compromiso. Mientras está en espera, el reloj del tiempo objetivo se pausa; si la fecha de compromiso pasa, el sistema avisa.</p>
     </>

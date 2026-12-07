@@ -44,16 +44,19 @@ export function rutasCatalogo(app, { db, eventos }) {
   // Todo lo que la app necesita para trabajar (también se guarda en el celular para el modo sin señal)
   app.get('/api/catalogo', async (req) => {
     const u = req.usuario;
-    const [unidades, categorias, prioridades, ubicaciones, ajustes] = await Promise.all([
+    const [unidades, categorias, prioridades, ubicaciones, ajustes, clases] = await Promise.all([
       db.query('select * from unidades where ($1::boolean or id = any($2)) order by nombre', [u.todas, u.unidades]),
       db.query('select * from categorias order by orden, nombre'),
       db.query('select * from prioridades order by orden'),
       leerUbicaciones(db, u),
       leerAjustes(db),
+      db.query('select id, nombre, sigla, grupo, campos, obligatorios, vida_util_anos, activa, orden from clases_activo order by orden, nombre'),
     ]);
     return {
       unidades: unidades.rows.map(mapUnidad), categorias: categorias.rows.map(mapCategoria), prioridades: prioridades.rows.map(mapPrioridad),
-      ubicaciones, ajustes, motivosEspera: MOTIVOS_ESPERA, tiposHabitacion: TIPOS_HABITACION, tiposEquipo: TIPOS_EQUIPO, iconos: ICONOS_CATEGORIA,
+      ubicaciones, ajustes, motivosEspera: MOTIVOS_ESPERA,
+      clasesActivo: clases.rows.map((c) => ({ id: c.id, nombre: c.nombre, sigla: c.sigla, grupo: c.grupo, campos: c.campos || [], obligatorios: c.obligatorios || [],
+        vidaUtilAnos: c.vida_util_anos == null ? null : Number(c.vida_util_anos), activa: c.activa })), tiposHabitacion: TIPOS_HABITACION, tiposEquipo: TIPOS_EQUIPO, iconos: ICONOS_CATEGORIA,
     };
   });
 

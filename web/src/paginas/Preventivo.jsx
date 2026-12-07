@@ -70,7 +70,7 @@ function FormPreventivo({ d0, onCerrar, onListo }) {
   const unidadId = Number(d.unidadId) || null;
   useEffect(() => {
     if (!unidadId) return;
-    api.get(`/api/equipos?unidad=${unidadId}`).then(setEquipos).catch(() => setEquipos([]));
+    api.get(`/api/activos?unidad=${unidadId}`).then(setEquipos).catch(() => setEquipos([]));
     api.get(`/api/responsables?unidad=${unidadId}`).then(setResponsables).catch(() => setResponsables([]));
   }, [unidadId]);
   const ubicaciones = catalogo.ubicaciones.filter((u) => u.activa && u.unidadId === unidadId);
@@ -100,7 +100,7 @@ function FormPreventivo({ d0, onCerrar, onListo }) {
             {catalogo.categorias.filter((c) => c.activa).map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}</select></label>
         <label className="campo"><span>Equipo (opcional)</span>
           <select className="entrada" value={d.equipoId} onChange={(e) => setD({ ...d, equipoId: e.target.value })}><option value="">Ninguno</option>
-            {equipos.map((q) => <option key={q.id} value={q.id}>{q.tipo}{q.nombre ? ` · ${q.nombre}` : ''}</option>)}</select></label>
+            {equipos.map((q) => <option key={q.id} value={q.id}>{q.codigo} · {q.nombre}</option>)}</select></label>
         <label className="campo"><span>Cada</span><input className="entrada" type="number" min="1" max="365" value={d.cada} onChange={(e) => setD({ ...d, cada: e.target.value })} /></label>
         <label className="campo"><span>Periodo</span>
           <select className="entrada" value={d.unidadTiempo} onChange={(e) => setD({ ...d, unidadTiempo: e.target.value })}><option value="dias">días</option><option value="semanas">semanas</option><option value="meses">meses</option></select></label>

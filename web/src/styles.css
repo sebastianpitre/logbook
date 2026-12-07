@@ -469,3 +469,31 @@ details.rol-ayuda > div { padding: 0 1rem 1rem; }
 .persona-actual button { background: none; border: 0; color: var(--acento); font-weight: 700; cursor: pointer; padding: 0; font: inherit; font-size: .82rem; }
 .nombres-rapidos { display: flex; flex-wrap: wrap; gap: .4rem; }
 .semaforo.pausado { color: var(--tinta-3); }
+
+/* ---------- Fase 2 de mejoras: activos */
+.pill.act-operativo { background: var(--bien-suave); color: var(--bien); }
+.pill.act-en_reparacion { background: var(--media-suave); color: var(--media); }
+.pill.act-fuera_de_servicio { background: var(--alta); color: #fff; }
+.pill.act-dado_de_baja { background: var(--casilla); color: var(--tinta-3); }
+.pill.falta { background: var(--media-suave); color: var(--media); }
+.codigo-activo { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-weight: 700; letter-spacing: .02em; }
+.activo-fila { display: grid; grid-template-columns: 52px 1fr auto; gap: .75rem; align-items: center; padding: .7rem .9rem; border-bottom: 1px solid var(--linea); text-decoration: none; color: inherit; }
+.activo-fila:last-child { border-bottom: 0; }
+.activo-fila:hover { background: var(--panel-2); }
+.activo-fila .miniatura { width: 52px; height: 52px; border-radius: var(--r-s); background: var(--casilla); display: grid; place-items: center; overflow: hidden; color: var(--tinta-3); }
+.activo-fila .miniatura img { width: 100%; height: 100%; object-fit: cover; }
+.activo-fila .pills { display: flex; flex-wrap: wrap; gap: .3rem; justify-content: flex-end; }
+.hoja-cab { display: grid; grid-template-columns: 1fr auto; gap: 1rem; align-items: start; }
+.hoja-cab .qr-mini { background: #fff; border-radius: var(--r-s); padding: 4px; border: 1px solid var(--linea); }
+.grupo-datos h3 { font-size: .82rem; text-transform: uppercase; letter-spacing: .06em; color: var(--tinta-3); margin: 0 0 .5rem; }
+.documentos { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: .6rem; }
+.documento { border: 1px solid var(--linea); border-radius: var(--r-s); overflow: hidden; background: var(--panel); display: flex; flex-direction: column; text-decoration: none; color: inherit; }
+.documento .vista { aspect-ratio: 4 / 3; background: var(--casilla); display: grid; place-items: center; color: var(--tinta-3); overflow: hidden; }
+.documento .vista img { width: 100%; height: 100%; object-fit: cover; }
+.documento .pie { padding: .4rem .5rem; font-size: .78rem; line-height: 1.25; }
+.campos-clase { border: 1px dashed var(--linea-fuerte); border-radius: var(--r); padding: .75rem; display: grid; gap: .6rem; }
+.etiqueta-muestra { border: 1px dashed var(--linea-fuerte); border-radius: 6px; background: #fff; color: #16202B; display: grid; grid-template-columns: auto 1fr; gap: 6px; padding: 6px; align-items: center; }
+@media (max-width: 759px) { .activo-fila { grid-template-columns: 44px 1fr; } .activo-fila .miniatura { width: 44px; height: 44px; } .activo-fila .pills { grid-column: 2; justify-content: flex-start; } }
+@media (min-width: 960px) { .solo-movil-bloque { display: none !important; } }
+@media (max-width: 959px) { .solo-escritorio-bloque { display: none !important; } }
+.btn svg { flex: none; }

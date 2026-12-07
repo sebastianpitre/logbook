@@ -35,11 +35,11 @@ export function temaInicial() {
   return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'oscuro' : 'claro';
 }
 
-const CATALOGO_VACIO = { unidades: [], categorias: [], prioridades: [], ubicaciones: [], ajustes: {}, motivosEspera: [], tiposHabitacion: [], tiposEquipo: [], iconos: [] };
+const CATALOGO_VACIO = { unidades: [], categorias: [], prioridades: [], ubicaciones: [], ajustes: {}, motivosEspera: [], tiposHabitacion: [], tiposEquipo: [], iconos: [], clasesActivo: [] };
 
 export function ProveedorApp({ children }) {
   const [usuario, setUsuario] = useState(undefined);
-  const [catalogo, setCatalogo] = useState(() => leerLocal('logbook:catalogo', CATALOGO_VACIO));
+  const [catalogo, setCatalogo] = useState(() => ({ ...CATALOGO_VACIO, ...leerLocal('logbook:catalogo', CATALOGO_VACIO) }));
   const [unidadSel, setUnidadSelRaw] = useState(() => leerLocal('logbook:unidad', null));
   const [tema, setTemaRaw] = useState(temaInicial);
   const [noLeidas, setNoLeidas] = useState(0);
@@ -67,7 +67,7 @@ export function ProveedorApp({ children }) {
   }, []);
 
   const cargarCatalogo = useCallback(async () => {
-    const c = await api.get('/api/catalogo');
+    const c = { ...CATALOGO_VACIO, ...(await api.get('/api/catalogo')) };
     setCatalogo(c);
     guardarLocal('logbook:catalogo', c);
     setUnidadSelRaw((u) => (u && !c.unidades.some((x) => x.id === u) ? null : u));

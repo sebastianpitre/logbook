@@ -1,6 +1,6 @@
 import { StrictMode, Suspense, lazy } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import './styles.css';
 import { ProveedorApp, useApp, temaInicial } from './estado.jsx';
 import { ProveedorAvisos, Cargando } from './ui/componentes.jsx';
@@ -24,7 +24,8 @@ const ImprimirLista = lazy(() => import('./paginas/ImprimirLista.jsx'));
 const Auditoria = lazy(() => import('./paginas/Auditoria.jsx'));
 const CodigosQR = lazy(() => import('./paginas/CodigosQR.jsx'));
 const Preventivo = lazy(() => import('./paginas/Preventivo.jsx'));
-const Equipos = lazy(() => import('./paginas/Equipos.jsx'));
+const Activos = lazy(() => import('./paginas/Activos.jsx'));
+const Activo = lazy(() => import('./paginas/Activo.jsx'));
 const Chequeo = lazy(() => import('./paginas/Chequeo.jsx'));
 
 document.documentElement.dataset.tema = temaInicial();
@@ -38,6 +39,11 @@ function Protegida({ children }) {
   if (!usuario) return <Navigate to="/ingresar" replace state={{ volver: loc.pathname + loc.search }} />;
   if (usuario.debeCambiar) return <CambiarClave obligatorio />;
   return children;
+}
+
+function RedirigirEquipo() {
+  const { id } = useParams();
+  return <Navigate to={`/activos/${id}`} replace />;
 }
 
 function App() {
@@ -59,7 +65,11 @@ function App() {
           <Route path="informes" element={<Informes />} />
           <Route path="auditoria" element={<Auditoria />} />
           <Route path="preventivo" element={<Preventivo />} />
-          <Route path="equipos/:id?" element={<Equipos />} />
+          <Route path="activos" element={<Activos />} />
+          <Route path="activos/:id" element={<Activo />} />
+          <Route path="activo/:codigo" element={<Activo />} />
+          <Route path="equipos" element={<Navigate to="/activos" replace />} />
+          <Route path="equipos/:id" element={<RedirigirEquipo />} />
           <Route path="chequeo" element={<Chequeo />} />
           <Route path="configuracion/:seccion?" element={<Configuracion />} />
           <Route path="ayuda" element={<Ayuda />} />

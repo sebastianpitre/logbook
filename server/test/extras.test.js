@@ -1,4 +1,4 @@
-// Fase 3: mantenimiento preventivo, equipos, lista de chequeo y costos en informes.
+// Mantenimiento preventivo, activos ligados a daños, lista de chequeo y costos en informes.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { iniciar, cliente } from './ayuda.js';
 import { hoyBogota, sumarDias, sumarMeses } from '../src/logic/fechas.js';
@@ -23,28 +23,36 @@ beforeAll(async () => {
 });
 afterAll(async () => { await app?.close(); });
 
-describe('equipos (hoja de vida)', () => {
-  let aire;
-  it('jefe crea equipos; operador los ve pero no los edita; recepción no ve la lista', async () => {
-    const r = await c.pedir(J, 'POST', '/api/equipos', { unidadId: ald.id, ubicacionId: hab.id, tipo: 'Aire acondicionado', nombre: 'Aire hab. 1', marca: 'Marca X', fechaCompra: '2025-01-15', garantiaHasta: '2027-01-15' });
+describe('activos ligados a daños y costos', () => {
+  let aire, claseAire;
+  it('jefe crea activos; operador los ve pero no los crea; recepción no ve la lista', async () => {
+    claseAire = (await c.pedir(J, 'GET', '/api/clases-activo')).json().find((x) => x.sigla === 'AA').id;
+    const r = await c.pedir(J, 'POST', '/api/activos', { unidadId: ald.id, ubicacionId: hab.id, claseId: claseAire, nombre: 'Aire hab. 1', marca: 'Marca X', fechaCompra: '2025-01-15', garantiaHasta: '2027-01-15' });
     expect(r.statusCode, r.body).toBe(200);
+    expect(r.json().codigo).toBe('MA-AA-0001');
     aire = r.json().id;
-    expect((await c.pedir(O, 'POST', '/api/equipos', { unidadId: ald.id, tipo: 'TV' })).statusCode).toBe(403);
-    expect((await c.pedir(J, 'POST', '/api/equipos', { unidadId: ald.id, ubicacionId: habHol.id, tipo: 'TV' })).statusCode).toBe(400);
-    expect((await c.pedir(J, 'POST', '/api/equipos', { unidadId: ald.id, tipo: 'TV', fechaCompra: '2025-13-40' })).statusCode).toBe(400);
-    expect((await c.pedir(O, 'GET', '/api/equipos')).json().map((e) => e.nombre)).toEqual(['Aire hab. 1']);
-    expect((await c.pedir(R, 'GET', '/api/equipos')).statusCode).toBe(403);
-    // al reportar, cualquiera ve los equipos de esa ubicación
-    expect((await c.pedir(R, 'GET', `/api/equipos?ubicacion=${hab.id}`)).json()).toHaveLength(1);
+    expect((await c.pedir(O, 'POST', '/api/activos', { unidadId: ald.id, claseId: claseAire, nombre: 'TV' })).statusCode).toBe(403);
+    expect((await c.pedir(J, 'POST', '/api/activos', { unidadId: ald.id, ubicacionId: habHol.id, claseId: claseAire, nombre: 'TV' })).statusCode).toBe(400);
+    expect((await c.pedir(J, 'POST', '/api/activos', { unidadId: ald.id, claseId: claseAire, nombre: 'TV', fechaCompra: '2025-13-40' })).statusCode).toBe(400);
+    expect((await c.pedir(O, 'GET', '/api/activos')).json().map((e) => e.nombre)).toEqual(['Aire hab. 1']);
+    expect((await c.pedir(R, 'GET', '/api/activos')).statusCode).toBe(403);
+    // al reportar, cualquiera ve los activos de esa ubicación
+    expect((await c.pedir(R, 'GET', `/api/activos?ubicacion=${hab.id}`)).json()).toHaveLength(1);
   });
-  it('los arreglos y costos quedan en la hoja de vida del equipo', async () => {
+  it('los daños y costos quedan en la hoja de vida; el estado sigue a los daños', async () => {
     const f = await c.foto(R);
     const rep = (await c.pedir(R, 'POST', '/api/reportes', { ubicacionId: hab.id, categoriaId: cats['Aire acondicionado'], equipoId: aire, titulo: 'El aire no enfría', prioridad: 'urgente', fotos: [f] })).json();
+    expect((await c.pedir(J, 'GET', `/api/activos/${aire}`)).json().estado).toBe('en_reparacion');
     await c.pedir(O, 'POST', `/api/reportes/${rep.id}/iniciar`, {});
     await c.pedir(O, 'POST', `/api/reportes/${rep.id}/terminar`, { nota: 'Recargué gas', fotos: [await c.foto(O)], materiales: [{ descripcion: 'Gas refrigerante', cantidad: 1, valorUnitario: 120000 }], contratista: 'Frío SAS', costoContratista: 80000 });
-    const e = (await c.pedir(J, 'GET', `/api/equipos/${aire}`)).json();
-    expect(e).toMatchObject({ arreglos: 1, costo: 200000, garantiaHasta: '2027-01-15' });
+    const e = (await c.pedir(J, 'GET', `/api/activos/${aire}`)).json();
+    expect(e).toMatchObject({ fallas: 1, costo: 200000, garantiaHasta: '2027-01-15' });
     expect(e.reportes[0]).toMatchObject({ titulo: 'El aire no enfría', costo: 200000, contratista: 'Frío SAS' });
+    await c.pedir(R, 'POST', `/api/reportes/${rep.id}/verificar`, {});
+    const v = (await c.pedir(J, 'GET', `/api/activos/${aire}`)).json();
+    expect(v.estado).toBe('operativo');
+    expect(v.historial.filter((h) => h.tipo === 'estado').map((h) => h.datos.a)).toEqual(['operativo', 'en_reparacion']);
+    expect(v.indicadores.horasNoOperativo).toBeGreaterThanOrEqual(0);
     expect((await c.pedir(R, 'POST', '/api/reportes', { ubicacionId: hab.id, categoriaId: cats['TV y señal'], equipoId: 99999, titulo: 'TV', prioridad: 'normal', fotos: [await c.foto(R)] })).statusCode).toBe(400);
   });
   it('costos editables por jefe y por el operador responsable; no por recepción', async () => {
@@ -56,12 +64,6 @@ describe('equipos (hoja de vida)', () => {
     const inf = (await c.pedir(G, 'GET', '/api/informes')).json();
     expect(inf.costos.total).toBe(320000);
     expect(inf.costos.porCategoria[0]).toMatchObject({ nombre: 'Aire acondicionado', total: 320000 });
-  });
-  it('desactivar un equipo lo saca de la lista sin borrar su historia', async () => {
-    expect((await c.pedir(J, 'PUT', `/api/equipos/${aire}`, { activo: false })).statusCode).toBe(200);
-    expect((await c.pedir(J, 'GET', '/api/equipos')).json()).toHaveLength(0);
-    expect((await c.pedir(J, 'GET', '/api/equipos?todos=1')).json()).toHaveLength(1);
-    expect((await c.pedir(J, 'GET', `/api/equipos/${aire}`)).json().reportes).toHaveLength(1);
   });
 });
 

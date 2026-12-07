@@ -19,8 +19,15 @@ export const P = {
   proveedores: (rol) => ['gerencia', 'jefe'].includes(rol),
   auditoria: (rol) => rol === 'gerencia',
   preventivo: (rol) => ['gerencia', 'jefe'].includes(rol),
-  equipos: (rol) => ['gerencia', 'jefe', 'operador', 'admin'].includes(rol),
-  editarEquipos: (rol) => ['gerencia', 'jefe'].includes(rol),
+  /** Lista de activos en el menú. Recepción solo los ve al escanear un QR o al reportar. */
+  activos: (rol) => ['gerencia', 'jefe', 'operador', 'admin'].includes(rol),
+  /** Hoja de vida completa (compra, valores, documentos, historial). Recepción y administración ven los datos básicos. */
+  hojaActivo: (rol) => ['gerencia', 'jefe', 'operador'].includes(rol),
+  editarActivos: (rol) => ['gerencia', 'jefe'].includes(rol),
+  /** Trasladar, cambiar estado, registrar mantenimientos y subir documentos. */
+  operarActivos: (rol) => ['gerencia', 'jefe', 'operador'].includes(rol),
+  bajaActivos: (rol) => ['gerencia', 'jefe'].includes(rol),
+  clasesActivo: (rol) => rol === 'gerencia',
   chequeo: () => true,
   editarChequeo: (rol) => ['gerencia', 'jefe'].includes(rol),
   materiales: (rol) => ['gerencia', 'jefe', 'operador'].includes(rol),

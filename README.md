@@ -30,12 +30,14 @@ Después, para actualizar: `cd ~/logbook && sudo ./logbook.sh actualizar`.
 | **Informes** | Abiertos, vencidos, cerrados del mes, tiempo de solución y % de cumplimiento; reportados vs. cerrados por día, semana o mes; tiempos de respuesta, solución y total (promedio y mediana); cumplimiento por prioridad; antigüedad; retrabajo; habitaciones fuera de servicio y horas bloqueadas; top 10 de ubicaciones y categorías; desempeño por operador; costos. Filtros por fechas, unidad, categoría, prioridad y operador. Exporta a **Excel** y **PDF** (página de impresión preparada). |
 | **Códigos QR** | Una hoja imprimible con el QR de cada habitación y área. Al escanearlo se abre «Reportar daño» con la ubicación ya elegida (si no hay sesión, pide ingresar y vuelve al formulario). |
 | **Preventivo** | Tareas que se repiten (filtros de aires cada mes, jacuzzis, motobombas, calentadores, extintores): el sistema crea el pendiente en la fecha, asignado si tiene responsable. |
-| **Equipos** | Hoja de vida de aires, TV, motobombas, calentadores y jacuzzis: marca, modelo, serie, compra, garantía, arreglos, costos y mantenimiento programado. |
+| **Activos** | Equipos, mobiliario e instalaciones de cada motel (aires, TV, motobombas, extintores, colchones, muebles, tanques…). Cada uno con código interno automático (ALD-AA-0012), estado (operativo, en reparación, fuera de servicio, dado de baja), datos técnicos, campos propios de su clase, compra y garantía (con aviso 30 días antes de que venza), documentos (fotos, placa, factura, manual, certificados en foto o PDF), historial automático (daños, mantenimientos, traslados, cambios de estado) e indicadores (fallas, tiempo sin operar, costo frente al valor de compra, próximo mantenimiento). Avisa cuando faltan datos importantes. En el computador se ve en tabla. |
+| **QR por activo** | Cada activo tiene su QR (`/activo/ALD-AA-0012`) que abre su hoja de vida según el rol: mantenimiento registra mantenimientos, traslados y documentos; recepción y administración ven los datos básicos y reportan un daño ya ligado al activo; sin sesión pide ingresar. PDF de etiquetas en hoja carta (5 × 3 cm u otro tamaño) por unidad, ubicación o clase. |
+| **Carga masiva de activos** | Plantilla de Excel (con las clases y ubicaciones de referencia), vista previa con errores por fila y sin repetir series. |
 | **Lista de chequeo** | Revisión de una habitación ítem por ítem (bien, malo, no aplica). Cada ítem malo crea un pendiente con su categoría y prioridad; si ya había uno abierto igual, no lo repite. |
 | **Materiales y costos** | Repuestos (cantidad y valor) y contratista externo al terminar o después; suman en el detalle, en la hoja de vida del equipo y en los informes por unidad, habitación y categoría. |
 | **Sin señal** | Si no hay internet, el reporte y sus fotos se guardan en el celular y se envían solos al volver la señal. La app abre aunque no haya conexión. |
 | **Auditoría** | Ingresos (con IP y dispositivo), intentos fallidos, bloqueos por intentos y cambios de configuración y usuarios. Solo gerencia. |
-| **Configuración** | Mi cuenta, unidades, habitaciones y áreas (se agregan por rangos: 101-120), usuarios, proveedores, categorías, tiempos y ajustes, e importación desde Excel. |
+| **Configuración** | Mi cuenta, unidades, habitaciones y áreas (se agregan por rangos: 101-120), usuarios, proveedores, clases de activo (campos propios y datos importantes de cada clase), categorías, tiempos y ajustes, e importación desde Excel. |
 | **Proveedores** | Directorio de técnicos y empresas externas (aires, jacuzzi, cerrajería, tanques, extintores) con contacto, especialidad, certificación y su vencimiento. Se eligen al poner un pendiente en espera. |
 | **Ayuda** | Manual corto para cada rol. |
 
@@ -104,7 +106,7 @@ El documento «Logbook – Requerimientos de mejora para el programador» se ent
 | Fase | Contenido | Estado |
 |---|---|---|
 | 1 | Usuarios sin cédula y cuentas compartidas, correcciones de lógica (secciones 1 y 6) | Hecha |
-| 2 | Activos con hoja de vida ampliada, carga masiva por Excel y etiquetas QR (sección 5) | Pendiente |
+| 2 | Activos con hoja de vida ampliada, carga masiva por Excel y etiquetas QR (sección 5) | Hecha |
 | 3 | Cronograma anual, ejecución activo por activo, exportación a Excel y PDF (secciones 2 y 3) | Pendiente |
 | 4 | Formatos PDF para entes de control y mejoras adicionales (secciones 4 y 7) | Pendiente |
 
@@ -119,6 +121,17 @@ Decisiones de la fase 1:
 29. **Fuera de servicio y prioridad**: sin motivo escrito (mínimo 5 letras) la prioridad sube sola a «Muy urgente»; el motivo queda en el pendiente y en el historial.
 30. **Proveedores**: el directorio (que el documento pide en la sección 7.4) se adelantó a la fase 1 porque «En espera» lo necesita. Es uno solo para todas las unidades.
 31. **Dispositivo en Auditoría**: se guarda una descripción corta («Android · Chrome») a partir del navegador, para todos los eventos, no solo los ingresos.
+
+Decisiones de la fase 2:
+
+32. **«Equipos» pasa a «Activos» sin migrar tablas**: en la base la tabla se sigue llamando `equipos` (y `reportes.equipo_id`) para no arriesgar los datos instalados. Al actualizar, cada equipo existente recibe su clase (según su tipo) y su código. La dirección vieja `/equipos` lleva a `/activos`.
+33. **Código interno**: sigla de la unidad, sigla de la clase y consecutivo propio de esa pareja (ALD-AA-0001, ALD-CO-0001). No cambia al trasladar ni si después se cambia la sigla de la clase: así el QR pegado sigue sirviendo.
+34. **Clases editables por gerencia**: 23 clases iniciales (las del documento) con sus campos propios (colchón: medida, tipo, firmeza, último volteo; extintor: agente, recarga, vencimiento, prueba hidrostática; tanque: volumen…). Gerencia agrega campos (texto, número, fecha o lista) y marca cuáles son importantes.
+35. **Estado automático**: con un daño abierto ligado al activo, pasa solo a «En reparación» y vuelve a «Operativo» al cerrarse; si alguien lo puso a mano, el sistema no lo toca. «Tiempo sin operar» suma lo que estuvo en reparación o fuera de servicio.
+36. **Reemplazo**: si el costo acumulado de mantenimiento llega a la mitad del valor de compra, la hoja de vida sugiere evaluar reemplazarlo.
+37. **Quién ve qué**: gerencia, jefe y operadores ven la hoja completa; administración y recepción, los datos básicos (sin valores ni documentos, salvo las fotos). Crean y editan activos gerencia y el jefe; trasladan, cambian el estado, suben documentos y registran mantenimientos también los operadores; dan de baja gerencia y el jefe; reactivar uno dado de baja solo gerencia, con motivo.
+38. **Etiquetas en PDF del servidor**: se generan con pdfkit (la misma base servirá para el cronograma y los formatos de la fase 4), en carta, con líneas de corte. Hay que imprimir al 100 %. El QR lleva la dirección pública (`URL_PUBLICA` en el `.env`, o la del navegador si no está).
+39. **Series**: no se repiten (sin importar mayúsculas). Al importar, una serie que ya existe se omite con aviso en vez de detener todo.
 
 ## Desarrollo
 
@@ -164,7 +177,9 @@ server/src/
   fotos.js      subida y entrega de fotos (solo con permiso)
   notificaciones.js  campanita y push (VAPID)
   informes.js   indicadores de gestión (los calcula logic/indicadores.js)
-  extras.js     mantenimiento preventivo, equipos y lista de chequeo
+  extras.js     mantenimiento preventivo y lista de chequeo
+  activos.js    hoja de vida de activos, clases, documentos, importación y etiquetas
+  pdf.js        PDF del servidor (pdfkit): QR, logo, etiquetas y formatos
   auditoria.js  bitácora de ingresos y cambios
   tareas.js     tareas programadas cada minuto
   demo.js       datos de prueba ficticios
