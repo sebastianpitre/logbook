@@ -497,3 +497,62 @@ details.rol-ayuda > div { padding: 0 1rem 1rem; }
 @media (min-width: 960px) { .solo-movil-bloque { display: none !important; } }
 @media (max-width: 959px) { .solo-escritorio-bloque { display: none !important; } }
 .btn svg { flex: none; }
+
+/* ---------- Fase 3 de mejoras: cronograma */
+.pill.t-programada { background: var(--baja-suave); color: var(--baja); }
+.pill.t-en_ejecucion { background: var(--acento); color: var(--sobre-acento); }
+.pill.t-terminada { background: var(--bien-suave); color: var(--bien); }
+.pill.t-verificada { background: var(--bien); color: #fff; }
+.pill.t-vencida { background: var(--alta); color: #fff; }
+.pill.t-cancelada { background: var(--casilla); color: var(--tinta-3); text-decoration: line-through; }
+.gantt-envoltura { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.gantt { border-collapse: separate; border-spacing: 0; width: 100%; min-width: 860px; font-size: .82rem; }
+.gantt th, .gantt td { border-bottom: 1px solid var(--linea); border-right: 1px solid var(--linea); padding: .35rem .3rem; vertical-align: middle; }
+.gantt th { background: var(--panel-2); font-size: .74rem; color: var(--tinta-2); text-align: center; position: sticky; top: 0; z-index: 1; }
+.gantt .col-plan { position: sticky; left: 0; background: var(--panel); z-index: 2; min-width: 190px; max-width: 240px; text-align: left; box-shadow: 1px 0 0 var(--linea); }
+.gantt th.col-plan { background: var(--panel-2); z-index: 3; }
+.gantt .col-plan strong { display: block; line-height: 1.2; }
+.gantt .col-plan small { color: var(--tinta-3); font-size: .72rem; display: block; }
+.gantt td.mes { text-align: center; min-width: 52px; }
+.gantt td.mes.actual, .gantt th.actual { background: color-mix(in srgb, var(--acento) 7%, var(--panel)); }
+.gantt.semanas td.mes { min-width: 18px; padding: .3rem 0; }
+.marca-tarea { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 22px; padding: 0 .3rem; margin: 1px; border-radius: 6px; font-weight: 700; font-size: .74rem; border: 0; cursor: pointer; text-decoration: none; }
+.marca-tarea.t-programada { background: var(--baja-suave); color: var(--baja); }
+.marca-tarea.t-en_ejecucion { background: var(--acento); color: var(--sobre-acento); }
+.marca-tarea.t-terminada { background: var(--bien-suave); color: var(--bien); box-shadow: inset 0 0 0 1px var(--bien); }
+.marca-tarea.t-verificada { background: var(--bien); color: #fff; }
+.marca-tarea.t-vencida { background: var(--alta); color: #fff; }
+.gantt.semanas .marca-tarea { min-width: 14px; width: 14px; height: 14px; padding: 0; font-size: 0; border-radius: 3px; }
+.leyenda { display: flex; flex-wrap: wrap; gap: .4rem .9rem; font-size: .78rem; color: var(--tinta-2); }
+.leyenda span { display: inline-flex; align-items: center; gap: .35rem; }
+.leyenda i { width: 14px; height: 14px; border-radius: 4px; display: inline-block; }
+.avance { height: 8px; border-radius: 99px; background: var(--casilla); overflow: hidden; }
+.avance > span { display: block; height: 100%; background: var(--bien); border-radius: 99px; }
+.avance.grande { height: 12px; }
+.tarea-fila { display: grid; grid-template-columns: 64px 1fr auto; gap: .75rem; align-items: center; padding: .7rem .9rem; border-bottom: 1px solid var(--linea); text-decoration: none; color: inherit; }
+.tarea-fila:last-child { border-bottom: 0; }
+.tarea-fila:hover { background: var(--panel-2); }
+.tarea-fila .dia { text-align: center; line-height: 1.05; }
+.tarea-fila .dia strong { font-family: var(--fuente-titulo); font-size: 1.4rem; display: block; }
+.tarea-fila .dia small { font-size: .7rem; color: var(--tinta-3); text-transform: uppercase; }
+.calendario { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-top: 1px solid var(--linea); border-left: 1px solid var(--linea); }
+.calendario > div { border-right: 1px solid var(--linea); border-bottom: 1px solid var(--linea); min-height: 86px; padding: .3rem; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.calendario .cab { min-height: 0; text-align: center; font-weight: 700; font-size: .74rem; color: var(--tinta-3); background: var(--panel-2); }
+.calendario .fuera-mes { background: var(--panel-2); color: var(--tinta-3); }
+.calendario .hoy .num { background: var(--acento); color: var(--sobre-acento); border-radius: 99px; padding: 0 .35rem; }
+.calendario .num { font-size: .78rem; font-weight: 700; align-self: flex-start; }
+.calendario a { font-size: .7rem; border-radius: 4px; padding: 1px 4px; text-decoration: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; display: block; }
+@media (max-width: 759px) { .calendario > div { min-height: 58px; } .calendario a { font-size: 0; height: 7px; padding: 0; } }
+.activo-tarea { display: grid; grid-template-columns: 34px 1fr auto; gap: .6rem; align-items: center; padding: .65rem .8rem; border-bottom: 1px solid var(--linea); cursor: pointer; background: none; border-left: 0; border-right: 0; border-top: 0; width: 100%; text-align: left; font: inherit; color: inherit; }
+.activo-tarea:hover { background: var(--panel-2); }
+.activo-tarea .marca { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; border: 2px solid var(--linea-fuerte); color: var(--tinta-3); }
+.activo-tarea .marca.realizado { background: var(--bien); border-color: var(--bien); color: #fff; }
+.activo-tarea .marca.observacion { background: var(--media-suave); border-color: var(--media); color: var(--media); }
+.activo-tarea .marca.no_realizado { background: var(--alta-suave); border-color: var(--alta); color: var(--alta); }
+.activo-tarea .marca.cola { border-style: dashed; border-color: var(--media); color: var(--media); }
+.grupo-ubicacion { padding: .45rem .8rem; background: var(--panel-2); font-size: .78rem; font-weight: 700; color: var(--tinta-2); border-bottom: 1px solid var(--linea); position: sticky; top: 0; }
+.actividad { display: grid; grid-template-columns: 1fr auto; gap: .5rem; align-items: center; padding: .45rem 0; border-bottom: 1px dashed var(--linea); }
+.actividad .segmentado button { min-height: 34px; padding: 0 .65rem; }
+.proximas-tareas { display: flex; gap: .6rem; overflow-x: auto; padding-bottom: .2rem; }
+.proxima-tarea { flex: none; width: 250px; background: var(--panel); border: 1px solid var(--linea); border-radius: var(--r); padding: .7rem .8rem; text-decoration: none; color: inherit; display: flex; flex-direction: column; gap: .35rem; box-shadow: var(--sombra); }
+.proxima-tarea.vencida { border-color: var(--alta); }

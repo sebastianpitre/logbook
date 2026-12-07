@@ -14,7 +14,7 @@ import { NOMBRE_DOCUMENTO } from '@logica/activos.js';
 import { formatoFecha, hoyBogota } from '@logica/fechas.js';
 import { plural } from '@logica/texto.js';
 
-const ICONO_HISTORIAL = { creado: 'mas', codigo: 'etiqueta', editado: 'editar', traslado: 'traslado', estado: 'bandera', baja: 'anular', mantenimiento: 'herramienta', documento: 'documento', dano: 'alerta', cronograma: 'calendario' };
+const ICONO_HISTORIAL = { cronograma: 'gantt', creado: 'mas', codigo: 'etiqueta', editado: 'editar', traslado: 'traslado', estado: 'bandera', baja: 'anular', mantenimiento: 'herramienta', documento: 'documento', dano: 'alerta' };
 
 export default function Activo() {
   const { id, codigo } = useParams();
@@ -59,6 +59,10 @@ export default function Activo() {
           </div>
         </section>
 
+        {a.tareasEnCurso?.length > 0 && a.acciones.operar && (
+          <div className="banda info" style={{ flexWrap: 'wrap' }}><Icon n="gantt" /><span className="crece">Está en {a.tareasEnCurso.length === 1 ? 'una tarea programada' : 'tareas programadas'} sin marcar:</span>
+            {a.tareasEnCurso.map((t) => <Link key={t.id} className="btn btn-chico btn-primario" to={`/cronograma/tarea/${t.id}?activo=${a.id}`}>Marcar en {t.nombre.split(' – ').slice(0, 2).join(' – ')}</Link>)}</div>
+        )}
         <div className="acciones-grandes">
           {a.acciones.reportar && <button className="btn btn-grande" style={{ background: 'var(--alta)', borderColor: 'var(--alta)', color: '#fff' }} onClick={reportar}><Icon n="camara" />Reportar daño</button>}
           {a.acciones.operar && <button className="btn btn-grande btn-primario" onClick={() => setDialogo('mantenimiento')}><Icon n="herramienta" />Mantenimiento</button>}
@@ -144,8 +148,9 @@ export default function Activo() {
                   {a.historial.map((h) => (
                     <li key={h.id} className={h.tipo === 'baja' ? 'malo' : h.tipo === 'mantenimiento' ? 'bueno' : ''}>
                       <span className="icono-evento"><Icon n={ICONO_HISTORIAL[h.tipo] || 'info'} t={14} /></span>
-                      <div className="que">{h.tipo === 'mantenimiento' ? `Mantenimiento ${h.datos?.tipo || ''}` : h.descripcion}</div>
+                      <div className="que">{h.tipo === 'mantenimiento' ? `Mantenimiento ${h.datos?.tipo || ''}` : h.tipo === 'cronograma' ? <Link to={`/cronograma/tarea/${h.datos.tareaId}`}>{h.descripcion}</Link> : h.descripcion}</div>
                       <div className="cuando">{h.tipo === 'mantenimiento' && h.datos?.fecha ? formatoFecha(h.datos.fecha) : fechaHora(h.creado)} · {h.usuario || 'Sistema'}</div>
+                      {h.tipo === 'cronograma' && <div className="texto">{{ realizado: 'Realizado', observacion: 'Realizado con observación', no_realizado: 'No realizado' }[h.datos.resultado]}{h.datos.motivo ? `: ${h.datos.motivo}` : ''}{h.datos.observaciones ? ` · ${h.datos.observaciones}` : ''}{h.costo ? ` · ${pesos(h.costo)}` : ''}</div>}
                       {h.tipo === 'mantenimiento' && <div className="texto">{h.descripcion}{h.datos?.materiales ? ` · Materiales: ${h.datos.materiales}` : ''}{h.datos?.ejecutor ? ` · Ejecutó: ${h.datos.ejecutor}` : ''}{h.costo ? ` · ${pesos(h.costo)}` : ''}</div>}
                     </li>
                   ))}

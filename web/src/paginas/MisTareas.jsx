@@ -1,6 +1,7 @@
 // Mis tareas (operador y jefe): lo suyo con acciones de un toque, lo disponible para tomar y lo que espera verificación.
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
+import { TareasProximas } from '../ui/cronograma.jsx';
 import { useApp, useEvento } from '../estado.jsx';
 import { Cabecera } from '../Marco.jsx';
 import { Cargando, TarjetaReporte, Vacio } from '../ui/componentes.jsx';
@@ -21,6 +22,7 @@ export default function MisTareas() {
     <>
       <Cabecera titulo="Mis tareas" sub={d ? `${d.mias.length} en curso · ${d.disponibles.length} sin asignar` : ' '} />
       <div className="contenido">
+        <TareasProximas unidad={null} />
         {error && <div className="banda peligro">{error}</div>}
         {!d ? <Cargando /> : (
           <>

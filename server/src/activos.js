@@ -30,7 +30,8 @@ select e.*, u.sigla as unidad_sigla, u.nombre as unidad_nombre, ub.nombre as ubi
        (select count(*) from reportes r where r.equipo_id = e.id and r.estado in ${PEND})::int as abiertos,
        (select coalesce(sum(r.costo_contratista), 0) + coalesce((select sum(m.cantidad * m.valor_unitario) from materiales m join reportes r2 on r2.id = m.reporte_id
           where r2.equipo_id = e.id and r2.estado <> 'anulado'), 0) from reportes r where r.equipo_id = e.id and r.estado <> 'anulado') as costo_danos,
-       (select coalesce(sum(h.costo), 0) from activo_historial h where h.equipo_id = e.id) as costo_mantenimientos,
+       (select coalesce(sum(h.costo), 0) from activo_historial h where h.equipo_id = e.id)
+         + (select coalesce(sum(x.costo), 0) from tarea_activos x where x.equipo_id = e.id) as costo_mantenimientos,
        (select d.id from activo_documentos d where d.equipo_id = e.id and d.activo and d.tipo = 'foto' and d.mime = 'image/jpeg' order by d.id limit 1) as foto_id
   from equipos e
   join unidades u on u.id = e.unidad_id
@@ -239,20 +240,42 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
       reactivar: u.rol === 'gerencia' && r.estado === 'dado_de_baja',
     };
     if (basico) return { ...mapActivo(r, { basico: true }), reportes: reportes.filter((x) => PENDIENTES.includes(x.estado) || x.estado === 'terminado'), acciones, basico: true };
-    const [hist, docs, prevs] = await Promise.all([
+    const hoy = hoyBogota();
+    const [hist, docs, prevs, crono, proximas] = await Promise.all([
       db.query(`select h.*, us.nombre as usuario from activo_historial h left join usuarios us on us.id = h.usuario_id where h.equipo_id = $1 order by h.creado desc, h.id desc`, [r.id]),
       db.query(`select d.id, d.tipo, d.nombre, d.mime, d.bytes, d.creado, us.nombre as usuario from activo_documentos d left join usuarios us on us.id = d.subido_por
         where d.equipo_id = $1 and d.activo order by d.tipo, d.id`, [r.id]),
       db.query(`select p.id, p.titulo, p.proxima, p.cada, p.unidad_tiempo, p.activo from preventivos p where p.equipo_id = $1 and p.activo order by p.proxima`, [r.id]),
+      db.query(`select x.*, t.nombre as tarea, t.codigo as tarea_codigo, t.id as tarea_id, us.nombre as usuario, pl.codigo as formato
+        from tarea_activos x join tareas_programadas t on t.id = x.tarea_id join planes p on p.id = t.plan_id left join plantillas pl on pl.id = p.plantilla_id
+        left join usuarios us on us.id = x.usuario_id where x.equipo_id = $1 order by x.registrado_en desc`, [r.id]),
+      // Tareas del cronograma que incluyen este activo (próximas o en curso)
+      db.query(`select t.id, t.nombre, t.fecha, t.estado, p.dias_aviso from tareas_programadas t join planes p on p.id = t.plan_id
+        where t.unidad_id = $1 and t.estado in ('programada', 'en_ejecucion') and p.activo
+          and (case when t.activos is not null then $2 = any(t.activos) when p.alcance = 'seleccion' then $2 = any(p.activos) else p.clase_id = $3 end)
+          and not exists (select 1 from tarea_activos x where x.tarea_id = t.id and x.equipo_id = $2)
+        order by t.fecha limit 5`, [r.unidad_id, r.id, r.clase_id]),
     ]);
-    const historial = hist.rows.map((h) => ({ id: h.id, tipo: h.tipo, descripcion: h.descripcion, datos: h.datos, costo: Number(h.costo), creado: h.creado,
-      usuario: h.nombre_actor ? (h.usuario ? `${h.nombre_actor} (${h.usuario})` : h.nombre_actor) : h.usuario }));
+    const historial = [
+      ...hist.rows.map((h) => ({ id: h.id, tipo: h.tipo, descripcion: h.descripcion, datos: h.datos, costo: Number(h.costo), creado: h.creado,
+        usuario: h.nombre_actor ? (h.usuario ? `${h.nombre_actor} (${h.usuario})` : h.nombre_actor) : h.usuario })),
+      // Mantenimientos del cronograma: quedan en la hoja de vida de cada activo atendido
+      ...crono.rows.map((x) => ({ id: `t${x.id}`, tipo: 'cronograma', descripcion: x.tarea, costo: Number(x.costo), creado: x.registrado_en,
+        datos: { tareaId: x.tarea_id, codigo: x.tarea_codigo, resultado: x.resultado, motivo: x.motivo, observaciones: x.observaciones, reporteId: x.reporte_id, formato: x.formato },
+        usuario: x.nombre_actor ? `${x.nombre_actor} (${x.usuario})` : x.usuario })),
+    ].sort((a, b) => new Date(b.creado) - new Date(a.creado));
     const indicadores = indicadoresActivo({
-      reportes, mantenimientos: historial.filter((h) => h.tipo === 'mantenimiento'), valor: r.valor,
+      reportes, mantenimientos: historial.filter((h) => h.tipo === 'mantenimiento' || h.tipo === 'cronograma'), valor: r.valor,
       estados: historial.filter((h) => h.tipo === 'estado' || h.tipo === 'baja').map((h) => ({ creado: h.creado, a: h.datos?.a || (h.tipo === 'baja' ? 'dado_de_baja' : null) })),
     });
-    const proximo = prevs.rows[0] ? { tipo: 'preventivo', id: prevs.rows[0].id, titulo: prevs.rows[0].titulo, fecha: prevs.rows[0].proxima } : null;
-    return { ...mapActivo(r), reportes, historial, documentos: docs.rows, preventivos: prevs.rows, indicadores, proximo, acciones, basico: false };
+    const candidatos = [
+      ...prevs.rows.map((p) => ({ tipo: 'preventivo', id: p.id, titulo: p.titulo, fecha: p.proxima })),
+      ...proximas.rows.filter((t) => t.fecha >= hoy || t.estado === 'en_ejecucion').map((t) => ({ tipo: 'cronograma', id: t.id, titulo: t.nombre, fecha: t.fecha })),
+    ].sort((a, b) => (a.fecha < b.fecha ? -1 : 1));
+    const proximo = candidatos[0] || null;
+    // Para marcarlo desde el QR: tareas ya visibles en el tablero que lo incluyen y aún no lo tienen marcado
+    const tareasEnCurso = proximas.rows.filter((t) => t.estado === 'en_ejecucion' || sumarDias(t.fecha, -t.dias_aviso) <= hoy).map((t) => ({ id: t.id, nombre: t.nombre, fecha: t.fecha }));
+    return { ...mapActivo(r), reportes, historial, documentos: docs.rows, preventivos: prevs.rows, indicadores, proximo, tareasEnCurso, acciones, basico: false };
   });
 
   // ---------- Crear y editar

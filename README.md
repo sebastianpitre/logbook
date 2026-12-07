@@ -29,6 +29,8 @@ Después, para actualizar: `cd ~/logbook && sudo ./logbook.sh actualizar`.
 | **Avisos** | Campanita con las mismas notificaciones del push (en iPhone el push solo llega con la app agregada a la pantalla de inicio; la Ayuda lo explica). |
 | **Informes** | Abiertos, vencidos, cerrados del mes, tiempo de solución y % de cumplimiento; reportados vs. cerrados por día, semana o mes; tiempos de respuesta, solución y total (promedio y mediana); cumplimiento por prioridad; antigüedad; retrabajo; habitaciones fuera de servicio y horas bloqueadas; top 10 de ubicaciones y categorías; desempeño por operador; costos. Filtros por fechas, unidad, categoría, prioridad y operador. Exporta a **Excel** y **PDF** (página de impresión preparada). |
 | **Códigos QR** | Una hoja imprimible con el QR de cada habitación y área. Al escanearlo se abre «Reportar daño» con la ubicación ya elegida (si no hay sesión, pide ingresar y vuelve al formulario). |
+| **Cronograma** | Cronograma anual de mantenimientos por unidad. Cada **plan** (aires trimestral, tanques semestral, extintores anual…) define el tipo de activo (todos o una selección), la frecuencia (diaria, semanal, mensual, bimestral, trimestral, semestral, anual, cada N días o fechas a mano), la duración, el responsable (interno o proveedor externo), el formato, las actividades, las mediciones, los materiales y el costo estimado. Al guardarlo se generan todas las fechas del año (y del siguiente desde noviembre). Vistas: anual tipo Gantt (12 meses o 52 semanas), lista por fechas con días que faltan y avance, y calendario mensual; filtros por tipo de activo, responsable, estado y fechas; % de cumplimiento del año. Mover una fecha puntual (queda en Auditoría con el motivo), copiar los planes a otra unidad y generar el año siguiente. Exporta a **Excel** (cuadro anual P/E y detalle de cada tarea) y **PDF horizontal** con encabezado controlado y firmas de quien elabora y aprueba; también consolidado (una hoja o página por motel). |
+| **Ejecución activo por activo** | La tarea aparece en el tablero X días antes (con aviso al responsable). El técnico ve la barra de avance (18 de 24), los activos agrupados por habitación, busca o escanea el QR, y en cada uno marca actividades (Sí / No / No aplica), mediciones, resultado (realizado, con observación o no realizado con motivo), fotos de antes y después, materiales y observaciones; desde ahí puede crear un pendiente ya ligado al activo y a la tarea. Se hace en varios días y funciona sin señal. Al terminar, los no realizados pasan solos a una tarea de reprogramación; jefe o gerencia verifican. Si el responsable es externo, se adjunta su informe o certificado. Todo queda en la hoja de vida de cada activo. |
 | **Preventivo** | Tareas que se repiten (filtros de aires cada mes, jacuzzis, motobombas, calentadores, extintores): el sistema crea el pendiente en la fecha, asignado si tiene responsable. |
 | **Activos** | Equipos, mobiliario e instalaciones de cada motel (aires, TV, motobombas, extintores, colchones, muebles, tanques…). Cada uno con código interno automático (ALD-AA-0012), estado (operativo, en reparación, fuera de servicio, dado de baja), datos técnicos, campos propios de su clase, compra y garantía (con aviso 30 días antes de que venza), documentos (fotos, placa, factura, manual, certificados en foto o PDF), historial automático (daños, mantenimientos, traslados, cambios de estado) e indicadores (fallas, tiempo sin operar, costo frente al valor de compra, próximo mantenimiento). Avisa cuando faltan datos importantes. En el computador se ve en tabla. |
 | **QR por activo** | Cada activo tiene su QR (`/activo/ALD-AA-0012`) que abre su hoja de vida según el rol: mantenimiento registra mantenimientos, traslados y documentos; recepción y administración ven los datos básicos y reportan un daño ya ligado al activo; sin sesión pide ingresar. PDF de etiquetas en hoja carta (5 × 3 cm u otro tamaño) por unidad, ubicación o clase. |
@@ -107,7 +109,7 @@ El documento «Logbook – Requerimientos de mejora para el programador» se ent
 |---|---|---|
 | 1 | Usuarios sin cédula y cuentas compartidas, correcciones de lógica (secciones 1 y 6) | Hecha |
 | 2 | Activos con hoja de vida ampliada, carga masiva por Excel y etiquetas QR (sección 5) | Hecha |
-| 3 | Cronograma anual, ejecución activo por activo, exportación a Excel y PDF (secciones 2 y 3) | Pendiente |
+| 3 | Cronograma anual, ejecución activo por activo, exportación a Excel y PDF (secciones 2 y 3) | Hecha |
 | 4 | Formatos PDF para entes de control y mejoras adicionales (secciones 4 y 7) | Pendiente |
 
 Decisiones de la fase 1:
@@ -132,6 +134,19 @@ Decisiones de la fase 2:
 37. **Quién ve qué**: gerencia, jefe y operadores ven la hoja completa; administración y recepción, los datos básicos (sin valores ni documentos, salvo las fotos). Crean y editan activos gerencia y el jefe; trasladan, cambian el estado, suben documentos y registran mantenimientos también los operadores; dan de baja gerencia y el jefe; reactivar uno dado de baja solo gerencia, con motivo.
 38. **Etiquetas en PDF del servidor**: se generan con pdfkit (la misma base servirá para el cronograma y los formatos de la fase 4), en carta, con líneas de corte. Hay que imprimir al 100 %. El QR lleva la dirección pública (`URL_PUBLICA` en el `.env`, o la del navegador si no está).
 39. **Series**: no se repiten (sin importar mayúsculas). Al importar, una serie que ya existe se omite con aviso en vez de detener todo.
+
+Decisiones de la fase 3:
+
+40. **Cronograma y Preventivo conviven**: el cronograma es para mantenimientos con muchos activos y formato (aires, tanques, extintores); «Preventivo» sigue sirviendo para tareas sueltas que crean un pendiente normal (limpiar la campana de la cocina). Ninguno borra al otro.
+41. **Fechas del año**: se cuentan siempre desde la «primera fecha» del plan (un trimestral del 15 de febrero da 15 de feb, may, ago y nov). Un plan nuevo no crea tareas atrasadas de fechas que ya pasaron. Desde el 1 de noviembre se genera solo el año siguiente; también hay un botón para hacerlo.
+42. **Cambiar un plan** vuelve a calcular solo las fechas futuras que nadie ha empezado ni movido; las movidas a mano, las empezadas y las pasadas se respetan. Desactivar un plan cancela sus fechas futuras sin tocar; nada se borra.
+43. **Activos de cada tarea**: se fijan cuando la tarea aparece en el tablero o cuando alguien la empieza; los activos que se compren después entran en las tareas siguientes. Los dados de baja no entran.
+44. **Vencida**: una tarea sin terminar después de su fecha más la duración (fecha límite). **Cumplimiento** = terminadas a tiempo / tareas cuya fecha límite ya pasó (las terminadas antes de tiempo también cuentan como cumplidas).
+45. **Quién**: ven el cronograma gerencia, jefe, operadores y administración (sus unidades); crean planes, mueven fechas, verifican y reabren gerencia y el jefe (el documento nombra a gerencia para mover fechas; se habilitó también al jefe porque es quien programa); marcan activos y terminan los operadores (el responsable o cualquiera si no hay uno asignado).
+46. **Reprogramación**: al terminar, los activos «No realizado» forman una tarea nueva del mismo plan para el día siguiente (o la fecha que se elija al terminar), con el código propio y el enlace a la original.
+47. **Sin señal**: lo que se marca se guarda en el celular (con sus fotos) en la misma cola de los reportes y se envía solo al volver la señal. Para abrir la tarea sin señal hay que haberla abierto antes con señal (queda guardada en el celular).
+48. **Escanear QR** dentro de la tarea usa la cámara con el lector del navegador (Chrome en Android); donde no exista, se busca por código o habitación.
+49. **Empresa**: razón social, NIT, logo y dirección de cada motel se configuran en Configuración → Empresa y van en el encabezado de los PDF. La versión del cronograma sube sola con cada cambio de planes o fechas.
 
 ## Desarrollo
 
@@ -179,7 +194,9 @@ server/src/
   informes.js   indicadores de gestión (los calcula logic/indicadores.js)
   extras.js     mantenimiento preventivo y lista de chequeo
   activos.js    hoja de vida de activos, clases, documentos, importación y etiquetas
-  pdf.js        PDF del servidor (pdfkit): QR, logo, etiquetas y formatos
+  pdf.js        PDF del servidor (pdfkit): QR, logo, etiquetas, cronograma y formatos
+  cronograma.js planes, tareas programadas, ejecución por activo, reprogramación y PDF
+  empresa.js    datos de la empresa para los encabezados (razón social, NIT, logo)
   auditoria.js  bitácora de ingresos y cambios
   tareas.js     tareas programadas cada minuto
   demo.js       datos de prueba ficticios

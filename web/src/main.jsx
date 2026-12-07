@@ -27,6 +27,8 @@ const Preventivo = lazy(() => import('./paginas/Preventivo.jsx'));
 const Activos = lazy(() => import('./paginas/Activos.jsx'));
 const Activo = lazy(() => import('./paginas/Activo.jsx'));
 const Chequeo = lazy(() => import('./paginas/Chequeo.jsx'));
+const Cronograma = lazy(() => import('./paginas/Cronograma.jsx'));
+const Tarea = lazy(() => import('./paginas/Tarea.jsx'));
 
 document.documentElement.dataset.tema = temaInicial();
 registrarServicio();
@@ -71,6 +73,8 @@ function App() {
           <Route path="equipos" element={<Navigate to="/activos" replace />} />
           <Route path="equipos/:id" element={<RedirigirEquipo />} />
           <Route path="chequeo" element={<Chequeo />} />
+          <Route path="cronograma" element={<Cronograma />} />
+          <Route path="cronograma/tarea/:id" element={<Tarea />} />
           <Route path="configuracion/:seccion?" element={<Configuracion />} />
           <Route path="ayuda" element={<Ayuda />} />
           <Route path="*" element={<Navigate to="/" replace />} />

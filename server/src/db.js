@@ -319,6 +319,121 @@ create table if not exists activo_documentos (
 );
 create index if not exists activo_documentos_equipo on activo_documentos(equipo_id);
 
+-- Cronograma anual: plantillas de formato, planes que se repiten, tareas programadas y lo hecho en cada activo
+create table if not exists plantillas (
+  id serial primary key,
+  nombre text not null,
+  codigo text not null,
+  version text not null default '01',
+  fecha_version date not null default current_date,
+  clase_id int references clases_activo(id),
+  actividades jsonb not null default '[]',
+  mediciones jsonb not null default '[]',
+  campos jsonb not null default '[]',
+  fotos text not null default 'opcionales',
+  requiere_certificado boolean not null default false,
+  referencia text,
+  activa boolean not null default true,
+  orden int not null default 0
+);
+
+create table if not exists planes (
+  id serial primary key,
+  unidad_id int not null references unidades(id),
+  nombre text not null,
+  clase_id int references clases_activo(id),
+  alcance text not null default 'todos',
+  activos int[] not null default '{}',
+  frecuencia text not null,
+  inicio date,
+  cada_dias int,
+  fechas_manual text[] not null default '{}',
+  duracion_dias int not null default 1,
+  responsable_tipo text not null default 'interno',
+  responsable_id int references usuarios(id),
+  proveedor_id int references proveedores(id),
+  plantilla_id int references plantillas(id),
+  actividades jsonb not null default '[]',
+  mediciones jsonb not null default '[]',
+  campos jsonb not null default '[]',
+  fotos text not null default 'opcionales',
+  materiales text,
+  costo_estimado numeric not null default 0,
+  dias_aviso int not null default 7,
+  activo boolean not null default true,
+  creado timestamptz not null default now(),
+  actualizado timestamptz not null default now()
+);
+create index if not exists planes_unidad on planes(unidad_id);
+
+create table if not exists cronogramas (
+  unidad_id int not null references unidades(id),
+  anio int not null,
+  version int not null default 1,
+  actualizado timestamptz not null default now(),
+  primary key (unidad_id, anio)
+);
+
+create table if not exists tareas_programadas (
+  id serial primary key,
+  plan_id int not null references planes(id),
+  unidad_id int not null references unidades(id),
+  codigo text,
+  nombre text not null,
+  fecha date not null,
+  fecha_original date not null,
+  motivo_cambio text,
+  estado text not null default 'programada',
+  activos int[],
+  reprogramacion_de int references tareas_programadas(id),
+  iniciada_en timestamptz,
+  terminada_en timestamptz,
+  terminada_por int references usuarios(id),
+  verificada_en timestamptz,
+  verificada_por int references usuarios(id),
+  nota text,
+  aviso_en timestamptz,
+  aviso_vencida_en timestamptz,
+  creado timestamptz not null default now(),
+  actualizado timestamptz not null default now()
+);
+create unique index if not exists tareas_plan_fecha on tareas_programadas(plan_id, fecha_original) where reprogramacion_de is null;
+create index if not exists tareas_unidad_fecha on tareas_programadas(unidad_id, fecha);
+
+create table if not exists tarea_activos (
+  id serial primary key,
+  tarea_id int not null references tareas_programadas(id),
+  equipo_id int not null references equipos(id),
+  resultado text not null,
+  motivo text,
+  actividades jsonb not null default '{}',
+  mediciones jsonb not null default '{}',
+  datos jsonb not null default '{}',
+  materiales jsonb not null default '[]',
+  costo numeric not null default 0,
+  observaciones text,
+  estado_final text,
+  reporte_id int references reportes(id),
+  usuario_id int references usuarios(id),
+  nombre_actor text,
+  registrado_en timestamptz not null default now(),
+  capturado_en timestamptz,
+  unique (tarea_id, equipo_id)
+);
+create index if not exists tarea_activos_equipo on tarea_activos(equipo_id);
+
+create table if not exists tarea_documentos (
+  id serial primary key,
+  tarea_id int not null references tareas_programadas(id),
+  nombre text,
+  archivo text not null,
+  mime text not null,
+  bytes int not null default 0,
+  activo boolean not null default true,
+  subido_por int references usuarios(id),
+  creado timestamptz not null default now()
+);
+
 create table if not exists ajustes (
   clave text primary key,
   valor jsonb not null
@@ -400,6 +515,11 @@ alter table equipos add column if not exists baja_en timestamptz;
 alter table equipos add column if not exists aviso_garantia_en timestamptz;
 alter table equipos add column if not exists actualizado timestamptz not null default now();
 update equipos set estado = 'dado_de_baja' where not activo and estado <> 'dado_de_baja';
+-- Fase 3: fotos de antes y después de cada activo dentro de una tarea programada
+alter table reporte_fotos add column if not exists tarea_activo_id int references tarea_activos(id);
+alter table reportes add column if not exists tarea_programada_id int references tareas_programadas(id);
+alter table reportes drop constraint if exists reportes_origen_check;
+alter table reportes add constraint reportes_origen_check check (origen in ('manual','preventivo','chequeo','cronograma'));
 `;
 
 export async function migrar(db) {

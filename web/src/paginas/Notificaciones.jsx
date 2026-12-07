@@ -24,6 +24,7 @@ export default function Notificaciones() {
   const abrir = async (n) => {
     if (!n.leida) api.post('/api/notificaciones/leer', { ids: [n.id] }).then(cargar).catch(() => {});
     if (n.reporteId) nav(`/pendiente/${n.reporteId}`);
+    else if (n.enlace?.startsWith('/')) nav(n.enlace);
   };
   const leerTodas = async () => { await api.post('/api/notificaciones/leer', {}); cargar(); };
   const activar = async () => {

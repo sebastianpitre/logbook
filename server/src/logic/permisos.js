@@ -28,6 +28,13 @@ export const P = {
   operarActivos: (rol) => ['gerencia', 'jefe', 'operador'].includes(rol),
   bajaActivos: (rol) => ['gerencia', 'jefe'].includes(rol),
   clasesActivo: (rol) => rol === 'gerencia',
+  /** Cronograma anual: lo ven gerencia, jefe, operadores y administración (cada uno sus unidades). */
+  cronograma: (rol) => ['gerencia', 'jefe', 'operador', 'admin'].includes(rol),
+  planes: (rol) => ['gerencia', 'jefe'].includes(rol),
+  plantillas: (rol) => rol === 'gerencia',
+  ejecutarTareas: (rol) => ['gerencia', 'jefe', 'operador'].includes(rol),
+  verificarTareas: (rol) => ['gerencia', 'jefe'].includes(rol),
+  moverTareas: (rol) => ['gerencia', 'jefe'].includes(rol),
   chequeo: () => true,
   editarChequeo: (rol) => ['gerencia', 'jefe'].includes(rol),
   materiales: (rol) => ['gerencia', 'jefe', 'operador'].includes(rol),

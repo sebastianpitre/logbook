@@ -14,6 +14,7 @@ const ENLACES = [
   { a: '/fuera-de-servicio', n: 'bloqueo', t: 'Fuera de servicio' },
   { a: '/informes', n: 'informes', t: 'Informes', permiso: 'informes' },
   { a: '/chequeo', n: 'lista', t: 'Lista de chequeo', permiso: 'chequeo' },
+  { a: '/cronograma', n: 'gantt', t: 'Cronograma', permiso: 'cronograma' },
   { a: '/preventivo', n: 'repetir', t: 'Preventivo', permiso: 'preventivo' },
   { a: '/activos', n: 'activo', t: 'Activos', permiso: 'activos' },
   { a: '/qr', n: 'qr', t: 'Códigos QR', permiso: 'qr' },
@@ -191,7 +192,7 @@ function ColaSinSenal() {
   const [ver, setVer] = useState(false);
   useEffect(() => {
     const leer = () => listarCola().then(setCola);
-    const enviado = (e) => { avisar(`Se envió el reporte guardado sin señal: ${e.detail.codigo}.`); leer(); };
+    const enviado = (e) => { avisar(e.detail.cronograma ? `Se envió lo guardado sin señal: ${e.detail.codigo}.` : `Se envió el reporte guardado sin señal: ${e.detail.codigo}.`); leer(); };
     leer();
     window.addEventListener('logbook:cola', leer);
     window.addEventListener('logbook:cola-enviado', enviado);
@@ -203,7 +204,7 @@ function ColaSinSenal() {
   return (
     <div className="banda alerta" style={{ borderRadius: 0, flexWrap: 'wrap' }} role="status">
       <Icon n="nube" />
-      <span className="crece">{cola.length} reporte{cola.length > 1 ? 's' : ''} guardado{cola.length > 1 ? 's' : ''} en el celular{conError.length ? `, ${conError.length} con problema` : cola.length > 1 ? ': se enviarán solos al volver la señal' : ': se enviará solo al volver la señal'}.</span>
+      <span className="crece">{cola.length} {cola.length > 1 ? 'registros guardados' : 'registro guardado'} en el celular{conError.length ? `, ${conError.length} con problema` : cola.length > 1 ? ': se enviarán solos al volver la señal' : ': se enviará solo al volver la señal'}.</span>
       {enLinea && <button className="btn btn-chico" onClick={() => enviarCola().then(() => listarCola().then(setCola))}>Enviar ahora</button>}
       <button className="btn btn-chico btn-fantasma" onClick={() => setVer(!ver)}>{ver ? 'Ocultar' : 'Ver'}</button>
       {ver && (

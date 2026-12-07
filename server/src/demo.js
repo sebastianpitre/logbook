@@ -12,7 +12,8 @@ import { crearReporte } from './reportes.js';
 import { AREAS_INICIALES, PENDIENTES } from './logic/constantes.js';
 import { hoyBogota, sumarDias } from './logic/fechas.js';
 import { sembrarChequeo } from './extras.js';
-import { prepararActivos, actualizarEstadoPorReportes } from './activos.js';
+import { prepararActivos, actualizarEstadoPorReportes, nuevoCodigo } from './activos.js';
+import { sembrarPlantillas, regenerarPlan } from './cronograma.js';
 
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
 const CLAVE_DEMO = 'Demo2026';
@@ -168,7 +169,7 @@ export async function cargarDemo({ databaseUrl, dirFotos, admin = {}, log = cons
   try {
     await migrar(db);
     await db.query(`truncate table chequeos, listas_chequeo, materiales, notificaciones, suscripciones_push, bloqueos, reporte_historial, reporte_fotos, comentarios,
-      reportes, preventivos, activo_historial, activo_documentos, consecutivos_activo, equipos, clases_activo, proveedores, auditoria, sesiones, usuario_unidades, usuarios, ubicaciones, unidades, categorias, prioridades, ajustes restart identity cascade`);
+      tarea_documentos, tarea_activos, tareas_programadas, cronogramas, planes, plantillas, reportes, preventivos, activo_historial, activo_documentos, consecutivos_activo, equipos, clases_activo, proveedores, auditoria, sesiones, usuario_unidades, usuarios, ubicaciones, unidades, categorias, prioridades, ajustes restart identity cascade`);
     fs.rmSync(path.join(dirFotos, 'demo'), { recursive: true, force: true });
     await sembrar(db, { warn: (m) => log.log(m) }, admin);
     await sembrarChequeo(db);
@@ -327,6 +328,89 @@ async function cargarExtrasDemo(db) {
   await prepararActivos(db);
   const { rows } = await db.query(`select distinct equipo_id from reportes where equipo_id is not null`);
   for (const r of rows) await actualizarEstadoPorReportes(db, r.equipo_id);
+  await cargarCronogramaDemo(db);
+}
+
+/**
+ * Cronograma de la demo: planes desde enero, con lo ya pasado ejecutado (a veces con observaciones o activos no
+ * realizados que se reprogramaron), uno vencido a medias y los próximos ya visibles en el tablero.
+ */
+async function cargarCronogramaDemo(db) {
+  const hoy = hoyBogota();
+  // Datos de empresa inventados para los encabezados de los PDF
+  const { rows: us } = await db.query('select id, sigla from unidades');
+  await db.query(`insert into ajustes (clave, valor) values ('empresa', $1) on conflict (clave) do update set valor = excluded.valor`, [JSON.stringify({
+    razonSocial: 'Moteles Demo S.A.S.', nombreCorto: 'Moteles Demo', nit: '900.000.000-0', direccion: 'Calle Ficticia 1 # 2-3', telefono: '300 000 0000',
+    unidades: Object.fromEntries(us.map((u, i) => [u.id, { direccion: `Avenida Inventada ${10 + i} # ${20 + i}-30` }])) })]);
+  const anio = hoy.slice(0, 4);
+  await sembrarPlantillas(db);
+  const { rows: pls } = await db.query('select id, codigo, actividades, mediciones from plantillas');
+  const pl = (cod) => pls.find((x) => x.codigo === cod);
+  const id = async (sql, v) => (await db.query(sql, v)).rows[0]?.id;
+  const op1 = await id(`select id from usuarios where usuario = 'oscar.tecnico'`), op3 = await id(`select id from usuarios where usuario = 'ramiro.tecnico'`);
+  const jefe = await id(`select id from usuarios where usuario = 'jefe.mantenimiento'`);
+  const clase = (s) => id('select id from clases_activo where sigla = $1', [s]);
+  const unidad = (s) => id('select id from unidades where sigla = $1', [s]);
+  const proveedor = (n) => id('select id from proveedores where nombre = $1', [n]);
+  const planes = [
+    { u: 'ALD', nombre: 'Aires acondicionados', clase: 'AA', frec: 'trimestral', inicio: `${anio}-02-15`, dur: 5, resp: op1, pl: 'FMT-MTO-AA-01', costo: 45000, materiales: 'Desengrasante, filtros' },
+    { u: 'ALD', nombre: 'Volteo de colchones', clase: 'CO', frec: 'trimestral', inicio: `${anio}-01-20`, dur: 3, resp: op1, pl: 'FMT-MTO-CO-01' },
+    { u: 'ALD', nombre: 'Motobomba principal', clase: 'MB', frec: 'mensual', inicio: `${anio}-01-08`, dur: 1, resp: op1, pl: 'FMT-MTO-MB-01', costo: 20000 },
+    { u: 'ALD', nombre: 'Extintores', clase: 'EX', frec: 'anual', inicio: `${anio}-03-01`, dur: 2, prov: 'Extintores Demo Ltda.', pl: 'FMT-MTO-EX-01', costo: 60000 },
+    { u: 'ALD', nombre: 'Lavado de tanques', clase: 'TA', frec: 'semestral', inicio: `${anio}-06-10`, dur: 1, prov: 'Tanques Limpios Demo', pl: 'FMT-MTO-TA-01', costo: 350000 },
+    { u: 'HOL', nombre: 'Motobomba principal', clase: 'MB', frec: 'mensual', inicio: `${anio}-01-12`, dur: 1, resp: op3, pl: 'FMT-MTO-MB-01', costo: 20000 },
+  ];
+  await tx(db, async (c) => {
+    for (const p of planes) {
+      const plantilla = pl(p.pl);
+      const { rows: [n] } = await c.query(`insert into planes (unidad_id, nombre, clase_id, frecuencia, inicio, duracion_dias, responsable_tipo, responsable_id, proveedor_id, plantilla_id,
+          actividades, mediciones, campos, materiales, costo_estimado, dias_aviso, creado)
+        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,(select campos from plantillas where id = $10),$13,$14,7,$15) returning id`,
+      [await unidad(p.u), p.nombre, await clase(p.clase), p.frec, p.inicio, p.dur, p.prov ? 'externo' : 'interno', p.resp || null, p.prov ? await proveedor(p.prov) : null,
+        plantilla.id, JSON.stringify(plantilla.actividades), JSON.stringify(plantilla.mediciones), p.materiales || null, p.costo || 0, `${anio}-01-02T08:00:00-05:00`]);
+      await regenerarPlan(c, n.id, hoy);
+    }
+    // Lo pasado: ejecutado activo por activo
+    const { rows: pasadas } = await c.query(`select t.*, p.actividades, p.mediciones, p.duracion_dias, p.costo_estimado, p.responsable_id, p.responsable_tipo, p.alcance, p.clase_id, p.activos as plan_activos
+      from tareas_programadas t join planes p on p.id = t.plan_id where t.fecha < $1 order by t.fecha`, [hoy]);
+    for (const t of pasadas) {
+      const { rows: acts } = await c.query(`select id from equipos where unidad_id = $1 and clase_id = $2 and estado <> 'dado_de_baja' order by id`, [t.unidad_id, t.clase_id]);
+      const ids = acts.map((a) => a.id);
+      const limite = sumarDias(t.fecha, t.duracion_dias - 1);
+      const vencidaAMedias = limite < hoy && sumarDias(hoy, -25) < t.fecha && ids.length > 4; // la última de aires: sin terminar
+      const quien = t.responsable_tipo === 'externo' ? jefe : t.responsable_id;
+      const hechos = vencidaAMedias ? ids.slice(0, Math.ceil(ids.length * 0.65)) : ids;
+      const noRealizado = !vencidaAMedias && ids.length > 4 && Number(t.fecha.slice(5, 7)) % 3 === 1 ? ids[ids.length - 1] : null;
+      for (const [k, e] of hechos.entries()) {
+        const resultado = e === noRealizado ? 'no_realizado' : k === 2 ? 'observacion' : 'realizado';
+        const dia = sumarDias(t.fecha, Math.min(t.duracion_dias - 1, Math.floor((k * t.duracion_dias) / hechos.length)));
+        const actividades = Object.fromEntries((t.actividades || []).map((a, j) => [a.clave, j === 4 && k % 2 ? 'na' : 'si']));
+        const mediciones = Object.fromEntries((t.mediciones || []).map((m) => [m.clave, { psi: 118 + (k % 5), amperaje: 5.2, voltaje: 221, temp_salida: 12, horas: 1200 + k * 10, temperatura: 38, volumen: 5000, concentracion: 2, contacto: 30 }[m.clave] ?? 1]));
+        await c.query(`insert into tarea_activos (tarea_id, equipo_id, resultado, motivo, actividades, mediciones, costo, observaciones, estado_final, usuario_id, registrado_en)
+          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        [t.id, e, resultado, resultado === 'no_realizado' ? 'Habitación ocupada' : null, JSON.stringify(resultado === 'no_realizado' ? {} : actividades), JSON.stringify(resultado === 'no_realizado' ? {} : mediciones),
+          resultado === 'no_realizado' ? 0 : Number(t.costo_estimado), resultado === 'observacion' ? 'Drenaje lento: se destapó' : null,
+          resultado === 'observacion' ? 'observacion' : resultado === 'realizado' ? 'operativo' : null, quien, `${dia}T${String(9 + (k % 8)).padStart(2, '0')}:30:00-05:00`]);
+      }
+      if (vencidaAMedias) {
+        await c.query(`update tareas_programadas set estado = 'en_ejecucion', activos = $2, iniciada_en = $3, aviso_en = $3 where id = $1`, [t.id, ids, `${t.fecha}T09:00:00-05:00`]);
+        continue;
+      }
+      const fin = `${limite}T16:00:00-05:00`;
+      await c.query(`update tareas_programadas set estado = 'verificada', activos = $2, iniciada_en = $3, terminada_en = $4, terminada_por = $5, verificada_en = $4, verificada_por = $6, aviso_en = $3
+        where id = $1`, [t.id, ids, `${t.fecha}T09:00:00-05:00`, fin, quien, jefe]);
+      if (noRealizado) {
+        const codigo = await nuevoCodigo(c, t.unidad_id, 'MP');
+        const f2 = sumarDias(limite, 2);
+        const { rows: [rp] } = await c.query(`insert into tareas_programadas (plan_id, unidad_id, codigo, nombre, fecha, fecha_original, activos, reprogramacion_de, motivo_cambio, estado,
+            iniciada_en, terminada_en, terminada_por, verificada_en, verificada_por) values ($1,$2,$3,$4,$5,$5,$6,$7,$8,'verificada',$9,$9,$10,$9,$11) returning id`,
+        [t.plan_id, t.unidad_id, codigo, `Reprogramación: ${t.nombre}`, f2, [noRealizado], t.id, `No realizados en ${t.codigo}`, `${f2}T11:00:00-05:00`, quien, jefe]);
+        await c.query(`insert into tarea_activos (tarea_id, equipo_id, resultado, actividades, mediciones, costo, estado_final, usuario_id, registrado_en)
+          select $1, $2, 'realizado', actividades, mediciones, $3, 'operativo', $4, $5 from tarea_activos where tarea_id = $6 and resultado = 'realizado' limit 1`,
+        [rp.id, noRealizado, Number(t.costo_estimado), quien, `${f2}T11:00:00-05:00`, t.id]);
+      }
+    }
+  });
 }
 
 const esPrincipal = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);

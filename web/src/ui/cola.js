@@ -1,4 +1,4 @@
-// Modo sin señal: los reportes (con sus fotos) se guardan en el celular (IndexedDB) y se envían solos
+// Modo sin señal: los reportes y lo marcado en las tareas del cronograma (con sus fotos) se guardan en el celular (IndexedDB) y se envían solos
 // cuando vuelve la conexión: al abrir la app, al recuperar la señal y cada 30 segundos mientras haya algo pendiente.
 import { api, esSinConexion } from '../api.js';
 
@@ -23,8 +23,12 @@ async function operar(modo, fn) {
 }
 const avisarCambio = () => window.dispatchEvent(new CustomEvent('logbook:cola'));
 
-export async function guardarEnCola({ datos, fotos, etiqueta }) {
-  await operar('readwrite', (s) => s.add({ datos, fotos, etiqueta, creado: Date.now(), intentos: 0, error: null }));
+/**
+ * Guarda en el celular. tipo 'reporte' (por defecto): un reporte de daño. tipo 'cronograma': lo hecho en un activo
+ * dentro de una tarea programada (`url` del PUT); sus fotos llevan `grupo` = antes | despues.
+ */
+export async function guardarEnCola({ datos, fotos, etiqueta, tipo = 'reporte', url = null }) {
+  await operar('readwrite', (s) => s.add({ tipo, url, datos, fotos, etiqueta, creado: Date.now(), intentos: 0, error: null }));
   avisarCambio();
 }
 export const listarCola = () => operar('readonly', (s) => s.getAll()).then((l) => l || []).catch(() => []);
@@ -46,7 +50,11 @@ export async function enviarCola() {
           if (!f.id) { const { id } = await api.foto(f); f.id = id; await actualizar(item); }
           ids.push(f.id);
         }
-        const r = await api.post('/api/reportes', { ...item.datos, fotos: ids });
+        let r;
+        if (item.tipo === 'cronograma') {
+          r = await api.put(item.url, { ...item.datos, fotosAntes: item.fotos.filter((f) => f.grupo === 'antes').map((f) => f.id), fotosDespues: item.fotos.filter((f) => f.grupo === 'despues').map((f) => f.id) });
+          r = { ...r, codigo: item.etiqueta, cronograma: true };
+        } else r = await api.post('/api/reportes', { ...item.datos, fotos: ids });
         await quitarDeCola(item.id);
         enviados += 1;
         window.dispatchEvent(new CustomEvent('logbook:cola-enviado', { detail: r }));

@@ -14,9 +14,11 @@ const Ubicaciones = lazy(() => import('./config/Ubicaciones.jsx'));
 const Importar = lazy(() => import('./config/Importar.jsx'));
 const Proveedores = lazy(() => import('./config/Proveedores.jsx'));
 const ClasesActivo = lazy(() => import('./config/ClasesActivo.jsx'));
+const Empresa = lazy(() => import('./config/Empresa.jsx'));
 
 const SECCIONES = [
   { k: 'cuenta', t: 'Mi cuenta' },
+  { k: 'empresa', t: 'Empresa', permiso: 'unidades' },
   { k: 'unidades', t: 'Unidades', permiso: 'unidades' },
   { k: 'ubicaciones', t: 'Habitaciones y áreas', permiso: 'ubicaciones' },
   { k: 'usuarios', t: 'Usuarios', permiso: 'usuarios' },
@@ -34,7 +36,7 @@ export default function Configuracion() {
   const visibles = SECCIONES.filter((s) => !s.permiso || puede(s.permiso));
   const actual = visibles.find((s) => s.k === seccion);
   if (!actual) return <Navigate to="/configuracion" replace />;
-  const C = { cuenta: Cuenta, unidades: Unidades, ubicaciones: Ubicaciones, usuarios: Usuarios, proveedores: Proveedores, clases: ClasesActivo, categorias: Categorias, tiempos: Tiempos, chequeo: ItemsChequeo, importar: Importar }[actual.k];
+  const C = { cuenta: Cuenta, empresa: Empresa, unidades: Unidades, ubicaciones: Ubicaciones, usuarios: Usuarios, proveedores: Proveedores, clases: ClasesActivo, categorias: Categorias, tiempos: Tiempos, chequeo: ItemsChequeo, importar: Importar }[actual.k];
   return (
     <>
       <Cabecera titulo="Configuración" sub={actual.t} />

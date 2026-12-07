@@ -5,6 +5,7 @@ import { api, qs } from '../api.js';
 import { useApp, useEvento } from '../estado.jsx';
 import { Cabecera, SelectorUnidad } from '../Marco.jsx';
 import Icon from '../ui/Icon.jsx';
+import { TareasProximas } from '../ui/cronograma.jsx';
 import { Cargando, Modal, TarjetaReporte, Vacio, useAvisos } from '../ui/componentes.jsx';
 import { estadoPush, activarPush } from '../pwa.js';
 import { leerLocal, guardarLocal } from '../estado.jsx';
@@ -95,6 +96,7 @@ export default function Tablero() {
         <Link to="/reportar" className="btn btn-primario solo-escritorio"><Icon n="camara" />Reportar daño</Link>
       </Cabecera>
       <div className="contenido">
+        <TareasProximas unidad={unidadSel} />
         <div className="fila">
           <label className="crece" style={{ position: 'relative' }}>
             <span className="oculto-visual">Buscar</span>

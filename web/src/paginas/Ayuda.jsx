@@ -45,6 +45,8 @@ const MANUAL = {
       <p>Si nadie verifica en 48 horas, el sistema lo verifica solo y lo deja anotado.</p>
       <h3>Cuenta compartida</h3>
       <p>Si varias personas usan la misma cuenta (por ejemplo <em>recepcion.aladdin</em>), al entrar el sistema pregunta «¿Quién está usando la cuenta?». Ese nombre queda en todo lo que reporte, comente o verifique, así: «Laura (Recepción Aladdin)». Al cambiar de turno, toque <strong>Cambiar</strong> en el menú, debajo del nombre de la cuenta.</p>
+      <h3>Cronograma</h3>
+      <p>Los mantenimientos fijos (aires, tanques, extintores, colchones…) aparecen en el tablero unos días antes. Abra la tarea, vaya activo por activo (o escanee su QR) y marque las actividades, las mediciones y el resultado. Puede hacerlo en varios días y sin señal. Cuando todos estén marcados, pulse «Terminar»: lo que quedó «No realizado» pasa solo a una tarea de reprogramación.</p>
       <h3>Activos y su QR</h3>
       <p>Cada aire, colchón, mueble, tanque o extintor tiene un código (por ejemplo ALD-AA-0012) y una etiqueta con QR. Al escanearla se abre su hoja de vida: desde ahí se reporta un daño ya ligado a ese activo y, si es de mantenimiento, se registra un mantenimiento, un traslado o un documento.</p>
       <h3>En espera</h3>
