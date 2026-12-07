@@ -62,10 +62,14 @@ export const RANGOS_ANTIGUEDAD = [
  * Calcula todos los indicadores.
  * reportes: [{ id, codigo, titulo, unidadId, unidad, ubicacionId, ubicacion, categoriaId, categoria, prioridad,
  *   horasObjetivo, estado, creado, iniciadoEn, terminadoEn, verificadoEn, vecesReabierto, responsableId, responsable, costo }]
- * bloqueos: [{ ubicacionId, ubicacion, unidad, desde, hasta }]
+ * bloqueos: [{ ubicacionId, ubicacion, unidadId, unidad, desde, hasta, tarifa }] (tarifa por hora: solo si se calcula la venta perdida)
  * prioridades: [{ codigo, nombre, color, orden }]
+ * costosCronograma: [{ fecha, unidadId, unidad, ubicacionId, ubicacion, equipoId, activo, costo }] (mantenimientos programados ejecutados)
+ * activos: { [equipoId]: 'ALD-AA-0001 · Aire hab. 101' } para nombrar los costos por activo
+ * unidades: [{ id, nombre }] para la comparación entre moteles
  */
-export function calcularIndicadores({ reportes, bloqueos = [], prioridades = [], desde, hasta, ahora = Date.now(), agrupacion }) {
+export function calcularIndicadores({ reportes, bloqueos = [], prioridades = [], desde, hasta, ahora = Date.now(), agrupacion,
+  costosCronograma = [], activos = {}, unidades = [], conTarifas = false }) {
   const D = inicioDia(desde), H = finDia(hasta);
   const enRango = (v) => v != null && ms(v) >= D && ms(v) < H;
   const validos = reportes.filter((r) => r.estado !== 'anulado');
@@ -148,41 +152,82 @@ export function calcularIndicadores({ reportes, bloqueos = [], prioridades = [],
     reabiertos: e.reabiertos, pctReapertura: pct(e.reabiertos, e.horas.length),
   })).sort((a, b) => b.cerrados - a.cerrados);
 
-  // ---- Habitaciones fuera de servicio (horas bloqueadas dentro del rango)
+  // ---- Habitaciones fuera de servicio (horas bloqueadas dentro del rango) y venta perdida (horas × tarifa por hora)
   const porHabitacion = new Map();
   for (const b of bloqueos) {
     const a = Math.max(D, ms(b.desde)), z = Math.min(H, ahora, b.hasta == null ? Infinity : ms(b.hasta));
     if (z <= a) continue;
-    const e = porHabitacion.get(b.ubicacionId) || { ubicacionId: b.ubicacionId, ubicacion: b.ubicacion, unidad: b.unidad, intervalos: [], veces: 0 };
+    const e = porHabitacion.get(b.ubicacionId) || { ubicacionId: b.ubicacionId, ubicacion: b.ubicacion, unidadId: b.unidadId, unidad: b.unidad, tarifa: Number(b.tarifa) || 0, intervalos: [], veces: 0 };
     e.intervalos.push([a, z]); e.veces += 1;
     porHabitacion.set(b.ubicacionId, e);
   }
-  const detalleFS = [...porHabitacion.values()].map((e) => ({ ubicacionId: e.ubicacionId, ubicacion: e.ubicacion, unidad: e.unidad, veces: e.veces, horas: redondear(duracionUnion(e.intervalos) / HORA) }))
-    .sort((a, b) => b.horas - a.horas);
+  const detalleFS = [...porHabitacion.values()].map((e) => {
+    const horasExactas = duracionUnion(e.intervalos) / HORA;
+    return { ubicacionId: e.ubicacionId, ubicacion: e.ubicacion, unidadId: e.unidadId, unidad: e.unidad, veces: e.veces, horas: redondear(horasExactas),
+      ventaPerdida: conTarifas ? Math.round(horasExactas * e.tarifa) : null, sinTarifa: conTarifas && !e.tarifa };
+  }).sort((a, b) => b.horas - a.horas);
+  const ventaPerdidaPor = (clave, nombre) => {
+    const m = new Map();
+    for (const x of detalleFS) {
+      const k = clave(x);
+      const e = m.get(k) || { clave: k, nombre: nombre(x), total: 0, horas: 0 };
+      e.total += x.ventaPerdida || 0; e.horas += x.horas; m.set(k, e);
+    }
+    return [...m.values()].map((e) => ({ ...e, horas: redondear(e.horas) })).sort((a, b) => b.total - a.total);
+  };
   const fueraServicio = {
     habitaciones: detalleFS.length,
     horas: redondear(detalleFS.reduce((s, x) => s + x.horas, 0)),
     ahora: new Set(bloqueos.filter((b) => b.hasta == null).map((b) => b.ubicacionId)).size,
     detalle: detalleFS,
+    ventaPerdida: conTarifas ? detalleFS.reduce((s, x) => s + x.ventaPerdida, 0) : null,
+    ventaPerdidaPorUnidad: conTarifas ? ventaPerdidaPor((x) => x.unidadId, (x) => x.unidad) : [],
+    habitacionesSinTarifa: detalleFS.filter((x) => x.sinTarifa).length,
   };
 
-  // ---- Costos (materiales + contratista) de lo terminado en el rango
-  const conCosto = validos.filter((r) => enRango(r.terminadoEn) && Number(r.costo) > 0);
-  const sumar = (clave, nombre) => {
+  // ---- Costos de lo terminado en el rango: daños (materiales, mano de obra, contratista) + mantenimientos del cronograma
+  const lineas = [
+    ...validos.filter((r) => enRango(r.terminadoEn) && Number(r.costo) > 0).map((r) => ({ origen: 'danos', fecha: r.terminadoEn, costo: Number(r.costo), unidadId: r.unidadId, unidad: r.unidad,
+      ubicacionId: r.ubicacionId, ubicacion: r.ubicacion, categoriaId: r.categoriaId, categoria: r.categoria, equipoId: r.equipoId ?? null })),
+    ...costosCronograma.filter((x) => enRango(x.fecha) && Number(x.costo) > 0).map((x) => ({ origen: 'cronograma', ...x, costo: Number(x.costo), categoriaId: 'cronograma', categoria: 'Mantenimiento programado' })),
+  ];
+  const sumar = (l, clave, nombre) => {
     const m = new Map();
-    for (const r of conCosto) {
+    for (const r of l) {
       const k = clave(r);
+      if (k == null) continue;
       const e = m.get(k) || { clave: k, nombre: nombre(r), total: 0, n: 0 };
-      e.total += Number(r.costo); e.n += 1; m.set(k, e);
+      e.total += r.costo; e.n += 1; m.set(k, e);
     }
     return [...m.values()].sort((a, b) => b.total - a.total);
   };
+  const total = (l) => l.reduce((s, r) => s + r.costo, 0);
   const costos = {
-    total: conCosto.reduce((s, r) => s + Number(r.costo), 0),
-    porUnidad: sumar((r) => r.unidadId, (r) => r.unidad),
-    porUbicacion: sumar((r) => r.ubicacionId, (r) => `${r.ubicacion} (${r.unidad})`).slice(0, 10),
-    porCategoria: sumar((r) => r.categoriaId, (r) => r.categoria),
+    total: total(lineas),
+    danos: total(lineas.filter((r) => r.origen === 'danos')),
+    cronograma: total(lineas.filter((r) => r.origen === 'cronograma')),
+    porUnidad: sumar(lineas, (r) => r.unidadId, (r) => r.unidad),
+    porUbicacion: sumar(lineas, (r) => r.ubicacionId, (r) => `${r.ubicacion} (${r.unidad})`).slice(0, 10),
+    porCategoria: sumar(lineas, (r) => r.categoriaId, (r) => r.categoria),
+    porActivo: sumar(lineas, (r) => r.equipoId, (r) => activos[r.equipoId] || r.activo || `Activo ${r.equipoId}`).slice(0, 10),
+    porMes: sumar(lineas, (r) => fechaBogota(r.fecha).slice(0, 7), (r) => fechaBogota(r.fecha).slice(0, 7)).sort((a, b) => (a.clave < b.clave ? -1 : 1)),
   };
+
+  // ---- 7.8 Comparación entre moteles: los mismos indicadores lado a lado
+  const comparativo = unidades.length > 1 ? unidades.map((u) => {
+    const de = (l) => l.filter((r) => r.unidadId === u.id);
+    const res = de(resueltos);
+    const ok = res.filter(cumple).length;
+    const sol = de(creadosRango).filter((r) => r.terminadoEn != null).map((r) => tiempoPropio(r, r.terminadoEn) / HORA);
+    const fs = detalleFS.filter((x) => x.unidadId === u.id);
+    return {
+      unidadId: u.id, unidad: u.nombre,
+      reportados: de(creadosRango).length, cerrados: de(cerradosRango).length, abiertos: de(pendientes).length, vencidos: de(vencidos).length,
+      cumplimiento: pct(ok, res.length), promedioSolucion: redondear(promedio(sol)), reabiertos: de(algunaVezTerminados).filter((r) => Number(r.vecesReabierto) > 0).length,
+      horasFueraServicio: redondear(fs.reduce((s, x) => s + x.horas, 0)), ventaPerdida: conTarifas ? fs.reduce((s, x) => s + x.ventaPerdida, 0) : null,
+      costo: total(lineas.filter((r) => r.unidadId === u.id)),
+    };
+  }) : [];
 
   return {
     rango: { desde, hasta, agrupacion: ag },
@@ -209,5 +254,6 @@ export function calcularIndicadores({ reportes, bloqueos = [], prioridades = [],
     categorias,
     operadores,
     costos,
+    comparativo,
   };
 }

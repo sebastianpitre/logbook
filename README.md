@@ -110,7 +110,7 @@ El documento «Logbook – Requerimientos de mejora para el programador» se ent
 | 1 | Usuarios sin cédula y cuentas compartidas, correcciones de lógica (secciones 1 y 6) | Hecha |
 | 2 | Activos con hoja de vida ampliada, carga masiva por Excel y etiquetas QR (sección 5) | Hecha |
 | 3 | Cronograma anual, ejecución activo por activo, exportación a Excel y PDF (secciones 2 y 3) | Hecha |
-| 4 | Formatos PDF para entes de control y mejoras adicionales (secciones 4 y 7) | Pendiente |
+| 4 | Formatos PDF para entes de control y mejoras adicionales (secciones 4 y 7) | Hecha |
 
 Decisiones de la fase 1:
 
@@ -147,6 +147,17 @@ Decisiones de la fase 3:
 47. **Sin señal**: lo que se marca se guarda en el celular (con sus fotos) en la misma cola de los reportes y se envía solo al volver la señal. Para abrir la tarea sin señal hay que haberla abierto antes con señal (queda guardada en el celular).
 48. **Escanear QR** dentro de la tarea usa la cámara con el lector del navegador (Chrome en Android); donde no exista, se busca por código o habitación.
 49. **Empresa**: razón social, NIT, logo y dirección de cada motel se configuran en Configuración → Empresa y van en el encabezado de los PDF. La versión del cronograma sube sola con cada cambio de planes o fechas.
+50. **Formatos para entes de control**: cada tarea del cronograma sale en PDF de dos formas: un registro consolidado (todos los activos en una tabla, una sola firma) o un registro por activo (una página cada uno, con fotos si se pide). También la hoja de vida de cada activo y todos los registros de una unidad en un rango de fechas (desde Cronograma → Exportar). Todos llevan encabezado controlado (código, versión, fecha), firmas en blanco para ejecutó, revisó y aprobó, y un QR de verificación.
+51. **QR de verificación**: lleva a `/verificar/…` con una firma HMAC (clave propia guardada en la base). La página es pública y solo muestra lo mínimo para comparar con el papel (empresa, unidad, código, fechas, estado); nunca cédulas ni nombres de técnicos.
+52. **Versión del formato**: al iniciar una tarea se guarda el código y la versión del formato con que se ejecuta. Si después gerencia sube la versión en Configuración → Formatos, los registros viejos siguen saliendo con la suya.
+53. **WhatsApp (7.1)**: se usa la API oficial de Meta (WhatsApp Cloud API) con una plantilla aprobada; queda apagado mientras el `.env` no tenga `WHATSAPP_TOKEN` y `WHATSAPP_TELEFONO_ID`. Cada persona activa sus avisos y da su celular en «Mi cuenta» (nadie queda inscrito sin su consentimiento); las cuentas compartidas no reciben. Solo se envían los avisos importantes (asignaciones, muy urgentes, vencidos, reaperturas, compromisos, tareas del cronograma, certificaciones, repuestos, chequeo y garantías) porque cada mensaje tiene costo.
+54. **Venta perdida (7.2)**: horas fuera de servicio × tarifa por hora. La tarifa es por motel y, si una habitación cuesta distinto (suite, jacuzzi), la suya. Solo gerencia ve tarifas y venta perdida (Configuración → Tarifas; en Informes aparece sola cuando hay tarifas).
+55. **Costos (7.3)**: al cerrar un daño se registra también la mano de obra propia. Los informes suman daños + mantenimientos del cronograma, por mes, motel, habitación, categoría y activo. El inventario de repuestos es opcional: si un material coincide con un repuesto se descuenta; al editar los materiales se devuelve la diferencia; entradas y ajustes por conteo quedan en el kárdex; avisa una vez cuando llega al mínimo. Los materiales de las tareas del cronograma no descuentan inventario (se registran como texto con su costo).
+56. **Certificaciones de proveedores (7.4)**: 30 días antes de vencer, gerencia y el jefe reciben un aviso, una sola vez por fecha de vencimiento (si se renueva y cambia la fecha, vuelve a avisar).
+57. **Chequeo programado (7.5)**: gerencia define «cada N días» en Tiempos y ajustes. La lista de chequeo marca las habitaciones atrasadas y cada mañana el jefe y el administrador de cada motel reciben un solo aviso con las que se pasaron.
+58. **Alfil (7.6)**: Logbook consulta a Alfil quién está de turno hoy (con un token compartido que `logbook.sh actualizar` copia solo si Alfil está en `~/alfil`). Al asignar, los operadores de turno salen primero con su horario. Se cruzan por cédula y, si el usuario no tiene cédula, por nombre completo. Si Alfil no responde, todo sigue igual que antes.
+59. **Vista en tabla (7.7)**: en escritorio, el tablero tiene Tarjetas / Tabla. Gerencia abre en tabla; jefe y administración pueden elegirla. Se ordena por cualquier columna y la elección queda guardada en el navegador. En el celular siempre son tarjetas.
+60. **Comparación entre moteles (7.8)**: en Informes, sin filtrar por unidad, una tabla pone lado a lado reportados, cerrados, abiertos, vencidos, cumplimiento, tiempo de solución, reaperturas, horas fuera de servicio, venta perdida y costo; resalta en verde el mejor y en rojo el que más necesita atención.
 
 ## Desarrollo
 

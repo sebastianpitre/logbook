@@ -173,9 +173,16 @@ export function bloqueFirmas(doc, firmas, x, y, ancho) {
 }
 
 /** Pie: fecha de generación, texto propio y «Página X de Y» (también en la casilla del encabezado). */
-export function pieControlado(doc, { texto = '', casillas = [] } = {}) {
+export function pieControlado(doc, { texto = '', casillas = [], qrs = [] } = {}) {
   numerarPaginas(doc, (d, i, total) => {
     const W = d.page.width, H = d.page.height, m = d.page.margins.left;
+    // QR de verificación: lleva al registro en Logbook para comprobar que el documento es auténtico
+    const qr = qrs[i - 1];
+    if (qr) {
+      const tam = 1.45 * CM;
+      dibujarQR(d, qr, W - m - tam, H - 1.05 * CM - tam - 2, tam);
+      d.font('Helvetica').fontSize(6).fillColor(COLOR.tenue).text('Verificar en Logbook', W - m - tam - 70, H - 1.05 * CM - tam / 2 - 3, { width: 66, align: 'right', lineBreak: false });
+    }
     d.font('Helvetica').fontSize(7).fillColor(COLOR.tenue)
       .text(`Generado el ${ahoraBogota()} con Logbook (Ocloudev)${texto ? ` · ${texto}` : ''}`, m, H - 0.9 * CM, { width: W - 2 * m - 80, lineBreak: false });
     d.text(`Página ${i} de ${total}`, W - m - 80, H - 0.9 * CM, { width: 80, align: 'right', lineBreak: false });

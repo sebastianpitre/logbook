@@ -35,6 +35,12 @@ services:
       VAPID_PRIVADA: ${VAPID_PRIVADA:-}
       VAPID_CONTACTO: ${VAPID_CONTACTO:-https://logbook.ocloudev.lat}
       URL_PUBLICA: ${URL_PUBLICA:-https://logbook.ocloudev.lat}
+      ALFIL_URL: ${ALFIL_URL:-https://alfil.ocloudev.lat}
+      ALFIL_TOKEN: ${ALFIL_TOKEN:-}
+      WHATSAPP_TOKEN: ${WHATSAPP_TOKEN:-}
+      WHATSAPP_TELEFONO_ID: ${WHATSAPP_TELEFONO_ID:-}
+      WHATSAPP_PLANTILLA: ${WHATSAPP_PLANTILLA:-aviso_logbook}
+      WHATSAPP_IDIOMA: ${WHATSAPP_IDIOMA:-es}
     volumes:
       - fotos:/datos/fotos
     ports:

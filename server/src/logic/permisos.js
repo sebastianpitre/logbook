@@ -17,6 +17,10 @@ export const P = {
   ubicaciones: (rol) => ['gerencia', 'jefe'].includes(rol),
   usuarios: (rol, ajustes = {}) => rol === 'gerencia' || (rol === 'jefe' && !!ajustes.jefeGestionaUsuarios),
   proveedores: (rol) => ['gerencia', 'jefe'].includes(rol),
+  /** Inventario de repuestos: lo administran gerencia y el jefe; el operador lo consulta al registrar materiales. */
+  repuestos: (rol) => ['gerencia', 'jefe'].includes(rol),
+  /** Tarifas por hora para calcular la venta perdida por habitaciones bloqueadas. */
+  tarifas: (rol) => rol === 'gerencia',
   auditoria: (rol) => rol === 'gerencia',
   preventivo: (rol) => ['gerencia', 'jefe'].includes(rol),
   /** Lista de activos en el menú. Recepción solo los ve al escanear un QR o al reportar. */

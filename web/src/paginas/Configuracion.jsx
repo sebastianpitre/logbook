@@ -15,6 +15,9 @@ const Importar = lazy(() => import('./config/Importar.jsx'));
 const Proveedores = lazy(() => import('./config/Proveedores.jsx'));
 const ClasesActivo = lazy(() => import('./config/ClasesActivo.jsx'));
 const Empresa = lazy(() => import('./config/Empresa.jsx'));
+const Formatos = lazy(() => import('./config/Formatos.jsx'));
+const Repuestos = lazy(() => import('./config/Repuestos.jsx'));
+const Tarifas = lazy(() => import('./config/Tarifas.jsx'));
 
 const SECCIONES = [
   { k: 'cuenta', t: 'Mi cuenta' },
@@ -24,6 +27,9 @@ const SECCIONES = [
   { k: 'usuarios', t: 'Usuarios', permiso: 'usuarios' },
   { k: 'proveedores', t: 'Proveedores', permiso: 'proveedores' },
   { k: 'clases', t: 'Clases de activo', permiso: 'clasesActivo' },
+  { k: 'formatos', t: 'Formatos', permiso: 'plantillas' },
+  { k: 'repuestos', t: 'Repuestos', permiso: 'repuestos' },
+  { k: 'tarifas', t: 'Tarifas y venta perdida', permiso: 'tarifas' },
   { k: 'categorias', t: 'Categorías', permiso: 'catalogos' },
   { k: 'tiempos', t: 'Tiempos y ajustes', permiso: 'catalogos' },
   { k: 'chequeo', t: 'Lista de chequeo', permiso: 'editarChequeo' },
@@ -36,7 +42,7 @@ export default function Configuracion() {
   const visibles = SECCIONES.filter((s) => !s.permiso || puede(s.permiso));
   const actual = visibles.find((s) => s.k === seccion);
   if (!actual) return <Navigate to="/configuracion" replace />;
-  const C = { cuenta: Cuenta, empresa: Empresa, unidades: Unidades, ubicaciones: Ubicaciones, usuarios: Usuarios, proveedores: Proveedores, clases: ClasesActivo, categorias: Categorias, tiempos: Tiempos, chequeo: ItemsChequeo, importar: Importar }[actual.k];
+  const C = { cuenta: Cuenta, empresa: Empresa, unidades: Unidades, ubicaciones: Ubicaciones, usuarios: Usuarios, proveedores: Proveedores, clases: ClasesActivo, formatos: Formatos, repuestos: Repuestos, tarifas: Tarifas, categorias: Categorias, tiempos: Tiempos, chequeo: ItemsChequeo, importar: Importar }[actual.k];
   return (
     <>
       <Cabecera titulo="Configuración" sub={actual.t} />
@@ -87,7 +93,35 @@ function Cuenta() {
         <h2>Cambiar contraseña</h2>
         <FormClave />
       </section>
+      {!usuario.compartido && <AvisosWhatsapp />}
     </div>
+  );
+}
+
+// 7.1 Avisos por WhatsApp: solo si el servidor tiene la cuenta de WhatsApp configurada. Cada quien decide y da su número.
+function AvisosWhatsapp() {
+  const { usuario, cargarSesion } = useApp();
+  const avisar = useAvisos();
+  const [activo, setActivo] = useState(null);
+  const [tel, setTel] = useState(usuario.telefono ? usuario.telefono.replace(/^57/, '') : '');
+  const [si, setSi] = useState(!!usuario.avisosWhatsapp);
+  useEffect(() => { api.get('/api/integraciones').then((x) => setActivo(x.whatsapp)).catch(() => setActivo(false)); }, []);
+  if (!activo) return null;
+  const guardar = async () => {
+    try {
+      const r = await api.put('/api/auth/whatsapp', { telefono: tel.trim() || null, avisos: si });
+      avisar(r.avisosWhatsapp ? 'Recibirá los avisos importantes por WhatsApp.' : 'Avisos por WhatsApp desactivados.');
+      cargarSesion?.();
+    } catch (e) { avisar(e.message, 'error'); }
+  };
+  return (
+    <section className="panel panel-cuerpo pila">
+      <h2>Avisos por WhatsApp</h2>
+      <p className="peq suave">Solo los importantes: asignaciones, muy urgentes, vencidos, tareas del cronograma y alertas de gerencia. Lo demás sigue llegando a la campanita.</p>
+      <label className="campo"><span>Celular</span><input className="entrada" type="tel" inputMode="tel" value={tel} onChange={(e) => setTel(e.target.value)} placeholder="300 123 4567" maxLength={20} /></label>
+      <label className="interruptor"><span><strong>Quiero recibir avisos por WhatsApp</strong></span><input type="checkbox" checked={si} onChange={(e) => setSi(e.target.checked)} /></label>
+      <div><button className="btn btn-primario" onClick={guardar}>Guardar</button></div>
+    </section>
   );
 }
 
@@ -183,11 +217,13 @@ function Tiempos() {
   const [horas, setHoras] = useState(() => Object.fromEntries(catalogo.prioridades.map((p) => [p.codigo, p.horasObjetivo])));
   const [auto, setAuto] = useState(catalogo.ajustes.horasVerificacionAuto ?? 48);
   const [jefeUsuarios, setJefeUsuarios] = useState(!!catalogo.ajustes.jefeGestionaUsuarios);
+  const [chequeoDias, setChequeoDias] = useState(catalogo.ajustes.chequeoCadaDias ?? 0);
   const guardar = async () => {
     try {
       for (const p of catalogo.prioridades) if (Number(horas[p.codigo]) !== p.horasObjetivo) await api.put(`/api/prioridades/${p.codigo}`, { horasObjetivo: Number(horas[p.codigo]) });
       if (Number(auto) !== catalogo.ajustes.horasVerificacionAuto) await api.put('/api/ajustes', { horasVerificacionAuto: Number(auto) });
       if (jefeUsuarios !== !!catalogo.ajustes.jefeGestionaUsuarios) await api.put('/api/ajustes', { jefeGestionaUsuarios: jefeUsuarios });
+      if (Number(chequeoDias) !== (catalogo.ajustes.chequeoCadaDias ?? 0)) await api.put('/api/ajustes', { chequeoCadaDias: Math.max(0, Math.round(Number(chequeoDias) || 0)) });
       await cargarCatalogo(); avisar('Ajustes guardados. Los tiempos aplican a los pendientes que se reporten desde ahora.');
     } catch (e) { avisar(e.message, 'error'); }
   };
@@ -208,6 +244,10 @@ function Tiempos() {
         <label className="interruptor" style={{ borderTop: '1px solid var(--linea)', paddingTop: '.9rem' }}>
           <span><strong>El jefe de mantenimiento administra usuarios</strong><span className="tenue peq" style={{ display: 'block' }}>Podrá crear, editar, desactivar y restablecer claves de operadores, administradores y recepción de sus unidades. Gerencia siempre puede.</span></span>
           <input type="checkbox" checked={jefeUsuarios} onChange={(e) => setJefeUsuarios(e.target.checked)} />
+        </label>
+        <label className="fila-entre" style={{ borderTop: '1px solid var(--linea)', paddingTop: '.9rem' }}>
+          <span><strong>Chequeo programado de habitaciones</strong><span className="tenue peq" style={{ display: 'block' }}>Cada cuántos días debe revisarse cada habitación con la lista de chequeo. Cada mañana el jefe y el administrador reciben las que se pasaron. 0 = sin programa.</span></span>
+          <span className="fila"><input className="entrada" type="number" min="0" max="365" style={{ width: 96 }} value={chequeoDias} onChange={(e) => setChequeoDias(e.target.value)} />días</span>
         </label>
         <div><button className="btn btn-primario" onClick={guardar}>Guardar ajustes</button></div>
       </div>

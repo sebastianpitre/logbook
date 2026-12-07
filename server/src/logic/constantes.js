@@ -63,6 +63,8 @@ export const AJUSTES_POR_DEFECTO = {
   horasVerificacionAuto: 48,
   /** Si es verdadero, el jefe de mantenimiento también crea y edita usuarios (operadores, administradores y recepción). */
   jefeGestionaUsuarios: false,
+  /** Chequeo programado: cada cuántos días debe revisarse cada habitación (0 = sin programa). */
+  chequeoCadaDias: 0,
 };
 
 /** Prioridad que corresponde a una habitación fuera de servicio (6.1 del documento de mejoras). */

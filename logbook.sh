@@ -237,12 +237,30 @@ instalar() {
   echo "  Para actualizar en adelante:  cd ~/logbook && sudo ./logbook.sh actualizar"
 }
 
+# 7.6 Turnos de Alfil: si Alfil está instalado en la carpeta vecina, copia su token de integración (sin mostrarlo)
+enlazar_alfil() {
+  local env_alfil
+  env_alfil="$(dirname "$PWD")/alfil/.env"
+  [[ -f "$env_alfil" ]] || return 0
+  local t
+  t="$(grep -E '^INTEGRACION_TOKEN=' "$env_alfil" | tail -1 | cut -d= -f2-)"
+  [[ -n "$t" ]] || return 0
+  if grep -qE '^ALFIL_TOKEN=' .env; then
+    [[ "$(grep -E '^ALFIL_TOKEN=' .env | tail -1 | cut -d= -f2-)" == "$t" ]] && return 0
+    sed -i "s|^ALFIL_TOKEN=.*|ALFIL_TOKEN=$t|" .env
+  else
+    echo "ALFIL_TOKEN=$t" >> .env
+  fi
+  ok "Conectado con Alfil: al asignar salen primero los operadores de turno"
+}
+
 actualizar() {
   requiere_root actualizar
   requiere_docker
   [[ -f .env ]] || error "No hay .env. Use primero: sudo ./logbook.sh instalar"
   paso "Trayendo cambios de GitHub"
   git_ pull --ff-only
+  enlazar_alfil
   paso "Respaldo antes de actualizar"
   respaldo
   paso "Reconstruyendo (las tablas nuevas se crean solas al arrancar)"

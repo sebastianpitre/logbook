@@ -19,6 +19,10 @@ import { rutasExtras, generarPreventivos, sembrarChequeo } from './extras.js';
 import { rutasActivos, prepararActivos } from './activos.js';
 import { rutasCronograma, sembrarPlantillas } from './cronograma.js';
 import { rutasEmpresa } from './empresa.js';
+import { rutasMejoras } from './mejoras.js';
+import { crearCanalWhatsapp } from './whatsapp.js';
+import { crearClienteAlfil } from './alfil.js';
+import { rutasFormatos } from './formatos.js';
 import { veUnidad } from './logic/permisos.js';
 import { CATEGORIAS_INICIALES, PRIORIDADES_INICIALES, AJUSTES_POR_DEFECTO, limpiarUsuario } from './logic/constantes.js';
 
@@ -45,7 +49,7 @@ export async function sembrar(db, log, { usuario, clave }) {
 
 export async function crearApp({
   databaseUrl, seguro = false, logger = true, webDir = null, admin = {}, detrasDeProxy = false,
-  dirFotos = '/datos/fotos', tareas = true, push = true, vapid = {}, intentosIngreso = 8,
+  dirFotos = '/datos/fotos', tareas = true, push = true, vapid = {}, intentosIngreso = 8, whatsapp = {}, alfil: alfilCfg = {},
 } = {}) {
   const app = Fastify({
     logger: logger && { redact: ['req.headers.cookie', 'res.headers["set-cookie"]'], serializers: { req: (r) => ({ method: r.method, url: r.url, ip: r.ip }) } },
@@ -62,6 +66,9 @@ export async function crearApp({
   await sembrar(db, app.log, admin);
   const claves = await prepararVapid(db, vapid);
   const { notificar, agregarCanal } = crearNotificador({ db, eventos, log: app.log, vapid: claves, push });
+  const canalWhatsapp = crearCanalWhatsapp({ db, log: app.log, ...whatsapp });
+  if (canalWhatsapp) agregarCanal(canalWhatsapp);
+  const alfil = crearClienteAlfil({ ...alfilCfg, log: app.log });
 
   app.decorate('db', db);
   app.decorate('eventos', eventos);
@@ -94,7 +101,7 @@ export async function crearApp({
   app.get('/api/salud', async () => ({ ok: true }));
   rutasAuth(app, { db, seguro, intentosIngreso });
   rutasAuditoria(app, { db });
-  rutasCatalogo(app, { db, eventos });
+  rutasCatalogo(app, { db, eventos, alfil });
   rutasFotos(app, { db, dirFotos });
   rutasReportes(app, { db, eventos, notificar });
   rutasNotificaciones(app, { db, vapid: claves });
@@ -103,6 +110,9 @@ export async function crearApp({
   const activos = rutasActivos(app, { db, eventos, dirFotos, notificar });
   const cronograma = rutasCronograma(app, { db, eventos, dirFotos, notificar });
   rutasEmpresa(app, { db, dirFotos });
+  rutasFormatos(app, { db, dirFotos });
+  const mejoras = rutasMejoras(app, { db, notificar });
+  app.get('/api/integraciones', async () => ({ whatsapp: !!canalWhatsapp, alfil: !!alfil }));
 
   // Eventos en vivo: cada quien recibe solo lo de sus unidades y sus propias notificaciones
   app.get('/api/eventos', (req, reply) => {
@@ -115,9 +125,11 @@ export async function crearApp({
       async () => ({ preventivos: (await generarPreventivos(db, { eventos, notificar })).length }),
       async () => ({ garantias: await activos.avisarGarantias() }),
       () => cronograma.tareasDelCronograma(),
+      async () => ({ certificaciones: await mejoras.avisarCertificaciones(), repuestos: await mejoras.avisarRepuestos(), chequeos: await mejoras.avisarChequeos() }),
     ] });
   app.decorate('tareas', programadas);
   app.decorate('cronograma', cronograma);
+  app.decorate('mejoras', mejoras);
   if (tareas) programadas.iniciar();
   app.addHook('onClose', async () => { programadas.detener(); await db.end(); });
 

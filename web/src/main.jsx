@@ -27,6 +27,7 @@ const Preventivo = lazy(() => import('./paginas/Preventivo.jsx'));
 const Activos = lazy(() => import('./paginas/Activos.jsx'));
 const Activo = lazy(() => import('./paginas/Activo.jsx'));
 const Chequeo = lazy(() => import('./paginas/Chequeo.jsx'));
+const Verificar = lazy(() => import('./paginas/Verificar.jsx'));
 const Cronograma = lazy(() => import('./paginas/Cronograma.jsx'));
 const Tarea = lazy(() => import('./paginas/Tarea.jsx'));
 
@@ -56,6 +57,7 @@ function App() {
         <Route path="/imprimir/informe" element={<Protegida><ImprimirInforme /></Protegida>} />
         <Route path="/imprimir/lista" element={<Protegida><ImprimirLista /></Protegida>} />
         <Route path="/qr" element={<Protegida><CodigosQR /></Protegida>} />
+        <Route path="/verificar/:tipo/:id/:firma" element={<Verificar />} />
         <Route element={<Protegida><Marco /></Protegida>}>
           <Route index element={<Tablero />} />
           <Route path="reportar" element={<Reportar />} />

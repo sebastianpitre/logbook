@@ -109,7 +109,7 @@ function FormPreventivo({ d0, onCerrar, onListo }) {
           <select className="entrada" value={d.prioridad} onChange={(e) => setD({ ...d, prioridad: e.target.value })}>{catalogo.prioridades.map((p) => <option key={p.codigo} value={p.codigo}>{p.nombre}</option>)}</select></label>
         <label className="campo"><span>Responsable</span>
           <select className="entrada" value={d.responsableId} onChange={(e) => setD({ ...d, responsableId: e.target.value })}><option value="">Sin asignar</option>
-            {responsables.map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}</select></label>
+            {responsables.map((p) => <option key={p.id} value={p.id}>{p.nombre}{p.enTurno ? ' · de turno hoy' : ''}</option>)}</select></label>
       </div>
       <label className="campo"><span>Instrucciones (opcional)</span><textarea className="entrada" rows={2} maxLength={1000} value={d.descripcion} onChange={(e) => setD({ ...d, descripcion: e.target.value })} /></label>
       {d0.id && <label className="casilla-check"><input type="checkbox" checked={d.activo} onChange={(e) => setD({ ...d, activo: e.target.checked })} />Activa (pausada no crea pendientes)</label>}

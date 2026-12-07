@@ -168,7 +168,7 @@ export async function cargarDemo({ databaseUrl, dirFotos, admin = {}, log = cons
   const db = crearPool(databaseUrl);
   try {
     await migrar(db);
-    await db.query(`truncate table chequeos, listas_chequeo, materiales, notificaciones, suscripciones_push, bloqueos, reporte_historial, reporte_fotos, comentarios,
+    await db.query(`truncate table repuesto_movimientos, repuestos, chequeos, listas_chequeo, materiales, notificaciones, suscripciones_push, bloqueos, reporte_historial, reporte_fotos, comentarios,
       tarea_documentos, tarea_activos, tareas_programadas, cronogramas, planes, plantillas, reportes, preventivos, activo_historial, activo_documentos, consecutivos_activo, equipos, clases_activo, proveedores, auditoria, sesiones, usuario_unidades, usuarios, ubicaciones, unidades, categorias, prioridades, ajustes restart identity cascade`);
     fs.rmSync(path.join(dirFotos, 'demo'), { recursive: true, force: true });
     await sembrar(db, { warn: (m) => log.log(m) }, admin);
@@ -329,6 +329,7 @@ async function cargarExtrasDemo(db) {
   const { rows } = await db.query(`select distinct equipo_id from reportes where equipo_id is not null`);
   for (const r of rows) await actualizarEstadoPorReportes(db, r.equipo_id);
   await cargarCronogramaDemo(db);
+  await cargarMejorasDemo(db);
 }
 
 /**
@@ -385,12 +386,13 @@ async function cargarCronogramaDemo(db) {
         const resultado = e === noRealizado ? 'no_realizado' : k === 2 ? 'observacion' : 'realizado';
         const dia = sumarDias(t.fecha, Math.min(t.duracion_dias - 1, Math.floor((k * t.duracion_dias) / hechos.length)));
         const actividades = Object.fromEntries((t.actividades || []).map((a, j) => [a.clave, j === 4 && k % 2 ? 'na' : 'si']));
-        const mediciones = Object.fromEntries((t.mediciones || []).map((m) => [m.clave, { psi: 118 + (k % 5), amperaje: 5.2, voltaje: 221, temp_salida: 12, horas: 1200 + k * 10, temperatura: 38, volumen: 5000, concentracion: 2, contacto: 30 }[m.clave] ?? 1]));
-        await c.query(`insert into tarea_activos (tarea_id, equipo_id, resultado, motivo, actividades, mediciones, costo, observaciones, estado_final, usuario_id, registrado_en)
-          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        const mediciones = Object.fromEntries((t.mediciones || []).map((m) => [m.clave, { presion: 118 + (k % 5), psi: 118, amperaje: 5.2, voltaje: 221, temp_salida: 12, horas: 1200 + k * 10, temperatura: 38, volumen: 5000, concentracion: 2, contacto: 30 }[m.clave] ?? 1]));
+        const mats = resultado === 'no_realizado' || !Number(t.costo_estimado) ? [] : [{ descripcion: t.costo_estimado >= 100000 ? 'Servicio y materiales del proveedor' : 'Desengrasante y filtros', cantidad: 1, valorUnitario: Number(t.costo_estimado) }];
+        await c.query(`insert into tarea_activos (tarea_id, equipo_id, resultado, motivo, actividades, mediciones, costo, observaciones, estado_final, usuario_id, registrado_en, materiales)
+          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
         [t.id, e, resultado, resultado === 'no_realizado' ? 'Habitación ocupada' : null, JSON.stringify(resultado === 'no_realizado' ? {} : actividades), JSON.stringify(resultado === 'no_realizado' ? {} : mediciones),
           resultado === 'no_realizado' ? 0 : Number(t.costo_estimado), resultado === 'observacion' ? 'Drenaje lento: se destapó' : null,
-          resultado === 'observacion' ? 'observacion' : resultado === 'realizado' ? 'operativo' : null, quien, `${dia}T${String(9 + (k % 8)).padStart(2, '0')}:30:00-05:00`]);
+          resultado === 'observacion' ? 'observacion' : resultado === 'realizado' ? 'operativo' : null, quien, `${dia}T${String(9 + (k % 8)).padStart(2, '0')}:30:00-05:00`, JSON.stringify(mats)]);
       }
       if (vencidaAMedias) {
         await c.query(`update tareas_programadas set estado = 'en_ejecucion', activos = $2, iniciada_en = $3, aviso_en = $3 where id = $1`, [t.id, ids, `${t.fecha}T09:00:00-05:00`]);
@@ -427,4 +429,24 @@ if (esPrincipal) {
   console.log(`\nDemo cargada: ${r.reportes} pendientes ficticios en Motel Aladdin (ALD) y Motel Hollywood (HOL).`);
   console.log(`Todos los usuarios de la demo tienen la clave: ${r.clave}\n`);
   console.table(USUARIOS_DEMO.map((x) => ({ usuario: x[1], rol: x[4], unidades: x[5] || 'todas', compartido: x[6]?.compartido ? 'sí' : '' })));
+}
+
+/** Sección 7 en la demo: tarifas (venta perdida), mano de obra, repuestos y chequeo programado. Valores inventados. */
+async function cargarMejorasDemo(db) {
+  await db.query(`update unidades set tarifa_hora = case sigla when 'ALD' then 25000 when 'HOL' then 20000 end`);
+  await db.query(`update ubicaciones set tarifa_hora = 35000 where clase = 'habitacion' and nombre in ('102', '202')`);
+  // Mano de obra propia en parte de lo verificado (para que el informe de costos la muestre)
+  await db.query(`update reportes set costo_mano_obra = 15000 + (id % 4) * 5000 where estado = 'verificado' and id % 3 = 0`);
+  for (const [nombre, um, existencia, minimo, valor] of [
+    ['Filtro de aire 12x24', 'und', 14, 6, 9000], ['Bombillo LED 9 W', 'und', 3, 10, 8000], ['Empaque de sanitario', 'und', 9, 4, 6500],
+    ['Silicona transparente', 'tubo', 5, 2, 14000], ['Cable 12 AWG', 'm', 60, 20, 2500],
+  ]) {
+    const { rows: [r] } = await db.query('insert into repuestos (nombre, unidad_medida, existencia, minimo, valor_unitario) values ($1,$2,$3,$4,$5) returning id', [nombre, um, existencia, minimo, valor]);
+    await db.query(`insert into repuesto_movimientos (repuesto_id, cantidad, motivo, creado) values ($1, $2, 'inicial', now() - interval '20 days')`, [r.id, existencia]);
+  }
+  // Chequeos recientes en la mayoría de habitaciones: algunas quedan atrasadas para el aviso del chequeo programado
+  await db.query(`insert into chequeos (ubicacion_id, nombre_actor, resultados, creado)
+    select id, 'Demo', '[]', now() - make_interval(days => id % 6, hours => 3) from ubicaciones where clase = 'habitacion' and id % 4 <> 0`);
+  const { rows: [g] } = await db.query(`select valor from ajustes where clave = 'general'`);
+  await db.query(`insert into ajustes (clave, valor) values ('general', $1) on conflict (clave) do update set valor = excluded.valor`, [JSON.stringify({ ...(g?.valor || {}), chequeoCadaDias: 7 })]);
 }

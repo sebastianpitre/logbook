@@ -146,6 +146,22 @@ export default function Informes() {
               <Panel titulo="Categorías más frecuentes"><BarrasLista datos={i.categorias} /></Panel>
             </div>
 
+            {i.comparativo?.length > 1 && <Comparativo filas={i.comparativo} />}
+
+            {i.fueraServicio.ventaPerdida != null && (
+              <Panel titulo="Venta perdida por habitaciones bloqueadas" nota={i.fueraServicio.habitacionesSinTarifa ? `${plural(i.fueraServicio.habitacionesSinTarifa, 'habitación bloqueada no tiene', 'habitaciones bloqueadas no tienen')} tarifa: no suman` : 'Horas fuera de servicio × tarifa por hora'}
+                accion={<Link className="btn btn-chico" to="/configuracion/tarifas">Tarifas</Link>}>
+                <p className="num" style={{ fontSize: '1.5rem', fontWeight: 700 }}>{pesos(i.fueraServicio.ventaPerdida)}</p>
+                {i.fueraServicio.ventaPerdida > 0 && (
+                  <div className="rejilla-informe" style={{ marginTop: '.75rem' }}>
+                    {i.fueraServicio.ventaPerdidaPorUnidad.length > 1 && <div><h3 className="seccion-titulo">Por motel</h3><BarrasLista datos={i.fueraServicio.ventaPerdidaPorUnidad.map((x) => ({ ...x, n: x.total, detalle: `${numero(x.horas, 1)} h` }))} formato={pesos} /></div>}
+                    <div><h3 className="seccion-titulo">Por habitación (top 10)</h3><BarrasLista datos={[...i.fueraServicio.detalle].filter((d) => d.ventaPerdida > 0).sort((a, b) => b.ventaPerdida - a.ventaPerdida).slice(0, 10)
+                      .map((d) => ({ clave: d.ubicacionId, nombre: `Hab. ${d.ubicacion} (${d.unidad})`, n: d.ventaPerdida, detalle: `${numero(d.horas, 1)} h` }))} formato={pesos} /></div>
+                  </div>
+                )}
+              </Panel>
+            )}
+
             <Panel titulo="Desempeño por operador" nota="Trabajos terminados en el periodo">
               {!i.operadores.length ? <p className="tenue peq">Nadie terminó trabajos en el periodo.</p> : (
                 <div className="tabla-envoltura"><table className="tabla">
@@ -165,13 +181,18 @@ export default function Informes() {
               )}
             </Panel>
 
-            <Panel titulo="Costos" nota="Materiales y contratistas de lo terminado en el periodo">
-              <p className="num" style={{ fontSize: '1.5rem', fontWeight: 700 }}>{pesos(i.costos.total)}</p>
+            <Panel titulo="Costos" nota="Daños (materiales, mano de obra y contratistas) y mantenimientos del cronograma terminados en el periodo">
+              <div className="fila envolver" style={{ gap: '1.5rem', alignItems: 'baseline' }}>
+                <p className="num" style={{ fontSize: '1.5rem', fontWeight: 700 }}>{pesos(i.costos.total)}</p>
+                {i.costos.cronograma > 0 && <p className="peq suave">Daños {pesos(i.costos.danos)} · Cronograma {pesos(i.costos.cronograma)}</p>}
+              </div>
               {i.costos.total > 0 && (
                 <div className="rejilla-informe" style={{ marginTop: '.75rem' }}>
+                  {i.costos.porMes.length > 1 && <div><h3 className="seccion-titulo">Por mes</h3><BarrasLista datos={i.costos.porMes.map((x) => ({ ...x, nombre: nombreMes(x.clave), n: x.total }))} formato={pesos} /></div>}
                   <div><h3 className="seccion-titulo">Por unidad</h3><BarrasLista datos={i.costos.porUnidad.map((x) => ({ ...x, n: x.total }))} formato={pesos} /></div>
                   <div><h3 className="seccion-titulo">Por categoría</h3><BarrasLista datos={i.costos.porCategoria.map((x) => ({ ...x, n: x.total }))} formato={pesos} /></div>
                   <div><h3 className="seccion-titulo">Por ubicación (top 10)</h3><BarrasLista datos={i.costos.porUbicacion.map((x) => ({ ...x, n: x.total }))} formato={pesos} /></div>
+                  {i.costos.porActivo.length > 0 && <div><h3 className="seccion-titulo">Por activo (top 10)</h3><BarrasLista datos={i.costos.porActivo.map((x) => ({ ...x, n: x.total }))} formato={pesos} /></div>}
                 </div>
               )}
             </Panel>
@@ -179,5 +200,39 @@ export default function Informes() {
         )}
       </div>
     </>
+  );
+}
+
+const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+const nombreMes = (c) => `${MESES_CORTOS[Number(c.slice(5, 7)) - 1]} ${c.slice(0, 4)}`;
+
+/** 7.8 Comparación entre moteles: mismas métricas lado a lado; se resalta el mejor y el peor de cada columna. */
+function Comparativo({ filas }) {
+  const COLS = [
+    { k: 'reportados', t: 'Reportados', f: (v) => numero(v) },
+    { k: 'cerrados', t: 'Cerrados', f: (v) => numero(v), mejor: 'alto' },
+    { k: 'abiertos', t: 'Abiertos', f: (v) => numero(v), mejor: 'bajo' },
+    { k: 'vencidos', t: 'Vencidos', f: (v) => numero(v), mejor: 'bajo' },
+    { k: 'cumplimiento', t: 'Cumplimiento', f: (v) => (v == null ? '—' : `${numero(v, 1)} %`), mejor: 'alto' },
+    { k: 'promedioSolucion', t: 'Solución prom.', f: (v) => horas(v), mejor: 'bajo' },
+    { k: 'reabiertos', t: 'Reabiertos', f: (v) => numero(v), mejor: 'bajo' },
+    { k: 'horasFueraServicio', t: 'Horas fuera de serv.', f: (v) => `${numero(v, 1)} h`, mejor: 'bajo' },
+    ...(filas.some((x) => x.ventaPerdida != null) ? [{ k: 'ventaPerdida', t: 'Venta perdida', f: pesos, mejor: 'bajo' }] : []),
+    { k: 'costo', t: 'Costo', f: pesos },
+  ];
+  const marca = (c, v) => {
+    if (!c.mejor || v == null) return '';
+    const vals = filas.map((x) => x[c.k]).filter((x) => x != null);
+    if (vals.length < 2 || Math.min(...vals) === Math.max(...vals)) return '';
+    const mejor = c.mejor === 'alto' ? Math.max(...vals) : Math.min(...vals), peor = c.mejor === 'alto' ? Math.min(...vals) : Math.max(...vals);
+    return v === mejor ? 'texto-bien negrita' : v === peor ? 'texto-alta negrita' : '';
+  };
+  return (
+    <Panel titulo="Comparación entre moteles" nota="Verde: el mejor de la columna · rojo: el que más necesita atención">
+      <div className="tabla-envoltura"><table className="tabla">
+        <thead><tr><th>Motel</th>{COLS.map((c) => <th key={c.k} className="der">{c.t}</th>)}</tr></thead>
+        <tbody>{filas.map((x) => <tr key={x.unidadId}><td className="negrita">{x.unidad}</td>{COLS.map((c) => <td key={c.k} className={`der num ${marca(c, x[c.k])}`}>{c.f(x[c.k])}</td>)}</tr>)}</tbody>
+      </table></div>
+    </Panel>
   );
 }

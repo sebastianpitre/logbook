@@ -1,7 +1,7 @@
 // Cronograma anual de mantenimientos por unidad: vista anual (Gantt por meses o semanas), lista por fechas y
 // calendario mensual; planes, cumplimiento, exportación a Excel y PDF (por unidad o consolidado).
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, qs } from '../api.js';
 import { useApp, useEvento } from '../estado.jsx';
 import { Cabecera } from '../Marco.jsx';
@@ -128,6 +128,10 @@ export default function Cronograma() {
               <button className="btn" onClick={() => excel(true)}><Icon n="tabla" />Excel consolidado (todas las unidades)</button>
               <a className="btn" href={urlPdf(true)} target="_blank" rel="noreferrer"><Icon n="imprimir" />PDF consolidado (una página por motel)</a>
             </>}
+            <hr style={{ border: 0, borderTop: "1px solid var(--linea)", margin: ".5rem 0" }} />
+            <p className="peq tenue">Registros ejecutados de {unidadObj?.sigla} para entes de control, {f.desde || f.hasta ? 'en el rango del filtro' : `del año ${anio}`}{f.clase ? ', solo la clase filtrada' : ''}:</p>
+            <a className="btn" href={`/api/formatos/pdf?${qs({ unidad, clase: f.clase, desde: f.desde || `${anio}-01-01`, hasta: f.hasta || `${anio}-12-31` })}`} target="_blank" rel="noreferrer"><Icon n="documento" />Registros consolidados del periodo</a>
+            <a className="btn" href={`/api/formatos/pdf?${qs({ unidad, clase: f.clase, desde: f.desde || `${anio}-01-01`, hasta: f.hasta || `${anio}-12-31`, tipo: 'activos' })}`} target="_blank" rel="noreferrer"><Icon n="documento" />Un registro por activo, del periodo</a>
           </div>
         </Modal>
       )}
@@ -181,8 +185,9 @@ function VistaLista({ tareas, hoy }) {
     <section className="panel">
       <div className="panel-cab"><h2>{todas ? 'Todas las tareas' : 'Pendientes por fecha'}</h2>
         <div className="segmentado"><button aria-pressed={!todas} onClick={() => setTodas(false)}>Pendientes</button><button aria-pressed={todas} onClick={() => setTodas(true)}>Todas</button></div></div>
+      {l.length > 0 && <div className="solo-escritorio-bloque"><TablaTareas l={l} hoy={hoy} /></div>}
       {!l.length ? <Vacio titulo="Nada pendiente" texto="No hay tareas programadas con esos filtros." /> : l.map((t) => (
-        <Link key={t.id} to={`/cronograma/tarea/${t.id}`} className="tarea-fila">
+        <Link key={t.id} to={`/cronograma/tarea/${t.id}`} className="tarea-fila solo-movil-bloque">
           <span className="dia"><strong>{t.fecha.slice(8, 10)}</strong><small>{mesCorto(Number(t.fecha.slice(5, 7)) - 1)}</small></span>
           <span style={{ minWidth: 0 }} className="pila-chica">
             <strong className="cortar">{t.nombre}</strong>
@@ -193,6 +198,38 @@ function VistaLista({ tareas, hoy }) {
         </Link>
       ))}
     </section>
+  );
+}
+
+/** 7.7 En escritorio, las tareas en tabla ordenable (fecha, avance, responsable, costo, estado). */
+function TablaTareas({ l, hoy }) {
+  const nav = useNavigate();
+  const [orden, setOrden] = useState({ k: 'fecha', asc: true });
+  const COLS = [
+    { k: 'fecha', t: 'Fecha', v: (t) => t.fecha }, { k: 'codigo', t: 'Código', v: (t) => t.codigo }, { k: 'nombre', t: 'Tarea', v: (t) => t.nombre },
+    { k: 'avance', t: 'Avance', v: (t) => (t.total ? t.marcados / t.total : 0) }, { k: 'responsable', t: 'Responsable', v: (t) => t.responsable || '~' },
+    { k: 'costo', t: 'Costo', v: (t) => t.costo || 0, der: true }, { k: 'estado', t: 'Estado', v: (t) => t.estadoVisible },
+  ];
+  const col = COLS.find((c) => c.k === orden.k);
+  const filas = [...l].sort((a, b) => { const x = col.v(a), y = col.v(b); const c = typeof x === 'string' ? x.localeCompare(y, 'es', { numeric: true }) : x - y; return (orden.asc ? c : -c) || a.fecha.localeCompare(b.fecha); });
+  return (
+    <div className="tabla-envoltura">
+      <table className="tabla tabla-pendientes">
+        <thead><tr>{COLS.map((c) => (
+          <th key={c.k} className={c.der ? 'der' : ''} aria-sort={orden.k === c.k ? (orden.asc ? 'ascending' : 'descending') : 'none'}>
+            <button className="enlace" style={{ color: 'inherit', fontWeight: 700 }} onClick={() => setOrden({ k: c.k, asc: orden.k === c.k ? !orden.asc : true })}>{c.t}{orden.k === c.k ? (orden.asc ? ' ▲' : ' ▼') : ''}</button>
+          </th>))}</tr></thead>
+        <tbody>{filas.map((t) => (
+          <tr key={t.id} onClick={() => nav(`/cronograma/tarea/${t.id}`)} style={{ cursor: 'pointer' }}>
+            <td>{formatoFecha(t.fecha)}</td><td><Link className="codigo" to={`/cronograma/tarea/${t.id}`} onClick={(e) => e.stopPropagation()}>{t.codigo}</Link></td>
+            <td className="ancho" title={t.nombre}><span className="cortar" style={{ display: 'block' }}>{t.nombre}</span><span className="tenue mini">{cuandoTexto(t, hoy)}</span></td>
+            <td style={{ minWidth: 120 }}><Avance marcados={t.marcados} total={t.total} /><span className="tenue mini">{t.marcados} de {t.total}</span></td>
+            <td>{t.responsable || <span className="tenue">Sin asignar</span>}</td>
+            <td className="der num">{t.costo ? pesos(t.costo) : <span className="tenue">—</span>}</td>
+            <td><PillTarea estado={t.estadoVisible} /></td>
+          </tr>))}</tbody>
+      </table>
+    </div>
   );
 }
 

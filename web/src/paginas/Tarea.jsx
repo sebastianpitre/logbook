@@ -88,6 +88,7 @@ export default function Tarea() {
           {t.puede.verificar && <button className="btn btn-grande btn-primario" onClick={() => accion('verificar', {}, 'Tarea verificada.')}><Icon n="doblecheck" />Verificar</button>}
           {t.puede.mover && <button className="btn btn-grande" onClick={() => setDialogo('mover')}><Icon n="calendario" />Mover fecha</button>}
           {t.puede.reabrir && <button className="btn btn-grande" onClick={() => setDialogo('reabrir')}><Icon n="deshacer" />Reabrir</button>}
+          {t.marcados > 0 && <button className="btn btn-grande" onClick={() => setDialogo('pdf')}><Icon n="imprimir" />Formatos PDF</button>}
           {'BarcodeDetector' in window && t.puede.marcar && <button className="btn btn-grande" onClick={() => setDialogo('qr')}><Icon n="qr" />Escanear QR</button>}
         </div>
 
@@ -123,6 +124,15 @@ export default function Tarea() {
       {activo && <RegistroActivo t={t} a={activo} onCerrar={() => setAbierto(null)} onListo={() => { setAbierto(null); cargar(); leerCola(); }} usuario={usuario} />}
       {dialogo === 'terminar' && (
         <Terminar t={t} onCerrar={() => setDialogo(null)} onTerminar={(cuerpo) => accion('terminar', cuerpo, (r) => (r.pendientes ? `Tarea terminada. ${plural(r.pendientes, 'activo pasó', 'activos pasaron')} a reprogramación (${r.reprogramacion.codigo}).` : 'Tarea terminada: falta que jefe o gerencia la verifique.'))} />
+      )}
+      {dialogo === 'pdf' && (
+        <Modal titulo="Formatos para entes de control" descripcion="PDF con encabezado controlado, firmas en blanco y QR de verificación." onCerrar={() => setDialogo(null)} pie={<button className="btn" onClick={() => setDialogo(null)}>Cerrar</button>}>
+          <div className="pila-chica">
+            <a className="btn btn-grande" href={`/api/tareas/${t.id}/pdf`} target="_blank" rel="noreferrer"><Icon n="tabla" />Registro consolidado (todos los activos, una firma)</a>
+            <a className="btn" href={`/api/tareas/${t.id}/pdf?tipo=activos`} target="_blank" rel="noreferrer"><Icon n="documento" />Un registro por activo</a>
+            <a className="btn" href={`/api/tareas/${t.id}/pdf?tipo=activos&fotos=1`} target="_blank" rel="noreferrer"><Icon n="camara" />Un registro por activo, con fotos</a>
+          </div>
+        </Modal>
       )}
       {dialogo === 'mover' && <MoverFecha t={t} onCerrar={() => setDialogo(null)} onMover={(c) => accion('mover', c, 'Fecha movida. Quedó en Auditoría.')} />}
       {dialogo === 'reabrir' && <ConMotivo titulo="Reabrir la tarea" onCerrar={() => setDialogo(null)} onAceptar={(motivo) => accion('reabrir', { motivo }, 'Tarea reabierta.')} />}

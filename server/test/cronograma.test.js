@@ -173,6 +173,30 @@ describe('planes y tareas', () => {
     const todo = await c.pedir(J, 'GET', `/api/cronograma/pdf?unidad=todas&anio=${anio}`);
     expect(todo.statusCode).toBe(200);
   });
+  it('formatos para entes de control: PDF consolidado, por activo, por rango y hoja de vida', async () => {
+    const esPdf = (r) => { expect(r.statusCode, r.body?.slice?.(0, 200)).toBe(200); expect(r.rawPayload.subarray(0, 5).toString()).toBe('%PDF-'); };
+    esPdf(await c.pedir(J, 'GET', `/api/tareas/${tarea}/pdf`));
+    esPdf(await c.pedir(O, 'GET', `/api/tareas/${tarea}/pdf?tipo=activos&fotos=1`));
+    esPdf(await c.pedir(J, 'GET', `/api/tareas/${tarea}/pdf?tipo=activos&equipo=${aires[0]}`));
+    esPdf(await c.pedir(J, 'GET', `/api/formatos/pdf?unidad=${ald.id}&desde=${anio}-01-01&hasta=${anio}-12-31`));
+    expect((await c.pedir(J, 'GET', `/api/formatos/pdf?desde=${anio}-01-01`)).statusCode).toBe(400);
+    esPdf(await c.pedir(J, 'GET', `/api/activos/${aires[0]}/pdf`));
+    // El formato con el que se ejecutó queda guardado en la tarea
+    const { rows: [t] } = await app.db.query('select formato from tareas_programadas where id = $1', [tarea]);
+    expect(t.formato === null || typeof t.formato.codigo === 'string').toBe(true);
+  });
+  it('verificación pública del QR: auténtico, alterado e inexistente, sin sesión', async () => {
+    const { claveVerificacion, firmar } = await import('../src/formatos.js');
+    const clave = await claveVerificacion(app.db);
+    const ver = (tipo, id, f) => app.inject({ method: 'GET', url: `/api/publico/verificar/${tipo}/${id}/${f}` });
+    const ok = (await ver('t', tarea, firmar(clave, 't', tarea))).json();
+    expect(ok).toMatchObject({ valido: true, tipo: 'Registro de mantenimiento', estado: 'verificada' });
+    expect(JSON.stringify(ok)).not.toMatch(/cedula|Técnico C/);
+    expect((await ver('a', aires[0], firmar(clave, 'a', aires[0]))).json()).toMatchObject({ valido: true, tipo: 'Hoja de vida del activo' });
+    expect((await ver('t', tarea, firmar(clave, 't', tarea + 1))).json().valido).toBe(false);
+    expect((await ver('t', 999999, firmar(clave, 't', 999999))).json().valido).toBe(false);
+    expect((await ver('x', tarea, 'abc')).json().valido).toBe(false);
+  });
   it('desactivar el plan cancela las tareas futuras que nadie ha tocado', async () => {
     expect((await c.pedir(J, 'PUT', `/api/planes/${plan}`, { activo: false })).statusCode).toBe(200);
     const cr = (await c.pedir(J, 'GET', `/api/cronograma?unidad=${ald.id}&anio=${anio + 1}`)).json();

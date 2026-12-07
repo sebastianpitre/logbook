@@ -39,6 +39,7 @@ export default function Activo() {
   return (
     <>
       <Cabecera titulo={a.codigo} sub={`${a.clase} · ${a.unidad}`} volver="/activos">
+        {!a.basico && <a className="btn btn-icono" href={`/api/activos/${a.id}/pdf`} target="_blank" rel="noreferrer" title="Hoja de vida en PDF" aria-label="Hoja de vida en PDF"><Icon n="imprimir" /></a>}
         {a.acciones.editar && <button className="btn" onClick={() => setDialogo('editar')}><Icon n="editar" /><span className="solo-escritorio">Editar</span></button>}
       </Cabecera>
       <div className="contenido estrecho">

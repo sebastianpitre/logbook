@@ -266,6 +266,7 @@ textarea.entrada { padding: .6rem .75rem; resize: vertical; }
 .rejilla-botones button { min-height: 52px; border: 1px solid var(--linea-fuerte); background: var(--panel); border-radius: var(--r-s); font-weight: 700; font-family: var(--fuente-titulo); font-size: 1.05rem; cursor: pointer; padding: .25rem; line-height: 1.1; position: relative; }
 .rejilla-botones button.area { font-family: var(--fuente); font-size: .82rem; }
 .rejilla-botones button[aria-pressed='true'] { background: var(--tinta); color: var(--panel); border-color: var(--tinta); }
+.rejilla-botones button.atrasada { border-color: var(--media); background: var(--media-suave); color: var(--media); }
 .rejilla-botones button .marca-fs { position: absolute; top: 3px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--alta); }
 .categorias { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: .45rem; }
 .categorias button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .3rem; min-height: 84px; border: 1px solid var(--linea-fuerte); border-radius: var(--r); background: var(--panel); cursor: pointer; font-weight: 700; font-size: .8rem; text-align: center; padding: .4rem; line-height: 1.15; color: var(--tinta-2); }
@@ -556,3 +557,14 @@ details.rol-ayuda > div { padding: 0 1rem 1rem; }
 .proximas-tareas { display: flex; gap: .6rem; overflow-x: auto; padding-bottom: .2rem; }
 .proxima-tarea { flex: none; width: 250px; background: var(--panel); border: 1px solid var(--linea); border-radius: var(--r); padding: .7rem .8rem; text-decoration: none; color: inherit; display: flex; flex-direction: column; gap: .35rem; box-shadow: var(--sombra); }
 .proxima-tarea.vencida { border-color: var(--alta); }
+.enlace { background: none; border: 0; padding: 0; font: inherit; color: var(--acento-tinta); font-weight: 600; cursor: pointer; text-align: left; }
+.enlace:hover { text-decoration: underline; }
+.tabla-pendientes tbody tr:hover td { background: var(--casilla); }
+.tabla-pendientes tr.nueva td { background: color-mix(in srgb, var(--acento) 8%, var(--panel)); }
+.tabla-pendientes td { white-space: nowrap; }
+.tabla-pendientes td.ancho { white-space: normal; width: 100%; max-width: 0; min-width: 130px; }
+.tabla-pendientes .semaforo { white-space: nowrap; }
+.tabla-pendientes { font-size: .86rem; }
+.tabla-pendientes th, .tabla-pendientes td { padding: .5rem .5rem; }
+.tabla-pendientes td.tiempo { white-space: normal; min-width: 118px; }
+.tabla-pendientes td.tiempo .semaforo { white-space: normal; }

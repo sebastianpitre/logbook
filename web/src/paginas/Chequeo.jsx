@@ -13,7 +13,9 @@ export default function Chequeo() {
   const nav = useNavigate();
   const [p] = useSearchParams();
   const [items, setItems] = useState(null);
-  const [unidadId, setUnidadId] = useState(unidadSel || unidadesActivas[0]?.id || null);
+  const [unidadId, setUnidadId] = useState(Number(p.get('pendientes')) || unidadSel || unidadesActivas[0]?.id || null);
+  const [atrasadas, setAtrasadas] = useState(null);
+  const [soloAtrasadas, setSoloAtrasadas] = useState(!!p.get('pendientes'));
   const [ubicacionId, setUbicacionId] = useState(Number(p.get('ubicacion')) || null);
   const [buscar, setBuscar] = useState('');
   const [res, setRes] = useState({});
@@ -21,6 +23,11 @@ export default function Chequeo() {
   const [enviando, setEnviando] = useState(false);
   const [listo, setListo] = useState(null);
   useEffect(() => { api.get('/api/chequeo/items').then(setItems).catch((e) => avisar(e.message, 'error')); }, [avisar]);
+  // 7.5 Chequeo programado: habitaciones que se pasaron del plazo de revisión
+  useEffect(() => {
+    if (!catalogo.ajustes.chequeoCadaDias || !unidadId) { setAtrasadas(null); return; }
+    api.get(`/api/chequeos/pendientes?unidad=${unidadId}`).then((r) => setAtrasadas(new Map(r.filas.map((f) => [f.ubicacionId, f])))).catch(() => setAtrasadas(null));
+  }, [unidadId, catalogo.ajustes.chequeoCadaDias, listo]);
   useEffect(() => { if (!unidadId && unidadesActivas.length) setUnidadId(unidadSel || unidadesActivas[0].id); }, [unidadId, unidadesActivas, unidadSel]);
   const ubicacion = catalogo.ubicaciones.find((u) => u.id === ubicacionId);
   const lista = useMemo(() => (items || []).filter((i) => i.activo && (!ubicacion || i.clase === 'ambas' || i.clase === ubicacion.clase)), [items, ubicacion]);
@@ -70,7 +77,17 @@ export default function Chequeo() {
             <h2>¿Qué habitación va a revisar?</h2>
             {unidadesActivas.length > 1 && <div className="chips" style={{ marginBottom: '.6rem' }}>{unidadesActivas.map((u) => <button key={u.id} className="chip" aria-pressed={u.id === unidadId} onClick={() => setUnidadId(u.id)}>{u.nombre}</button>)}</div>}
             <input className="entrada" type="search" placeholder="Buscar" value={buscar} onChange={(e) => setBuscar(e.target.value)} style={{ marginBottom: '.6rem' }} aria-label="Buscar ubicación" />
-            <div className="rejilla-botones">{habitaciones.filter((u) => u.clase === 'habitacion').map((u) => <button key={u.id} onClick={() => setUbicacionId(u.id)}>{u.nombre}</button>)}</div>
+            {atrasadas && (
+              <div className={`banda ${atrasadas.size ? 'alerta' : 'ok'}`} style={{ marginBottom: '.6rem' }}>
+                <Icon n={atrasadas.size ? 'calendario' : 'check'} />
+                <span className="crece">{atrasadas.size ? `${atrasadas.size} ${atrasadas.size === 1 ? 'habitación lleva' : 'habitaciones llevan'} más de ${catalogo.ajustes.chequeoCadaDias} días sin chequeo.` : `Todas las habitaciones están al día (cada ${catalogo.ajustes.chequeoCadaDias} días).`}</span>
+                {atrasadas.size > 0 && <button className="btn btn-chico" onClick={() => setSoloAtrasadas(!soloAtrasadas)}>{soloAtrasadas ? 'Ver todas' : 'Ver solo esas'}</button>}
+              </div>
+            )}
+            <div className="rejilla-botones">{habitaciones.filter((u) => u.clase === 'habitacion' && (!soloAtrasadas || !atrasadas || atrasadas.has(u.id))).map((u) => {
+              const a = atrasadas?.get(u.id);
+              return <button key={u.id} className={a ? 'atrasada' : ''} onClick={() => setUbicacionId(u.id)} title={a ? (a.dias == null ? 'Nunca revisada' : `Última revisión hace ${a.dias} días`) : undefined}>{u.nombre}{a && <span className="mini" style={{ display: 'block', fontWeight: 500 }}>{a.dias == null ? 'sin revisar' : `hace ${a.dias} d`}</span>}</button>;
+            })}</div>
             <p className="tenue peq" style={{ marginTop: '.6rem' }}>Áreas:</p>
             <div className="rejilla-botones" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(120px, 1fr))' }}>{habitaciones.filter((u) => u.clase === 'area').map((u) => <button key={u.id} className="area" onClick={() => setUbicacionId(u.id)}>{u.nombre}</button>)}</div>
           </section>

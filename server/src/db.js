@@ -325,7 +325,7 @@ create table if not exists plantillas (
   nombre text not null,
   codigo text not null,
   version text not null default '01',
-  fecha_version date not null default current_date,
+  fecha_version date not null default ((now() at time zone 'America/Bogota')::date),
   clase_id int references clases_activo(id),
   actividades jsonb not null default '[]',
   mediciones jsonb not null default '[]',
@@ -520,6 +520,42 @@ alter table reporte_fotos add column if not exists tarea_activo_id int reference
 alter table reportes add column if not exists tarea_programada_id int references tareas_programadas(id);
 alter table reportes drop constraint if exists reportes_origen_check;
 alter table reportes add constraint reportes_origen_check check (origen in ('manual','preventivo','chequeo','cronograma'));
+-- Fase 4: versión del formato con la que se ejecutó cada tarea (los PDF viejos no cambian si el formato sube de versión)
+alter table tareas_programadas add column if not exists formato jsonb;
+-- 7.1 Avisos por WhatsApp (solo a quien dé su número y acepte)
+alter table usuarios add column if not exists telefono text;
+alter table usuarios add column if not exists avisos_whatsapp boolean not null default false;
+-- 7.2 Venta perdida: tarifa por hora de la unidad y, si difiere, de la habitación
+alter table unidades add column if not exists tarifa_hora numeric;
+alter table ubicaciones add column if not exists tarifa_hora numeric;
+-- 7.3 Costos: mano de obra propia e inventario opcional de repuestos
+alter table reportes add column if not exists costo_mano_obra numeric not null default 0;
+create table if not exists repuestos (
+  id serial primary key,
+  nombre text not null,
+  unidad_medida text not null default 'und',
+  existencia numeric not null default 0,
+  minimo numeric not null default 0,
+  valor_unitario numeric not null default 0,
+  activo boolean not null default true,
+  aviso_minimo_en timestamptz,
+  creado timestamptz not null default now()
+);
+create unique index if not exists repuestos_nombre on repuestos(lower(nombre));
+create table if not exists repuesto_movimientos (
+  id serial primary key,
+  repuesto_id int not null references repuestos(id),
+  cantidad numeric not null,
+  motivo text not null,
+  reporte_id int references reportes(id),
+  usuario_id int references usuarios(id),
+  nombre_actor text,
+  creado timestamptz not null default now()
+);
+create index if not exists repuesto_movimientos_repuesto on repuesto_movimientos(repuesto_id, creado desc);
+alter table materiales add column if not exists repuesto_id int references repuestos(id);
+-- 7.4 Aviso de certificación de proveedor por vencer
+alter table proveedores add column if not exists aviso_certificacion_en date;
 `;
 
 export async function migrar(db) {

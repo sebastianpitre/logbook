@@ -164,7 +164,7 @@ export function FormPlan({ d0, onCerrar, onListo }) {
             <div className="segmentado"><button aria-pressed={d.responsableTipo === 'interno'} onClick={() => set('responsableTipo', 'interno')}>Interno</button><button aria-pressed={d.responsableTipo === 'externo'} onClick={() => set('responsableTipo', 'externo')}>Proveedor externo</button></div></div>
           {d.responsableTipo === 'interno' ? (
             <label className="campo"><span>Persona</span><select className="entrada" value={d.responsableId ?? ''} onChange={(e) => set('responsableId', e.target.value ? Number(e.target.value) : null)}>
-              <option value="">Sin asignar (lo ve todo mantenimiento)</option>{aux.responsables.map((r) => <option key={r.id} value={r.id}>{r.nombre}</option>)}</select></label>
+              <option value="">Sin asignar (lo ve todo mantenimiento)</option>{aux.responsables.map((r) => <option key={r.id} value={r.id}>{r.nombre}{r.enTurno ? ' · de turno hoy' : ''}</option>)}</select></label>
           ) : (
             <label className="campo"><span>Proveedor</span><select className="entrada" value={d.proveedorId ?? ''} onChange={(e) => set('proveedorId', e.target.value ? Number(e.target.value) : null)}>
               <option value="">Elegir…</option>{aux.proveedores.map((p) => <option key={p.id} value={p.id}>{p.nombre}{p.especialidad ? ` · ${p.especialidad}` : ''}</option>)}</select>

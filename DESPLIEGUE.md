@@ -38,6 +38,30 @@ cd ~/logbook && sudo ./logbook.sh actualizar
 
 Hace `git pull` (con su usuario, no como root, para usar sus credenciales de GitHub), un respaldo, reconstruye y espera a que responda. Las tablas y columnas nuevas se crean solas al arrancar (migraciones idempotentes en `server/src/db.js`): **no se pierden datos**.
 
+Si Alfil también cambió, actualícelo primero (así Logbook toma su token de integración):
+
+```bash
+cd ~/alfil && sudo ./alfil.sh actualizar && cd ~/logbook && sudo ./logbook.sh actualizar
+```
+
+## Integraciones opcionales (en `~/logbook/.env`)
+
+| Variable | Para qué |
+|---|---|
+| `ALFIL_URL` | Dirección de Alfil (por defecto `https://alfil.ocloudev.lat`) |
+| `ALFIL_TOKEN` | Lo pone solo `logbook.sh actualizar` copiando `INTEGRACION_TOKEN` de `~/alfil/.env` |
+| `WHATSAPP_TOKEN` | Token permanente de la app de Meta (WhatsApp Cloud API) |
+| `WHATSAPP_TELEFONO_ID` | Identificador del número de WhatsApp Business en Meta |
+| `WHATSAPP_PLANTILLA` | Nombre de la plantilla aprobada (por defecto `aviso_logbook`) |
+| `WHATSAPP_IDIOMA` | Idioma de la plantilla (por defecto `es`) |
+
+**WhatsApp, paso a paso** (solo si gerencia lo quiere; tiene costo por mensaje en Meta):
+1. En developers.facebook.com cree una app tipo «Empresa», agregue WhatsApp y registre el número del negocio.
+2. En el Administrador de WhatsApp cree una plantilla de categoría «Utilidad» llamada `aviso_logbook`, en español, con este cuerpo: `{{1}}` · `{{2}}` · Ver: `{{3}}`.
+3. Cree un usuario del sistema con token permanente y permiso `whatsapp_business_messaging`.
+4. Agregue `WHATSAPP_TOKEN=…` y `WHATSAPP_TELEFONO_ID=…` al `.env` y corra `sudo ./logbook.sh actualizar`.
+5. Cada persona entra a Configuración → Mi cuenta → Avisos por WhatsApp, escribe su celular y lo activa.
+
 ## Otros comandos
 
 | Comando | Qué hace |

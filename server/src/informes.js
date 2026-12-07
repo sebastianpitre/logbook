@@ -31,7 +31,7 @@ export function rutasInformes(app, { db }) {
     const reportes = rows.map(mapReporte);
 
     const { rows: bloqueos } = await db.query(
-      `select b.ubicacion_id, b.desde, b.hasta, ub.nombre as ubicacion, un.nombre as unidad
+      `select b.ubicacion_id, b.desde, b.hasta, ub.nombre as ubicacion, un.nombre as unidad, ub.unidad_id, coalesce(ub.tarifa_hora, un.tarifa_hora) as tarifa
          from bloqueos b join ubicaciones ub on ub.id = b.ubicacion_id join unidades un on un.id = ub.unidad_id
          join reportes r on r.id = b.reporte_id
         where ($1::boolean or ub.unidad_id = any($2)) and ($3::int is null or ub.unidad_id = $3)
@@ -43,9 +43,24 @@ export function rutasInformes(app, { db }) {
       `select distinct p.id, p.nombre from usuarios p join reportes r on r.responsable_id = p.id
         where ($1::boolean or r.unidad_id = any($2)) order by p.nombre`, [u.todas, u.unidades]);
 
+    // Mantenimientos del cronograma con costo (no tienen categoría, prioridad ni operador de pendiente: solo cuentan sin esos filtros)
+    const sinFiltrosDePendiente = !entero(q.categoria) && !q.prioridad && !entero(q.operador);
+    const { rows: cron } = sinFiltrosDePendiente ? await db.query(
+      `select x.costo, x.registrado_en as creado, t.unidad_id, un.nombre as unidad, e.id as equipo_id, e.codigo, e.nombre as activo, e.ubicacion_id, ub.nombre as ubicacion
+         from tarea_activos x join tareas_programadas t on t.id = x.tarea_id join unidades un on un.id = t.unidad_id
+         join equipos e on e.id = x.equipo_id left join ubicaciones ub on ub.id = e.ubicacion_id
+        where x.costo > 0 and x.registrado_en >= $1 and x.registrado_en < $2 and ($3::boolean or t.unidad_id = any($4)) and ($5::int is null or t.unidad_id = $5)`,
+      [D, H, u.todas, u.unidades, unidad]) : { rows: [] };
+    const idsActivos = [...new Set(reportes.map((r) => r.equipoId).filter(Boolean))];
+    const { rows: eqs } = idsActivos.length ? await db.query('select id, codigo, nombre from equipos where id = any($1)', [idsActivos]) : { rows: [] };
+    const activos = Object.fromEntries([...eqs, ...cron.map((c) => ({ id: c.equipo_id, codigo: c.codigo, nombre: c.activo }))].map((e) => [e.id, `${e.codigo} · ${e.nombre}`]));
+    const { rows: unidades } = unidad ? { rows: [] } : await db.query('select id, nombre from unidades where activa and ($1::boolean or id = any($2)) order by nombre', [u.todas, u.unidades]);
+
     const indicadores = calcularIndicadores({
       reportes, prioridades: prioridades.map((p) => ({ ...p, horasObjetivo: Number(p.horas_objetivo) })), desde, hasta, ahora: Date.now(),
-      bloqueos: bloqueos.map((b) => ({ ubicacionId: b.ubicacion_id, ubicacion: b.ubicacion, unidad: b.unidad, desde: b.desde, hasta: b.hasta })),
+      conTarifas: P.tarifas(u.rol), activos, unidades,
+      costosCronograma: cron.map((c) => ({ fecha: c.creado, costo: Number(c.costo), unidadId: c.unidad_id, unidad: c.unidad, ubicacionId: c.ubicacion_id, ubicacion: c.ubicacion || 'Sin ubicación', equipoId: c.equipo_id, activo: `${c.codigo} · ${c.activo}` })),
+      bloqueos: bloqueos.map((b) => ({ ubicacionId: b.ubicacion_id, ubicacion: b.ubicacion, unidadId: b.unidad_id, unidad: b.unidad, desde: b.desde, hasta: b.hasta, tarifa: Number(b.tarifa) || 0 })),
       agrupacion: ['dia', 'semana', 'mes'].includes(q.agrupacion) ? q.agrupacion : undefined,
     });
     return { ...indicadores, operadoresFiltro: operadores, filtros: { desde, hasta, unidad, categoria: entero(q.categoria), prioridad: q.prioridad || null, operador: entero(q.operador) } };

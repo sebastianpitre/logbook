@@ -474,7 +474,9 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
     if (t.estado !== 'programada') throw invalido('La tarea ya empezó o terminó.');
     await tx(db, async (c) => {
       await fijarActivos(c, t);
-      await c.query(`update tareas_programadas set estado = 'en_ejecucion', iniciada_en = coalesce(iniciada_en, now()), actualizado = now() where id = $1`, [t.id]);
+      await c.query(`update tareas_programadas set estado = 'en_ejecucion', iniciada_en = coalesce(iniciada_en, now()), actualizado = now(),
+        formato = coalesce(formato, (select jsonb_build_object('codigo', pl.codigo, 'version', pl.version, 'fecha', pl.fecha_version, 'nombre', pl.nombre)
+          from planes p join plantillas pl on pl.id = p.plantilla_id where p.id = tareas_programadas.plan_id)) where id = $1`, [t.id]);
     });
     emitir(t.unidad_id, t.id);
     return { ok: true };
@@ -527,7 +529,9 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
           [reg.id, tipo, lista, u.id]);
         if (rowCount !== lista.length) throw invalido('Alguna foto no es válida o ya se usó. Tómela de nuevo.');
       }
-      if (t.estado === 'programada') await c.query(`update tareas_programadas set estado = 'en_ejecucion', iniciada_en = coalesce(iniciada_en, now()), actualizado = now() where id = $1`, [t.id]);
+      if (t.estado === 'programada') await c.query(`update tareas_programadas set estado = 'en_ejecucion', iniciada_en = coalesce(iniciada_en, now()), actualizado = now(),
+        formato = coalesce(formato, (select jsonb_build_object('codigo', pl.codigo, 'version', pl.version, 'fecha', pl.fecha_version, 'nombre', pl.nombre)
+          from planes p join plantillas pl on pl.id = p.plantilla_id where p.id = tareas_programadas.plan_id)) where id = $1`, [t.id]);
       return reg.id;
     });
     emitir(t.unidad_id, t.id);

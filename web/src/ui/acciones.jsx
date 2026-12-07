@@ -47,35 +47,67 @@ export function useAcciones(alTerminar) {
   return [ejecutar, nodo];
 }
 
+// Repuestos del inventario (7.3): se cargan una vez; sin señal o sin inventario, el material se escribe a mano como siempre
+let repuestosCache = null;
+function useRepuestos() {
+  const [l, setL] = useState(repuestosCache || []);
+  useEffect(() => {
+    if (repuestosCache) return;
+    api.get('/api/repuestos').then((x) => { repuestosCache = x; setL(x); }).catch(() => {});
+  }, []);
+  return l;
+}
+
 function Materiales({ lista, setLista }) {
-  const cambiar = (i, k, v) => setLista(lista.map((m, j) => (j === i ? { ...m, [k]: v } : m)));
+  const repuestos = useRepuestos();
+  const cambiar = (i, k, v) => setLista(lista.map((m, j) => {
+    if (j !== i) return m;
+    const n = { ...m, [k]: v };
+    if (k === 'descripcion') {
+      const r = repuestos.find((x) => x.nombre.toLowerCase() === String(v).trim().toLowerCase());
+      n.repuestoId = r?.id ?? null;
+      if (r && (m.valorUnitario === '' || m.valorUnitario == null || Number(m.valorUnitario) === 0)) n.valorUnitario = r.valorUnitario || '';
+    }
+    return n;
+  }));
   return (
     <div className="pila-chica">
-      {lista.map((m, i) => (
-        <div key={i} style={{ display: 'grid', gridTemplateColumns: '80px 1fr auto', gap: '.35rem', alignItems: 'center', paddingBottom: '.35rem', borderBottom: '1px dashed var(--linea)' }}>
-          <input className="entrada" style={{ gridColumn: '1 / -1' }} placeholder="Repuesto o material" value={m.descripcion} onChange={(e) => cambiar(i, 'descripcion', e.target.value)} aria-label="Material" />
-          <input className="entrada" type="number" inputMode="decimal" min="0" step="any" placeholder="Cant." value={m.cantidad} onChange={(e) => cambiar(i, 'cantidad', e.target.value)} aria-label="Cantidad" />
-          <input className="entrada" type="number" inputMode="numeric" min="0" step="any" placeholder="Valor c/u" value={m.valorUnitario} onChange={(e) => cambiar(i, 'valorUnitario', e.target.value)} aria-label="Valor unitario" />
-          <button className="btn btn-icono btn-fantasma" onClick={() => setLista(lista.filter((_, j) => j !== i))} aria-label="Quitar material"><Icon n="cerrar" /></button>
-        </div>
-      ))}
-      <button className="btn btn-chico" onClick={() => setLista([...lista, { descripcion: '', cantidad: 1, valorUnitario: '' }])}><Icon n="mas" t={16} />Agregar material</button>
+      {repuestos.length > 0 && <datalist id="lista-repuestos">{repuestos.map((r) => <option key={r.id} value={r.nombre}>{`Quedan ${r.existencia} ${r.unidadMedida}`}</option>)}</datalist>}
+      {lista.map((m, i) => {
+        const rep = m.repuestoId && repuestos.find((x) => x.id === m.repuestoId);
+        return (
+          <div key={i} style={{ display: 'grid', gridTemplateColumns: '80px 1fr auto', gap: '.35rem', alignItems: 'center', paddingBottom: '.35rem', borderBottom: '1px dashed var(--linea)' }}>
+            <input className="entrada" style={{ gridColumn: '1 / -1' }} placeholder={repuestos.length ? 'Repuesto del inventario o material' : 'Repuesto o material'} list={repuestos.length ? 'lista-repuestos' : undefined}
+              value={m.descripcion} onChange={(e) => cambiar(i, 'descripcion', e.target.value)} aria-label="Material" />
+            {rep && <span className="tenue mini" style={{ gridColumn: '1 / -1', marginTop: '-.2rem' }}>Del inventario · quedan {rep.existencia} {rep.unidadMedida}</span>}
+            <input className="entrada" type="number" inputMode="decimal" min="0" step="any" placeholder="Cant." value={m.cantidad} onChange={(e) => cambiar(i, 'cantidad', e.target.value)} aria-label="Cantidad" />
+            <input className="entrada" type="number" inputMode="numeric" min="0" step="any" placeholder="Valor c/u" value={m.valorUnitario} onChange={(e) => cambiar(i, 'valorUnitario', e.target.value)} aria-label="Valor unitario" />
+            <button className="btn btn-icono btn-fantasma" onClick={() => setLista(lista.filter((_, j) => j !== i))} aria-label="Quitar material"><Icon n="cerrar" /></button>
+          </div>
+        );
+      })}
+      <button className="btn btn-chico" onClick={() => setLista([...lista, { descripcion: '', cantidad: 1, valorUnitario: '', repuestoId: null }])}><Icon n="mas" t={16} />Agregar material</button>
     </div>
   );
 }
 export const totalMateriales = (l) => l.reduce((s, m) => s + (Number(m.cantidad) || 0) * (Number(m.valorUnitario) || 0), 0);
-export const materialesValidos = (l) => l.filter((m) => m.descripcion.trim() && Number(m.cantidad) > 0).map((m) => ({ descripcion: m.descripcion.trim(), cantidad: Number(m.cantidad), valorUnitario: Number(m.valorUnitario) || 0 }));
+export const materialesValidos = (l) => l.filter((m) => m.descripcion.trim() && Number(m.cantidad) > 0)
+  .map((m) => ({ descripcion: m.descripcion.trim(), cantidad: Number(m.cantidad), valorUnitario: Number(m.valorUnitario) || 0, ...(m.repuestoId ? { repuestoId: m.repuestoId } : {}) }));
+/** Lo que se envía al servidor desde el bloque de costos. */
+export const cuerpoCostos = (c) => ({ materiales: materialesValidos(c.materiales), contratista: c.contratista.trim() || null, costoContratista: Number(c.costoContratista) || 0,
+  costoManoObra: Number(c.costoManoObra) || 0 });
 
-/** Bloque de costos: materiales y contratista externo (en el cierre o después). */
+/** Bloque de costos: materiales, mano de obra propia y contratista externo (en el cierre o después). */
 export function CamposCostos({ costos, setCostos }) {
   return (
     <div className="pila-chica">
       <Materiales lista={costos.materiales} setLista={(materiales) => setCostos({ ...costos, materiales })} />
       <div className="rejilla-campos" style={{ marginTop: '.5rem' }}>
+        <label className="campo"><span>Mano de obra propia</span><input className="entrada" type="number" inputMode="numeric" min="0" value={costos.costoManoObra ?? ''} onChange={(e) => setCostos({ ...costos, costoManoObra: e.target.value })} placeholder="0" /></label>
         <label className="campo"><span>Contratista externo</span><input className="entrada" value={costos.contratista} onChange={(e) => setCostos({ ...costos, contratista: e.target.value })} placeholder="Nombre (opcional)" /></label>
         <label className="campo"><span>Valor del contratista</span><input className="entrada" type="number" inputMode="numeric" min="0" value={costos.costoContratista} onChange={(e) => setCostos({ ...costos, costoContratista: e.target.value })} placeholder="0" /></label>
       </div>
-      <p className="peq suave">Total: <strong>{pesos(totalMateriales(costos.materiales) + (Number(costos.costoContratista) || 0))}</strong></p>
+      <p className="peq suave">Total: <strong>{pesos(totalMateriales(costos.materiales) + (Number(costos.costoContratista) || 0) + (Number(costos.costoManoObra) || 0))}</strong></p>
     </div>
   );
 }
@@ -91,7 +123,7 @@ export function DialogoAccion({ accion, reporte, onCerrar, onListo }) {
   const [fotos, setFotos] = useState([]);
   const [prio, setPrio] = useState(reporte.prioridad);
   const [verCostos, setVerCostos] = useState(false);
-  const [costos, setCostos] = useState({ materiales: [], contratista: '', costoContratista: '' });
+  const [costos, setCostos] = useState({ materiales: [], contratista: '', costoContratista: '', costoManoObra: '' });
   const [nombre, setNombre] = useState(() => usuario.persona || leerLocal('logbook:nombre-reportante', ''));
   const [proveedores, setProveedores] = useState([]);
   const [quienSel, setQuienSel] = useState('');
@@ -128,7 +160,7 @@ export function DialogoAccion({ accion, reporte, onCerrar, onListo }) {
     }
     if (accion === 'terminar') {
       cuerpo.nota = texto.trim(); cuerpo.fotos = idsFotos(fotos);
-      if (verCostos) Object.assign(cuerpo, { materiales: materialesValidos(costos.materiales), contratista: costos.contratista.trim() || null, costoContratista: Number(costos.costoContratista) || 0 });
+      if (verCostos) Object.assign(cuerpo, cuerpoCostos(costos));
     }
     if (['reabrir'].includes(accion)) cuerpo.comentario = texto.trim();
     if (accion === 'anular') cuerpo.motivo = texto.trim();
@@ -158,7 +190,8 @@ export function DialogoAccion({ accion, reporte, onCerrar, onListo }) {
           {!responsables.length && <p className="tenue">No hay operadores con acceso a esta unidad.</p>}
           {responsables.map((p) => (
             <label key={p.id} className="interruptor" style={{ padding: '.6rem .8rem' }}>
-              <span><strong>{p.nombre}</strong><span className="tenue peq" style={{ display: 'block' }}>{p.rol === 'jefe' ? 'Jefe de mantenimiento' : 'Operador'}</span></span>
+              <span><strong>{p.nombre}</strong>{p.enTurno && <span className="pill estado-terminado" style={{ marginLeft: '.4rem' }}>De turno</span>}
+                <span className="tenue peq" style={{ display: 'block' }}>{p.rol === 'jefe' ? 'Jefe de mantenimiento' : 'Operador'}{p.turno ? ` · ${p.turno.replace(/^De turno · /, '')}` : ''}</span></span>
               <input type="radio" name="responsable" style={{ width: 22, height: 22, accentColor: 'var(--acento)' }} checked={String(responsableId) === String(p.id)} onChange={() => setResponsableId(p.id)} />
             </label>
           ))}

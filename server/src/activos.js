@@ -28,7 +28,7 @@ select e.*, u.sigla as unidad_sigla, u.nombre as unidad_nombre, ub.nombre as ubi
        pv.nombre as proveedor,
        (select count(*) from reportes r where r.equipo_id = e.id and r.estado <> 'anulado')::int as fallas,
        (select count(*) from reportes r where r.equipo_id = e.id and r.estado in ${PEND})::int as abiertos,
-       (select coalesce(sum(r.costo_contratista), 0) + coalesce((select sum(m.cantidad * m.valor_unitario) from materiales m join reportes r2 on r2.id = m.reporte_id
+       (select coalesce(sum(r.costo_contratista + r.costo_mano_obra), 0) + coalesce((select sum(m.cantidad * m.valor_unitario) from materiales m join reportes r2 on r2.id = m.reporte_id
           where r2.equipo_id = e.id and r2.estado <> 'anulado'), 0) from reportes r where r.equipo_id = e.id and r.estado <> 'anulado') as costo_danos,
        (select coalesce(sum(h.costo), 0) from activo_historial h where h.equipo_id = e.id)
          + (select coalesce(sum(x.costo), 0) from tarea_activos x where x.equipo_id = e.id) as costo_mantenimientos,

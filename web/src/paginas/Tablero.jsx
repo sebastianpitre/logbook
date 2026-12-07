@@ -1,12 +1,12 @@
 // Tablero de pendientes: tarjetas ordenadas por prioridad y antigüedad, filtros, búsqueda y tiempo real.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, qs } from '../api.js';
 import { useApp, useEvento } from '../estado.jsx';
 import { Cabecera, SelectorUnidad } from '../Marco.jsx';
 import Icon from '../ui/Icon.jsx';
 import { TareasProximas } from '../ui/cronograma.jsx';
-import { Cargando, Modal, TarjetaReporte, Vacio, useAvisos } from '../ui/componentes.jsx';
+import { Cargando, Modal, PillEstado, PillPrioridad, Semaforo, TarjetaReporte, Vacio, fechaHora, pesos, useAvisos } from '../ui/componentes.jsx';
 import { estadoPush, activarPush } from '../pwa.js';
 import { leerLocal, guardarLocal } from '../estado.jsx';
 import { ESTADOS, NOMBRE_ESTADO } from '@logica/constantes.js';
@@ -26,7 +26,12 @@ const VISTAS = [
 const CAMPOS = ['estado', 'prioridad', 'categoria', 'ubicacion', 'responsable', 'reportadoPor', 'desde', 'hasta'];
 
 export default function Tablero() {
-  const { unidadSel, setUnidadSel, catalogo, ahora, ordenPrioridad, puede } = useApp();
+  const { unidadSel, setUnidadSel, catalogo, ahora, ordenPrioridad, puede, usuario } = useApp();
+  // 7.7 Vista en tabla para escritorio (gerencia la abre por defecto; jefe y administración pueden elegirla)
+  const puedeTabla = ['gerencia', 'jefe', 'admin'].includes(usuario.rol);
+  const [modo, setModoRaw] = useState(() => leerLocal('logbook:tablero-modo', usuario.rol === 'gerencia' ? 'tabla' : 'tarjetas'));
+  const setModo = (m) => { setModoRaw(m); guardarLocal('logbook:tablero-modo', m); };
+  const enTabla = puedeTabla && modo === 'tabla';
   const avisar = useAvisos();
   const [params, setParams] = useSearchParams();
   const vista = VISTAS.find((v) => v.k === params.get('vista')) || VISTAS[0];
@@ -107,6 +112,12 @@ export default function Tablero() {
             <Icon n="filtro" />{nFiltros > 0 ? <span>Filtros ({nFiltros})</span> : <span className="solo-escritorio">Filtros</span>}
           </button>
           <div className="solo-escritorio fila">
+            {puedeTabla && (
+              <div className="segmentado" role="group" aria-label="Forma de ver">
+                <button aria-pressed={!enTabla} onClick={() => setModo('tarjetas')} title="Tarjetas"><Icon n="lista" t={15} />Tarjetas</button>
+                <button aria-pressed={enTabla} onClick={() => setModo('tabla')} title="Tabla"><Icon n="tabla" t={15} />Tabla</button>
+              </div>
+            )}
             <button className="btn btn-icono" onClick={exportar} disabled={!filas.length} title="Descargar Excel" aria-label="Descargar Excel"><Icon n="descargar" /></button>
             <a className="btn btn-icono" href={`/imprimir/lista?${qs(consulta)}`} target="_blank" rel="noreferrer" title="Imprimir o guardar PDF" aria-label="Imprimir o guardar PDF"><Icon n="imprimir" /></a>
           </div>
@@ -132,10 +143,13 @@ export default function Tablero() {
             texto={vista.k === 'abiertos' && !nFiltros ? 'No hay daños pendientes. Cuando alguien reporte uno, aparecerá aquí al instante.' : null}
             accion={vista.k === 'abiertos' ? <Link to="/reportar" className="btn btn-primario"><Icon n="camara" />Reportar daño</Link> : null} /></div>
         ) : (
-          <div className="lista-tarjetas">
-            {[...filas].sort((a, b) => (vista.q.orden === 'recientes' ? 0 : (ordenPrioridad[a.prioridad] ?? 9) - (ordenPrioridad[b.prioridad] ?? 9) || new Date(a.creado) - new Date(b.creado)))
-              .map((r) => <TarjetaReporte key={r.id} r={r} nueva={nuevos.has(r.id)} />)}
-          </div>
+          <>
+            {enTabla && <div className="solo-escritorio-bloque"><TablaPendientes filas={filas} nuevos={nuevos} variasUnidades={!unidadSel && catalogo.unidades.length > 1} /></div>}
+            <div className={`lista-tarjetas ${enTabla ? 'solo-movil-bloque' : ''}`}>
+              {[...filas].sort((a, b) => (vista.q.orden === 'recientes' ? 0 : (ordenPrioridad[a.prioridad] ?? 9) - (ordenPrioridad[b.prioridad] ?? 9) || new Date(a.creado) - new Date(b.creado)))
+                .map((r) => <TarjetaReporte key={r.id} r={r} nueva={nuevos.has(r.id)} />)}
+            </div>
+          </>
         )}
         {filas.length > 0 && (
           <div className="fila solo-movil" style={{ justifyContent: 'center' }}>
@@ -210,3 +224,58 @@ function BannerAvisos() {
     </div>
   );
 }
+
+/** Tabla densa para escritorio: se ordena por cualquier columna y cada fila abre el pendiente. */
+function TablaPendientes({ filas, nuevos, variasUnidades }) {
+  const { ordenPrioridad, ahora } = useApp();
+  const nav = useNavigate();
+  const [orden, setOrden] = useState({ k: 'prioridad', asc: true });
+  const COLS = [
+    { k: 'codigo', t: 'Número', v: (r) => r.codigo },
+    ...(variasUnidades ? [{ k: 'unidad', t: 'Unidad', v: (r) => r.sigla }] : []),
+    { k: 'ubicacion', t: 'Ubicación', v: (r) => r.ubicacion },
+    { k: 'titulo', t: 'Daño', v: (r) => r.titulo },
+    { k: 'prioridad', t: 'Prioridad', v: (r) => ordenPrioridad[r.prioridad] ?? 9 },
+    { k: 'estado', t: 'Estado', v: (r) => r.estado },
+    { k: 'responsable', t: 'Responsable', v: (r) => r.responsable || '~' },
+    { k: 'tiempo', t: 'Tiempo', v: (r) => semaforo(r, ahora)?.restante ?? Infinity },
+    { k: 'creado', t: 'Reportado', v: (r) => new Date(r.creado).getTime() },
+    { k: 'costo', t: 'Costo', v: (r) => Number(r.costo) || 0, der: true },
+  ];
+  const col = COLS.find((c) => c.k === orden.k) || COLS[0];
+  const lista = [...filas].sort((a, b) => {
+    const x = col.v(a), y = col.v(b);
+    const c = typeof x === 'string' ? x.localeCompare(y, 'es', { numeric: true }) : x - y;
+    return (orden.asc ? c : -c) || new Date(a.creado) - new Date(b.creado);
+  });
+  const cab = (c) => (
+    <th key={c.k} className={c.der ? 'der' : ''} aria-sort={orden.k === c.k ? (orden.asc ? 'ascending' : 'descending') : 'none'}>
+      <button className="enlace" style={{ color: 'inherit', fontWeight: 700 }} onClick={() => setOrden({ k: c.k, asc: orden.k === c.k ? !orden.asc : true })}>
+        {c.t}{orden.k === c.k ? (orden.asc ? ' ▲' : ' ▼') : ''}</button>
+    </th>
+  );
+  return (
+    <div className="panel tabla-envoltura">
+      <table className="tabla tabla-pendientes">
+        <thead><tr>{COLS.map(cab)}</tr></thead>
+        <tbody>
+          {lista.map((r) => (
+            <tr key={r.id} className={nuevos.has(r.id) ? 'nueva' : ''} onClick={() => nav(`/pendiente/${r.id}`)} style={{ cursor: 'pointer' }}>
+              <td><Link to={`/pendiente/${r.id}`} className="codigo" onClick={(e) => e.stopPropagation()}>{r.codigo}</Link></td>
+              {variasUnidades && <td title={r.unidad}>{r.sigla}</td>}
+              <td>{r.ubicacionClase === 'habitacion' ? `Hab. ${r.ubicacion}` : r.ubicacion}{r.fueraDeServicio && !['verificado', 'anulado'].includes(r.estado) && <span className="pill fuera" style={{ marginLeft: 6 }}><Icon n="bloqueo" t={12} />F. S.</span>}</td>
+              <td className="ancho" title={r.titulo}><span className="cortar" style={{ display: 'block' }}>{r.titulo}</span></td>
+              <td><PillPrioridad codigo={r.prioridad} /></td>
+              <td><PillEstado estado={r.estado} /></td>
+              <td>{r.responsable || <span className="tenue">Sin asignar</span>}</td>
+              <td className="tiempo"><Semaforo r={r} /></td>
+              <td className="peq" title={fechaHora(r.creado)}>{fechaCorta(r.creado)}</td>
+              <td className="der num">{Number(r.costo) > 0 ? pesos(r.costo) : <span className="tenue">—</span>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+const fechaCorta = (v) => new Intl.DateTimeFormat('es-CO', { timeZone: 'America/Bogota', day: 'numeric', month: 'short' }).format(new Date(v));

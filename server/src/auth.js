@@ -38,7 +38,7 @@ const RUTAS_CAMBIO_CLAVE = [/^GET \/api\/auth\/yo$/, /^PUT \/api\/auth\/clave$/,
 
 export async function cargarUsuario(db, where, valor) {
   const { rows } = await db.query(
-    `select u.id, u.usuario, u.cedula, u.nombre, u.cargo, u.rol, u.compartido, u.debe_cambiar_clave, u.todas_unidades, u.activo, u.nombres_frecuentes,
+    `select u.id, u.usuario, u.cedula, u.nombre, u.cargo, u.rol, u.compartido, u.debe_cambiar_clave, u.todas_unidades, u.activo, u.nombres_frecuentes, u.telefono, u.avisos_whatsapp,
             coalesce(array_agg(uu.unidad_id order by uu.unidad_id) filter (where uu.unidad_id is not null), '{}') as unidades
        from usuarios u left join usuario_unidades uu on uu.usuario_id = u.id
       where ${where} group by u.id`, [valor]);
@@ -47,6 +47,7 @@ export async function cargarUsuario(db, where, valor) {
   return {
     id: u.id, usuario: u.usuario, cedula: u.cedula, nombre: u.nombre, cargo: u.cargo, rol: u.rol, compartido: u.compartido, activo: u.activo,
     debeCambiar: u.debe_cambiar_clave, todas: u.rol === 'gerencia' || u.todas_unidades, unidades: u.unidades, nombresFrecuentes: u.nombres_frecuentes || [],
+    telefono: u.telefono || null, avisosWhatsapp: !!u.avisos_whatsapp,
   };
 }
 
@@ -83,7 +84,7 @@ export function rutasAuth(app, { db, seguro, intentosIngreso = 8 }) {
     const ruta = req.url.split('?')[0];
     if (!ruta.startsWith('/api/')) return;
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && req.headers['x-logbook'] !== '1') throw prohibido('Petición rechazada.');
-    const publica = ruta === '/api/auth/login' || ruta === '/api/salud';
+    const publica = ruta === '/api/auth/login' || ruta === '/api/salud' || (req.method === 'GET' && ruta.startsWith('/api/publico/'));
     if (publica) return;
     if (!req.usuario) throw new ErrorHttp(401, 'Inicie sesión para continuar.');
     if (req.usuario.debeCambiar && !RUTAS_CAMBIO_CLAVE.some((r) => r.test(`${req.method} ${ruta}`))) {

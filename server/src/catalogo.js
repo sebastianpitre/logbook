@@ -10,6 +10,8 @@ import { rolesQuePuedeCrear, P } from './logic/permisos.js';
 
 const ORDEN_NATURAL = `nullif(substring(nombre from '^[0-9]+'), '')::numeric nulls last, lower(nombre)`;
 
+import { cruzarTurnos, ordenarPorTurno, textoTurno } from './logic/mejoras.js';
+
 const mapUnidad = (r) => ({ id: r.id, nombre: r.nombre, sigla: r.sigla, activa: r.activa });
 const mapUbicacion = (r) => ({ id: r.id, unidadId: r.unidad_id, clase: r.clase, nombre: r.nombre, tipo: r.tipo, activa: r.activa, orden: r.orden, fueraDeServicio: !!r.fuera, fueraDesde: r.fuera_desde ?? null });
 const mapCategoria = (r) => ({ id: r.id, nombre: r.nombre, icono: r.icono, activa: r.activa, orden: r.orden });
@@ -38,7 +40,7 @@ function validarAccesoUsuario(rol, todas, unidades) {
   return { todas: false, unidades };
 }
 
-export function rutasCatalogo(app, { db, eventos }) {
+export function rutasCatalogo(app, { db, eventos, alfil = null }) {
   const avisarCambio = () => eventos.emitir({ tipo: 'catalogo' });
 
   // Todo lo que la app necesita para trabajar (también se guarda en el celular para el modo sin señal)
@@ -187,7 +189,7 @@ export function rutasCatalogo(app, { db, eventos }) {
 
   // ---------- Ajustes generales
   app.put('/api/ajustes', { schema: { body: { type: 'object', additionalProperties: false, properties: {
-    horasVerificacionAuto: { type: 'number', minimum: 1, maximum: 720 }, jefeGestionaUsuarios: { type: 'boolean' } } } } }, async (req) => {
+    horasVerificacionAuto: { type: 'number', minimum: 1, maximum: 720 }, jefeGestionaUsuarios: { type: 'boolean' }, chequeoCadaDias: { type: 'integer', minimum: 0, maximum: 365 } } } } }, async (req) => {
     exigirRol(req, 'gerencia');
     const actual = await leerAjustes(db);
     const nuevo = { ...actual, ...req.body };
@@ -232,7 +234,13 @@ export function rutasCatalogo(app, { db, eventos }) {
          and ($1::int is null or u.todas_unidades or exists (select 1 from usuario_unidades x where x.usuario_id = u.id and x.unidad_id = $1))
          and ($2::boolean or u.todas_unidades or exists (select 1 from usuario_unidades x where x.usuario_id = u.id and x.unidad_id = any($3)))
        order by u.rol desc, u.nombre`, [unidadId, req.usuario.todas, req.usuario.unidades]);
-    return rows;
+    // 7.6 Con Alfil conectado: quién está de turno hoy va primero
+    const turnos = alfil ? await alfil.turnos() : null;
+    if (!turnos) return rows;
+    const { rows: ced } = await db.query('select id, cedula from usuarios where id = any($1)', [rows.map((r) => r.id)]);
+    const cedulas = new Map(ced.map((x) => [x.id, x.cedula]));
+    const cruce = cruzarTurnos(rows.map((r) => ({ ...r, cedula: cedulas.get(r.id) })), turnos);
+    return ordenarPorTurno(rows.map((r) => ({ ...r, enTurno: cruce.has(r.id), turno: textoTurno(cruce.get(r.id)) })));
   });
 
   const esquemaUsuario = { type: 'object', additionalProperties: false, properties: {

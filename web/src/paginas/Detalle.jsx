@@ -6,7 +6,7 @@ import { useApp, useEvento, leerLocal, guardarLocal } from '../estado.jsx';
 import { Cabecera } from '../Marco.jsx';
 import Icon from '../ui/Icon.jsx';
 import { CampoFotos, Cargando, Espera, Galeria, Modal, PillEstado, PillPrioridad, Semaforo, Vacio, fechaHora, idsFotos, fotosListas, lugarDe, pesos, numero, useAvisos } from '../ui/componentes.jsx';
-import { BotonesAccion, CamposCostos, materialesValidos, useAcciones, ICONO_ACCION } from '../ui/acciones.jsx';
+import { BotonesAccion, CamposCostos, cuerpoCostos, useAcciones, ICONO_ACCION } from '../ui/acciones.jsx';
 import { NOMBRE_ESTADO } from '@logica/constantes.js';
 import { plural } from '@logica/texto.js';
 import { duracion, ms, hoyBogota, formatoFecha } from '@logica/fechas.js';
@@ -132,14 +132,15 @@ export default function Detalle() {
           </div>
         </section>
 
-        {(r.materiales.length > 0 || r.costoContratista > 0 || (r.puedeCostos && ['terminado', 'verificado'].includes(r.estado))) && (
+        {(r.materiales.length > 0 || r.costoContratista > 0 || r.costoManoObra > 0 || (r.puedeCostos && ['terminado', 'verificado'].includes(r.estado))) && (
           <section className="panel">
             <div className="panel-cab"><h2>Materiales y costos</h2>{r.puedeCostos && <button className="btn btn-chico" onClick={() => setEditarCostos(true)}><Icon n="editar" t={15} />Editar</button>}</div>
             <div className="panel-cuerpo">
-              {!r.materiales.length && !r.costoContratista ? <p className="tenue peq">Sin materiales registrados.</p> : (
+              {!r.materiales.length && !r.costoContratista && !r.costoManoObra ? <p className="tenue peq">Sin materiales registrados.</p> : (
                 <table className="tabla">
                   <tbody>
                     {r.materiales.map((m) => <tr key={m.id}><td>{m.descripcion}</td><td className="der">{numero(m.cantidad, 2)} × {pesos(m.valorUnitario)}</td><td className="der">{pesos(m.cantidad * m.valorUnitario)}</td></tr>)}
+                    {r.costoManoObra > 0 && <tr><td>Mano de obra propia</td><td /><td className="der">{pesos(r.costoManoObra)}</td></tr>}
                     {r.costoContratista > 0 && <tr><td>Contratista: {r.contratista || 'externo'}</td><td /><td className="der">{pesos(r.costoContratista)}</td></tr>}
                     <tr><td><strong>Total</strong></td><td /><td className="der"><strong>{pesos(r.costo)}</strong></td></tr>
                   </tbody>
@@ -195,14 +196,14 @@ export default function Detalle() {
 function EditarCostos({ r, onCerrar, onListo }) {
   const avisar = useAvisos();
   const [costos, setCostos] = useState({
-    materiales: r.materiales.map((m) => ({ descripcion: m.descripcion, cantidad: m.cantidad, valorUnitario: m.valorUnitario })),
-    contratista: r.contratista || '', costoContratista: r.costoContratista || '',
+    materiales: r.materiales.map((m) => ({ descripcion: m.descripcion, cantidad: m.cantidad, valorUnitario: m.valorUnitario, repuestoId: m.repuestoId ?? null })),
+    contratista: r.contratista || '', costoContratista: r.costoContratista || '', costoManoObra: r.costoManoObra || '',
   });
   const [enviando, setEnviando] = useState(false);
   const guardar = async () => {
     setEnviando(true);
     try {
-      await api.put(`/api/reportes/${r.id}/costos`, { materiales: materialesValidos(costos.materiales), contratista: costos.contratista.trim() || null, costoContratista: Number(costos.costoContratista) || 0 });
+      await api.put(`/api/reportes/${r.id}/costos`, cuerpoCostos(costos));
       avisar('Costos guardados.'); onListo();
     } catch (e) { avisar(e.message, 'error'); setEnviando(false); }
   };

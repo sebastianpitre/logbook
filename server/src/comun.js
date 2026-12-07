@@ -7,7 +7,7 @@ select r.*, u.sigla, u.nombre as unidad_nombre, ub.nombre as ubicacion, ub.clase
        resp.nombre as responsable, rep.nombre as reportado_por_nombre, rep.compartido as reportado_compartido,
        (select f.id from reporte_fotos f where f.reporte_id = r.id and f.tipo = 'antes' order by f.id limit 1) as foto_id,
        (select count(*) from comentarios k where k.reporte_id = r.id)::int as n_comentarios,
-       coalesce((select sum(m.cantidad * m.valor_unitario) from materiales m where m.reporte_id = r.id), 0) + r.costo_contratista as costo
+       coalesce((select sum(m.cantidad * m.valor_unitario) from materiales m where m.reporte_id = r.id), 0) + r.costo_contratista + r.costo_mano_obra as costo
   from reportes r
   join unidades u on u.id = r.unidad_id
   join ubicaciones ub on ub.id = r.ubicacion_id
@@ -31,7 +31,7 @@ export function mapReporte(r) {
     terminadoEn: r.terminado_en, notaCierre: r.nota_cierre, verificadoEn: r.verificado_en, verificacionAuto: r.verificacion_auto,
     anuladoEn: r.anulado_en, motivoAnulacion: r.motivo_anulacion, vecesReabierto: r.veces_reabierto,
     fotoId: r.foto_id ?? null, nComentarios: r.n_comentarios ?? 0, costo: Number(r.costo ?? 0),
-    contratista: r.contratista, costoContratista: Number(r.costo_contratista ?? 0), actualizado: r.actualizado,
+    contratista: r.contratista, costoContratista: Number(r.costo_contratista ?? 0), costoManoObra: Number(r.costo_mano_obra ?? 0), actualizado: r.actualizado,
     esperaQuien: r.espera_quien ?? null, esperaProveedorId: r.espera_proveedor_id ?? null, esperaCompromiso: r.espera_compromiso ?? null,
     motivoPrioridad: r.motivo_prioridad ?? null,
   };

@@ -4,6 +4,7 @@ import { invalido, noEncontrado, prohibido, exigirUnidad, nombreActor } from './
 import { SQL_REPORTE, mapReporte, usuariosDeUnidad, entero } from './comun.js';
 import { adjuntarFotos } from './fotos.js';
 import { actualizarEstadoPorReportes } from './activos.js';
+import { moverInventario } from './mejoras.js';
 import { ABIERTOS, PENDIENTES, ESTADOS, codigoReporte, PRIORIDAD_FUERA_DE_SERVICIO } from './logic/constantes.js';
 import { ACCIONES, accionesDisponibles, validarAccion } from './logic/flujo.js';
 import { esFechaValida, inicioDia, finDia, hoyBogota, formatoFecha } from './logic/fechas.js';
@@ -30,22 +31,36 @@ async function liberarBloqueos(c, reporteId) {
 }
 
 const limpiarMateriales = (l) => (Array.isArray(l) ? l : [])
-  .map((m) => ({ descripcion: String(m.descripcion || '').trim().slice(0, 120), cantidad: Number(m.cantidad) || 0, valorUnitario: Number(m.valorUnitario) || 0 }))
+  .map((m) => ({ descripcion: String(m.descripcion || '').trim().slice(0, 120), cantidad: Number(m.cantidad) || 0, valorUnitario: Number(m.valorUnitario) || 0,
+    repuestoId: Number.isInteger(m.repuestoId) ? m.repuestoId : null }))
   .filter((m) => m.descripcion && m.cantidad > 0 && m.cantidad < 1e6 && m.valorUnitario >= 0 && m.valorUnitario < 1e10);
 
-async function guardarCostos(c, reporteId, usuarioId, { materiales, contratista, costoContratista }) {
+async function guardarCostos(c, reporteId, usuarioId, { materiales, contratista, costoContratista, costoManoObra }) {
   if (materiales !== undefined) {
+    const { rows: antes } = await c.query('select repuesto_id, cantidad from materiales where reporte_id = $1', [reporteId]);
     await c.query('delete from materiales where reporte_id = $1', [reporteId]);
-    for (const m of limpiarMateriales(materiales)) {
-      await c.query('insert into materiales (reporte_id, descripcion, cantidad, valor_unitario, usuario_id) values ($1, $2, $3, $4, $5)',
-        [reporteId, m.descripcion, m.cantidad, m.valorUnitario, usuarioId]);
+    const nuevos = limpiarMateriales(materiales);
+    if (nuevos.some((m) => m.repuestoId)) {
+      const { rows } = await c.query('select id from repuestos where id = any($1)', [nuevos.map((m) => m.repuestoId).filter(Boolean)]);
+      const validos = new Set(rows.map((r) => r.id));
+      for (const m of nuevos) if (m.repuestoId && !validos.has(m.repuestoId)) m.repuestoId = null;
     }
+    for (const m of nuevos) {
+      await c.query('insert into materiales (reporte_id, descripcion, cantidad, valor_unitario, usuario_id, repuesto_id) values ($1, $2, $3, $4, $5, $6)',
+        [reporteId, m.descripcion, m.cantidad, m.valorUnitario, usuarioId, m.repuestoId]);
+    }
+    await moverInventario(c, { reporteId, usuarioId, antes: antes.map((a) => ({ repuestoId: a.repuesto_id, cantidad: a.cantidad })), despues: nuevos });
   }
   if (contratista !== undefined || costoContratista !== undefined) {
     const valor = Number(costoContratista) || 0;
     if (valor < 0 || valor >= 1e10) throw invalido('Revise el valor del contratista.');
     await c.query('update reportes set contratista = $2, costo_contratista = $3 where id = $1',
       [reporteId, String(contratista || '').trim().slice(0, 120) || null, valor]);
+  }
+  if (costoManoObra !== undefined) {
+    const valor = Number(costoManoObra) || 0;
+    if (valor < 0 || valor >= 1e10) throw invalido('Revise el valor de la mano de obra.');
+    await c.query('update reportes set costo_mano_obra = $2 where id = $1', [reporteId, valor]);
   }
 }
 
@@ -155,7 +170,7 @@ export function rutasReportes(app, { db, eventos, notificar }) {
       db.query('select id, tipo, comentario_id, creado from reporte_fotos where reporte_id = $1 order by id', [rep.id]),
       db.query(`select h.*, u.nombre as usuario from reporte_historial h left join usuarios u on u.id = h.usuario_id where h.reporte_id = $1 order by h.id`, [rep.id]),
       db.query(`select k.*, u.nombre as usuario from comentarios k left join usuarios u on u.id = k.usuario_id where k.reporte_id = $1 order by k.id`, [rep.id]),
-      db.query('select id, descripcion, cantidad, valor_unitario from materiales where reporte_id = $1 order by id', [rep.id]),
+      db.query('select id, descripcion, cantidad, valor_unitario, repuesto_id from materiales where reporte_id = $1 order by id', [rep.id]),
       rep.equipoId ? db.query('select id, codigo, tipo, nombre, marca, modelo, estado from equipos where id = $1', [rep.equipoId]) : { rows: [] },
       db.query(`select b.reporte_id, b.desde, b.hasta, r.codigo from bloqueos b join reportes r on r.id = b.reporte_id
         where (b.ubicacion_id = $1 and b.hasta is null) or b.reporte_id = $2 order by b.desde`, [rep.ubicacionId, rep.id]),
@@ -173,7 +188,7 @@ export function rutasReportes(app, { db, eventos, notificar }) {
         creado: h.creado, usuario: h.nombre_actor ? (h.usuario ? `${h.nombre_actor} (${h.usuario})` : h.nombre_actor) : h.usuario || null })),
       comentarios: coms.rows.map((k) => ({ id: k.id, texto: k.texto, creado: k.creado, usuarioId: k.usuario_id,
         usuario: k.nombre_actor ? `${k.nombre_actor} (${k.usuario})` : k.usuario, fotos: fotosPorComentario.get(k.id) || [] })),
-      materiales: mats.rows.map((m) => ({ id: m.id, descripcion: m.descripcion, cantidad: Number(m.cantidad), valorUnitario: Number(m.valor_unitario) })),
+      materiales: mats.rows.map((m) => ({ id: m.id, descripcion: m.descripcion, cantidad: Number(m.cantidad), valorUnitario: Number(m.valor_unitario), repuestoId: m.repuesto_id })),
       equipo: equipo.rows[0] || null,
       habitacionBloqueadaDesde: abiertoPropio?.desde || null,
       segundosBloqueo: propios.filter((b) => b.hasta).reduce((t, b) => t + (new Date(b.hasta) - new Date(b.desde)) / 1000, 0),
@@ -235,7 +250,7 @@ export function rutasReportes(app, { db, eventos, notificar }) {
     responsableId: { type: ['integer', 'null'] }, motivo: { type: 'string', maxLength: 300 }, comentario: { type: 'string', maxLength: 1000 },
     nota: { type: 'string', maxLength: 1000 }, fotos: { type: 'array', items: { type: 'integer' }, maxItems: 3 }, prioridad: { type: 'string', maxLength: 20 },
     nombre: { type: ['string', 'null'], maxLength: 80 }, materiales: { type: 'array', maxItems: 40 }, contratista: { type: ['string', 'null'], maxLength: 120 },
-    costoContratista: { type: ['number', 'null'] }, quien: { type: ['string', 'null'], maxLength: 120 }, proveedorId: { type: ['integer', 'null'] },
+    costoContratista: { type: ['number', 'null'] }, costoManoObra: { type: ['number', 'null'] }, quien: { type: ['string', 'null'], maxLength: 120 }, proveedorId: { type: ['integer', 'null'] },
     compromiso: { type: ['string', 'null'], maxLength: 10 } } };
 
   app.post('/api/reportes/:id/:accion', { schema: { body: esquemaAccion } }, async (req) => {
@@ -291,7 +306,7 @@ export function rutasReportes(app, { db, eventos, notificar }) {
           sets.push('terminado_en = now()', 'iniciado_en = coalesce(iniciado_en, now())');
           set('nota_cierre = ?', b.nota.trim()); comentario = b.nota.trim();
           await adjuntarFotos(c, { ids: b.fotos, usuarioId: u.id, reporteId: r.id, tipo: 'despues' });
-          if (b.materiales !== undefined || b.contratista !== undefined || b.costoContratista !== undefined) {
+          if (b.materiales !== undefined || b.contratista !== undefined || b.costoContratista !== undefined || b.costoManoObra !== undefined) {
             await guardarCostos(c, r.id, u.id, b);
             datos.materiales = limpiarMateriales(b.materiales).length;
           }
@@ -370,7 +385,7 @@ export function rutasReportes(app, { db, eventos, notificar }) {
 
   // ---------- Materiales y costos
   app.put('/api/reportes/:id/costos', { schema: { body: { type: 'object', additionalProperties: false, properties: {
-    materiales: { type: 'array', maxItems: 40 }, contratista: { type: ['string', 'null'], maxLength: 120 }, costoContratista: { type: ['number', 'null'] } } } } }, async (req) => {
+    materiales: { type: 'array', maxItems: 40 }, contratista: { type: ['string', 'null'], maxLength: 120 }, costoContratista: { type: ['number', 'null'] }, costoManoObra: { type: ['number', 'null'] } } } } }, async (req) => {
     const u = req.usuario;
     const rep = await leerReporte(db, Number(req.params.id) || 0);
     if (!rep) throw noEncontrado('El pendiente no existe.');
@@ -380,7 +395,7 @@ export function rutasReportes(app, { db, eventos, notificar }) {
     await tx(db, async (c) => {
       await guardarCostos(c, rep.id, u.id, req.body);
       await historial(c, { reporteId: rep.id, usuarioId: u.id, accion: 'costos', de: rep.estado, a: rep.estado,
-        datos: { materiales: limpiarMateriales(req.body.materiales).length, contratista: req.body.contratista || null, costoContratista: req.body.costoContratista ?? null } });
+        datos: { materiales: limpiarMateriales(req.body.materiales).length, contratista: req.body.contratista || null, costoContratista: req.body.costoContratista ?? null, costoManoObra: req.body.costoManoObra ?? null } });
     });
     const nuevo = await leerReporte(db, rep.id);
     emitir(nuevo);
