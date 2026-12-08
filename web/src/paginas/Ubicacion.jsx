@@ -36,7 +36,7 @@ export default function Ubicacion() {
           <Indicador etiqueta="Daños reportados" valor={d.resumen.total} />
           <Indicador etiqueta="Últimos 90 días" valor={d.resumen.ultimos90} estado={d.resumen.ultimos90 >= 4 ? 'malo' : ''} />
           <Indicador etiqueta="Abiertos ahora" valor={abiertos.length} />
-          {puede('informes') && <Indicador etiqueta="Costo acumulado" valor={pesos(d.resumen.costo)} />}
+          {puede('costos') && <Indicador etiqueta="Costo acumulado" valor={pesos(d.resumen.costo)} />}
         </div>
         {d.resumen.repetidas.length > 0 && (
           <div className="banda alerta"><Icon n="repetir" />Falla que se repite (90 días): {d.resumen.repetidas.map((x) => `${x.categoria} ×${x.n}`).join(', ')}</div>

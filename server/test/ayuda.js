@@ -8,7 +8,7 @@ import { crearApp } from '../src/app.js';
 
 export const URL = process.env.TEST_DATABASE_URL || 'postgres://postgres:postgres@localhost:5432/logbook_test';
 export const H = { 'x-logbook': '1' };
-export const CLAVE = 'ClaveNueva2026';
+export const CLAVE = 'Clave.Nueva-2026';
 
 // JPEG mínimo válido para el servidor (con EXIF falso que debe desaparecer al guardarse)
 export const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x06, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xe1, 0x00, 0x06, 0x47, 0x50, 0x53, 0x21, 0xff, 0xda, 0x00, 0x04, 0x01, 0x02, 0x33, 0xff, 0xd9]);
@@ -19,7 +19,7 @@ export async function iniciar() {
   await c.query('drop schema public cascade; create schema public;');
   await c.end();
   const dirFotos = fs.mkdtempSync(path.join(os.tmpdir(), 'logbook-fotos-'));
-  const app = await crearApp({ databaseUrl: URL, logger: false, admin: { usuario: 'gerencia', clave: 'Inicial123' }, dirFotos, tareas: false, push: false });
+  const app = await crearApp({ databaseUrl: URL, logger: false, admin: { usuario: 'gerencia', clave: 'Inicial123' }, dirFotos, tareas: false, push: false, dosPasosSuper: false });
   return { app, dirFotos };
 }
 

@@ -1,14 +1,14 @@
 // Pendientes: reportar, tablero con filtros, detalle, flujo de estados, comentarios, costos e historial por ubicación.
 import { tx } from './db.js';
 import { invalido, noEncontrado, prohibido, exigirUnidad, nombreActor } from './auth.js';
-import { SQL_REPORTE, mapReporte, usuariosDeUnidad, entero } from './comun.js';
+import { SQL_REPORTE, mapReporte, usuariosDeUnidad, entero, PERMISO_SQL, UNIDAD_SQL } from './comun.js';
 import { adjuntarFotos } from './fotos.js';
 import { actualizarEstadoPorReportes } from './activos.js';
 import { moverInventario } from './mejoras.js';
 import { ABIERTOS, PENDIENTES, ESTADOS, codigoReporte, PRIORIDAD_FUERA_DE_SERVICIO } from './logic/constantes.js';
 import { ACCIONES, accionesDisponibles, validarAccion } from './logic/flujo.js';
 import { esFechaValida, inicioDia, finDia, hoyBogota, formatoFecha } from './logic/fechas.js';
-import { P } from './logic/permisos.js';
+import { P, tiene } from './logic/permisos.js';
 
 const ORDEN_PRIORIDAD = '(select orden from prioridades p where p.codigo = r.prioridad)';
 
@@ -107,6 +107,7 @@ export function rutasReportes(app, { db, eventos, notificar }) {
   // ---------- Tablero y búsquedas
   app.get('/api/reportes', async (req) => {
     const u = req.usuario;
+    if (!P.tablero(u)) throw prohibido();
     const q = req.query;
     const cond = ['($1::boolean or r.unidad_id = any($2))'];
     const val = [u.todas, u.unidades];
@@ -154,6 +155,7 @@ export function rutasReportes(app, { db, eventos, notificar }) {
 
   app.get('/api/mis-tareas', async (req) => {
     const u = req.usuario;
+    if (!P.misTareas(u)) return { mias: [], libres: [] };
     const { rows: mias } = await db.query(`${SQL_REPORTE} where r.responsable_id = $1 and r.estado = any($2) order by ${ORDEN_PRIORIDAD}, r.creado`, [u.id, PENDIENTES]);
     const { rows: libres } = await db.query(`${SQL_REPORTE} where r.responsable_id is null and r.estado = 'reportado' and ($1::boolean or r.unidad_id = any($2))
       order by ${ORDEN_PRIORIDAD}, r.creado limit 100`, [u.todas, u.unidades]);
@@ -194,7 +196,7 @@ export function rutasReportes(app, { db, eventos, notificar }) {
       segundosBloqueo: propios.filter((b) => b.hasta).reduce((t, b) => t + (new Date(b.hasta) - new Date(b.desde)) / 1000, 0),
       bloqueadaPor: abiertoPropio ? [] : [...new Map(otros.map((b) => [b.reporte_id, { id: b.reporte_id, codigo: b.codigo }])).values()],
       acciones: accionesDisponibles(rep, req.usuario),
-      puedeCostos: P.materiales(req.usuario.rol) && rep.estado !== 'anulado' && (req.usuario.rol !== 'operador' || rep.responsableId === req.usuario.id),
+      puedeCostos: P.materiales(req.usuario) && rep.estado !== 'anulado' && (tiene(req.usuario, 'pendientes.asignar') || rep.responsableId === req.usuario.id),
     };
   });
 
@@ -207,6 +209,8 @@ export function rutasReportes(app, { db, eventos, notificar }) {
     motivoPrioridad: { type: ['string', 'null'], maxLength: 300 } } } } }, async (req) => {
     const u = req.usuario;
     const b = req.body;
+    if (!P.reportar(u)) throw prohibido('No tiene permiso para reportar daños.');
+    if (b.fueraDeServicio && !P.fueraServicio(u)) throw prohibido('No tiene permiso para marcar habitaciones fuera de servicio.');
     const { rows: [ub] } = await db.query('select ub.*, un.activa as unidad_activa from ubicaciones ub join unidades un on un.id = ub.unidad_id where ub.id = $1', [b.ubicacionId]);
     if (!ub || !ub.activa || !ub.unidad_activa) throw invalido('La ubicación no existe o está desactivada.');
     if (b.unidadId && b.unidadId !== ub.unidad_id) throw invalido('La ubicación no pertenece a esa unidad.');
@@ -277,8 +281,7 @@ export function rutasReportes(app, { db, eventos, notificar }) {
 
       switch (accion) {
         case 'asignar': {
-          const { rows: [p] } = await c.query(`select p.id, p.nombre from usuarios p where p.id = $1 and p.activo and p.rol in ('operador','jefe')
-            and (p.todas_unidades or exists (select 1 from usuario_unidades x where x.usuario_id = p.id and x.unidad_id = $2))`, [v.responsableId, r.unidad_id]);
+          const { rows: [p] } = await c.query(`select p.id, p.nombre from usuarios p where p.id = $1 and p.activo and ${PERMISO_SQL('pendientes.trabajar', 'p')} and ${UNIDAD_SQL(2, 'p')}`, [v.responsableId, r.unidad_id]);
           if (!p) throw invalido('Esa persona no puede recibir trabajos de esta unidad.');
           if (r.estado === 'reportado' || r.responsable_id !== v.responsableId) sets.push('asignado_en = now()');
           datos.responsableId = p.id; datos.responsable = p.nombre; datos.anterior = r.responsable_id;
@@ -390,7 +393,7 @@ export function rutasReportes(app, { db, eventos, notificar }) {
     const rep = await leerReporte(db, Number(req.params.id) || 0);
     if (!rep) throw noEncontrado('El pendiente no existe.');
     exigirUnidad(req, rep.unidadId);
-    if (!P.materiales(u.rol) || (u.rol === 'operador' && rep.responsableId !== u.id)) throw prohibido();
+    if (!P.materiales(u) || (!tiene(u, 'pendientes.asignar') && rep.responsableId !== u.id)) throw prohibido();
     if (rep.estado === 'anulado') throw invalido('El pendiente está anulado.');
     await tx(db, async (c) => {
       await guardarCostos(c, rep.id, u.id, req.body);
@@ -446,6 +449,7 @@ export function rutasReportes(app, { db, eventos, notificar }) {
   // ---------- Habitaciones fuera de servicio (en vivo)
   app.get('/api/fuera-de-servicio', async (req) => {
     const u = req.usuario;
+    if (!P.tablero(u)) throw prohibido();
     const { rows } = await db.query(
       `select b.ubicacion_id, min(b.desde) as desde, ub.nombre, ub.tipo, ub.unidad_id, un.nombre as unidad, un.sigla, array_agg(distinct b.reporte_id) as reportes
          from bloqueos b join ubicaciones ub on ub.id = b.ubicacion_id join unidades un on un.id = ub.unidad_id

@@ -70,8 +70,8 @@ export default function Informes() {
   return (
     <>
       <Cabecera titulo="Informes" sub={`${formatoFecha(f.desde)} a ${formatoFecha(f.hasta)}`}>
-        <button className="btn btn-icono" onClick={exportar} disabled={!i} title="Descargar Excel" aria-label="Descargar Excel"><Icon n="descargar" /></button>
-        <a className="btn btn-icono" href={`/imprimir/informe?${consulta}`} target="_blank" rel="noreferrer" title="Imprimir o guardar PDF" aria-label="Imprimir o guardar PDF"><Icon n="imprimir" /></a>
+        {i?.puedeExportar && <button className="btn btn-icono" onClick={exportar} title="Descargar Excel" aria-label="Descargar Excel"><Icon n="descargar" /></button>}
+        {i?.puedeExportar && <a className="btn btn-icono" href={`/imprimir/informe?${consulta}`} target="_blank" rel="noreferrer" title="Imprimir o guardar PDF" aria-label="Imprimir o guardar PDF"><Icon n="imprimir" /></a>}
       </Cabecera>
       <div className="contenido">
         <div className="chips" role="toolbar" aria-label="Periodo">
@@ -181,7 +181,7 @@ export default function Informes() {
               )}
             </Panel>
 
-            <Panel titulo="Costos" nota="Daños (materiales, mano de obra y contratistas) y mantenimientos del cronograma terminados en el periodo">
+            {i.costos && <Panel titulo="Costos" nota="Daños (materiales, mano de obra y contratistas) y mantenimientos del cronograma terminados en el periodo">
               <div className="fila envolver" style={{ gap: '1.5rem', alignItems: 'baseline' }}>
                 <p className="num" style={{ fontSize: '1.5rem', fontWeight: 700 }}>{pesos(i.costos.total)}</p>
                 {i.costos.cronograma > 0 && <p className="peq suave">Daños {pesos(i.costos.danos)} · Cronograma {pesos(i.costos.cronograma)}</p>}
@@ -195,7 +195,7 @@ export default function Informes() {
                   {i.costos.porActivo.length > 0 && <div><h3 className="seccion-titulo">Por activo (top 10)</h3><BarrasLista datos={i.costos.porActivo.map((x) => ({ ...x, n: x.total }))} formato={pesos} /></div>}
                 </div>
               )}
-            </Panel>
+            </Panel>}
           </>
         )}
       </div>
@@ -218,7 +218,7 @@ function Comparativo({ filas }) {
     { k: 'reabiertos', t: 'Reabiertos', f: (v) => numero(v), mejor: 'bajo' },
     { k: 'horasFueraServicio', t: 'Horas fuera de serv.', f: (v) => `${numero(v, 1)} h`, mejor: 'bajo' },
     ...(filas.some((x) => x.ventaPerdida != null) ? [{ k: 'ventaPerdida', t: 'Venta perdida', f: pesos, mejor: 'bajo' }] : []),
-    { k: 'costo', t: 'Costo', f: pesos },
+    ...(filas.some((x) => x.costo != null) ? [{ k: 'costo', t: 'Costo', f: pesos }] : []),
   ];
   const marca = (c, v) => {
     if (!c.mejor || v == null) return '';

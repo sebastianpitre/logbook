@@ -1,4 +1,5 @@
-// Configuración según el rol: mi cuenta, unidades, habitaciones y áreas, categorías, tiempos, usuarios e importación.
+// Configuración del sistema (sección 9): exclusiva del Superadministrador, salvo los catálogos que delegue a otro rol.
+// «Mi cuenta» quedó en su propia página (/cuenta) para todos.
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { NavLink, Navigate, useParams } from 'react-router-dom';
 import { api } from '../api.js';
@@ -10,46 +11,45 @@ import { FormClave } from './CambiarClave.jsx';
 import { estadoPush, activarPush, desactivarPush } from '../pwa.js';
 
 const Usuarios = lazy(() => import('./config/Usuarios.jsx'));
+const Roles = lazy(() => import('./config/Roles.jsx'));
 const Ubicaciones = lazy(() => import('./config/Ubicaciones.jsx'));
 const Importar = lazy(() => import('./config/Importar.jsx'));
-const Proveedores = lazy(() => import('./config/Proveedores.jsx'));
 const ClasesActivo = lazy(() => import('./config/ClasesActivo.jsx'));
 const Empresa = lazy(() => import('./config/Empresa.jsx'));
-const Formatos = lazy(() => import('./config/Formatos.jsx'));
-const Repuestos = lazy(() => import('./config/Repuestos.jsx'));
 const Tarifas = lazy(() => import('./config/Tarifas.jsx'));
 
 const SECCIONES = [
-  { k: 'cuenta', t: 'Mi cuenta' },
-  { k: 'empresa', t: 'Empresa', permiso: 'unidades' },
+  { k: 'usuarios', t: 'Usuarios', permiso: 'usuarios' },
+  { k: 'roles', t: 'Roles y permisos', permiso: 'usuarios' },
+  { k: 'empresa', t: 'Empresa', permiso: 'empresa' },
   { k: 'unidades', t: 'Unidades', permiso: 'unidades' },
   { k: 'ubicaciones', t: 'Habitaciones y áreas', permiso: 'ubicaciones' },
-  { k: 'usuarios', t: 'Usuarios', permiso: 'usuarios' },
-  { k: 'proveedores', t: 'Proveedores', permiso: 'proveedores' },
   { k: 'clases', t: 'Clases de activo', permiso: 'clasesActivo' },
-  { k: 'formatos', t: 'Formatos', permiso: 'plantillas' },
-  { k: 'repuestos', t: 'Repuestos', permiso: 'repuestos' },
-  { k: 'tarifas', t: 'Tarifas y venta perdida', permiso: 'tarifas' },
   { k: 'categorias', t: 'Categorías', permiso: 'catalogos' },
   { k: 'tiempos', t: 'Tiempos y ajustes', permiso: 'catalogos' },
+  { k: 'tarifas', t: 'Tarifas y venta perdida', permiso: 'tarifas' },
   { k: 'chequeo', t: 'Lista de chequeo', permiso: 'editarChequeo' },
   { k: 'importar', t: 'Importar Excel', permiso: 'catalogos' },
 ];
 
 export default function Configuracion() {
-  const { seccion = 'cuenta' } = useParams();
+  const { seccion } = useParams();
   const { puede } = useApp();
   const visibles = SECCIONES.filter((s) => !s.permiso || puede(s.permiso));
-  const actual = visibles.find((s) => s.k === seccion);
-  if (!actual) return <Navigate to="/configuracion" replace />;
-  const C = { cuenta: Cuenta, empresa: Empresa, unidades: Unidades, ubicaciones: Ubicaciones, usuarios: Usuarios, proveedores: Proveedores, clases: ClasesActivo, formatos: Formatos, repuestos: Repuestos, tarifas: Tarifas, categorias: Categorias, tiempos: Tiempos, chequeo: ItemsChequeo, importar: Importar }[actual.k];
+  // 9.4.7 Escribir la dirección a mano no abre nada que no tenga permitido
+  if (!visibles.length) return <NoDisponible />;
+  if (seccion === 'cuenta') return <Navigate to="/cuenta" replace />;
+  if (['proveedores', 'repuestos', 'formatos'].includes(seccion)) return <Navigate to={`/${seccion}`} replace />;
+  const actual = seccion ? visibles.find((s) => s.k === seccion) : visibles[0];
+  if (!actual) return <NoDisponible />;
+  const C = { roles: Roles, empresa: Empresa, unidades: Unidades, ubicaciones: Ubicaciones, usuarios: Usuarios, clases: ClasesActivo, tarifas: Tarifas, categorias: Categorias, tiempos: Tiempos, chequeo: ItemsChequeo, importar: Importar }[actual.k];
   return (
     <>
       <Cabecera titulo="Configuración" sub={actual.t} />
       <div className="contenido">
         {visibles.length > 1 && (
           <nav className="pestanas" aria-label="Secciones">
-            {visibles.map((s) => <NavLink key={s.k} to={s.k === 'cuenta' ? '/configuracion' : `/configuracion/${s.k}`} end className={() => (s.k === actual.k ? 'activo' : '')}>{s.t}</NavLink>)}
+            {visibles.map((s) => <NavLink key={s.k} to={`/configuracion/${s.k}`} end className={() => (s.k === actual.k ? 'activo' : '')}>{s.t}</NavLink>)}
           </nav>
         )}
         <Suspense fallback={<Cargando />}><C /></Suspense>
@@ -58,7 +58,17 @@ export default function Configuracion() {
   );
 }
 
-function Cuenta() {
+/** Página que no existe para este usuario (no se revela qué hay detrás). */
+export function NoDisponible() {
+  return (
+    <>
+      <Cabecera titulo="No disponible" />
+      <div className="contenido estrecho"><section className="panel panel-cuerpo"><p className="tenue">Esta página no existe o no está disponible para su usuario.</p></section></div>
+    </>
+  );
+}
+
+export function Cuenta() {
   const { usuario, nombreRol, tema, setTema } = useApp();
   const avisar = useAvisos();
   const [push, setPush] = useState(null);
@@ -216,13 +226,11 @@ function Tiempos() {
   const avisar = useAvisos();
   const [horas, setHoras] = useState(() => Object.fromEntries(catalogo.prioridades.map((p) => [p.codigo, p.horasObjetivo])));
   const [auto, setAuto] = useState(catalogo.ajustes.horasVerificacionAuto ?? 48);
-  const [jefeUsuarios, setJefeUsuarios] = useState(!!catalogo.ajustes.jefeGestionaUsuarios);
   const [chequeoDias, setChequeoDias] = useState(catalogo.ajustes.chequeoCadaDias ?? 0);
   const guardar = async () => {
     try {
       for (const p of catalogo.prioridades) if (Number(horas[p.codigo]) !== p.horasObjetivo) await api.put(`/api/prioridades/${p.codigo}`, { horasObjetivo: Number(horas[p.codigo]) });
       if (Number(auto) !== catalogo.ajustes.horasVerificacionAuto) await api.put('/api/ajustes', { horasVerificacionAuto: Number(auto) });
-      if (jefeUsuarios !== !!catalogo.ajustes.jefeGestionaUsuarios) await api.put('/api/ajustes', { jefeGestionaUsuarios: jefeUsuarios });
       if (Number(chequeoDias) !== (catalogo.ajustes.chequeoCadaDias ?? 0)) await api.put('/api/ajustes', { chequeoCadaDias: Math.max(0, Math.round(Number(chequeoDias) || 0)) });
       await cargarCatalogo(); avisar('Ajustes guardados. Los tiempos aplican a los pendientes que se reporten desde ahora.');
     } catch (e) { avisar(e.message, 'error'); }
@@ -240,10 +248,6 @@ function Tiempos() {
         <label className="fila-entre" style={{ borderTop: '1px solid var(--linea)', paddingTop: '.9rem' }}>
           <span><strong>Verificación automática</strong><span className="tenue peq" style={{ display: 'block' }}>Si nadie verifica un trabajo terminado en este tiempo, se verifica solo y queda anotado.</span></span>
           <span className="fila"><input className="entrada" type="number" min="1" max="720" style={{ width: 96 }} value={auto} onChange={(e) => setAuto(e.target.value)} />h</span>
-        </label>
-        <label className="interruptor" style={{ borderTop: '1px solid var(--linea)', paddingTop: '.9rem' }}>
-          <span><strong>El jefe de mantenimiento administra usuarios</strong><span className="tenue peq" style={{ display: 'block' }}>Podrá crear, editar, desactivar y restablecer claves de operadores, administradores y recepción de sus unidades. Gerencia siempre puede.</span></span>
-          <input type="checkbox" checked={jefeUsuarios} onChange={(e) => setJefeUsuarios(e.target.checked)} />
         </label>
         <label className="fila-entre" style={{ borderTop: '1px solid var(--linea)', paddingTop: '.9rem' }}>
           <span><strong>Chequeo programado de habitaciones</strong><span className="tenue peq" style={{ display: 'block' }}>Cada cuántos días debe revisarse cada habitación con la lista de chequeo. Cada mañana el jefe y el administrador reciben las que se pasaron. 0 = sin programa.</span></span>

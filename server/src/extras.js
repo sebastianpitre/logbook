@@ -7,6 +7,7 @@ import { adjuntarFotos } from './fotos.js';
 import { ABIERTOS } from './logic/constantes.js';
 import { esFechaValida, hoyBogota, siguienteFecha } from './logic/fechas.js';
 import { P } from './logic/permisos.js';
+import { PERMISO_SQL, UNIDAD_SQL } from './comun.js';
 
 export const ITEMS_CHEQUEO = [
   ['Luces y lámparas', 'Eléctrico', 'normal'],
@@ -81,7 +82,7 @@ export function rutasExtras(app, { db, eventos, notificar }) {
     left join lateral (select id, codigo, estado from reportes r where r.preventivo_id = p.id order by r.id desc limit 1) ult on true`;
 
   app.get('/api/preventivos', async (req) => {
-    if (!P.preventivo(req.usuario.rol)) throw prohibido();
+    if (!P.preventivo(req.usuario)) throw prohibido();
     const { rows } = await db.query(`${SQL_PREV} where ($1::boolean or p.unidad_id = any($2)) order by p.activo desc, p.proxima, p.titulo`, [req.usuario.todas, req.usuario.unidades]);
     return rows.map(mapPreventivo);
   });
@@ -106,15 +107,14 @@ export function rutasExtras(app, { db, eventos, notificar }) {
     }
     const resp = b.responsableId === undefined ? actual.responsable_id : b.responsableId;
     if (resp) {
-      const { rows: [u] } = await db.query(`select 1 from usuarios p where p.id = $1 and p.activo and p.rol in ('operador','jefe')
-        and (p.todas_unidades or exists (select 1 from usuario_unidades x where x.usuario_id = p.id and x.unidad_id = $2))`, [resp, ub.unidad_id]);
+      const { rows: [u] } = await db.query(`select 1 from usuarios p where p.id = $1 and p.activo and ${PERMISO_SQL('pendientes.trabajar', 'p')} and ${UNIDAD_SQL(2, 'p')}`, [resp, ub.unidad_id]);
       if (!u) throw invalido('Ese responsable no trabaja en esa unidad.');
     }
     return ub;
   }
 
   app.post('/api/preventivos', { schema: { body: { ...esquemaPrev, required: ['ubicacionId', 'categoriaId', 'titulo', 'prioridad', 'cada', 'unidadTiempo', 'proxima'] } } }, async (req) => {
-    if (!P.preventivo(req.usuario.rol)) throw prohibido();
+    if (!P.preventivo(req.usuario)) throw prohibido();
     const b = req.body;
     const ub = await validarPrev(req, b);
     const { rows: [p] } = await db.query(`insert into preventivos (unidad_id, ubicacion_id, equipo_id, categoria_id, titulo, descripcion, prioridad, cada, unidad_tiempo, proxima, responsable_id)
@@ -125,7 +125,7 @@ export function rutasExtras(app, { db, eventos, notificar }) {
   });
 
   app.put('/api/preventivos/:id', { schema: { body: esquemaPrev } }, async (req) => {
-    if (!P.preventivo(req.usuario.rol)) throw prohibido();
+    if (!P.preventivo(req.usuario)) throw prohibido();
     const { rows: [actual] } = await db.query('select * from preventivos where id = $1', [Number(req.params.id) || 0]);
     if (!actual) throw noEncontrado();
     exigirUnidad(req, actual.unidad_id);
@@ -143,7 +143,7 @@ export function rutasExtras(app, { db, eventos, notificar }) {
 
   // Crear ya el pendiente (sin mover la programación)
   app.post('/api/preventivos/:id/generar', async (req) => {
-    if (!P.preventivo(req.usuario.rol)) throw prohibido();
+    if (!P.preventivo(req.usuario)) throw prohibido();
     const { rows: [p] } = await db.query('select unidad_id, activo from preventivos where id = $1', [Number(req.params.id) || 0]);
     if (!p) throw noEncontrado();
     exigirUnidad(req, p.unidad_id);
@@ -162,7 +162,7 @@ export function rutasExtras(app, { db, eventos, notificar }) {
     nombre: { type: 'string', minLength: 2, maxLength: 80 }, categoriaId: { type: 'integer' }, prioridad: { type: 'string', maxLength: 20 },
     clase: { enum: ['habitacion', 'area', 'ambas'] }, orden: { type: 'integer' }, activo: { type: 'boolean' } } };
   app.post('/api/chequeo/items', { schema: { body: { ...esquemaItem, required: ['nombre', 'categoriaId'] } } }, async (req) => {
-    if (!P.editarChequeo(req.usuario.rol)) throw prohibido();
+    if (!P.editarChequeo(req.usuario)) throw prohibido();
     const b = req.body;
     const { rows: [r] } = await db.query(`insert into listas_chequeo (nombre, categoria_id, prioridad, clase, orden) values ($1, $2, $3, $4, (select coalesce(max(orden), 0) + 1 from listas_chequeo)) returning id`,
       [b.nombre.trim(), b.categoriaId, b.prioridad || 'normal', b.clase || 'habitacion']);
@@ -170,7 +170,7 @@ export function rutasExtras(app, { db, eventos, notificar }) {
     return { id: r.id };
   });
   app.put('/api/chequeo/items/:id', { schema: { body: esquemaItem } }, async (req) => {
-    if (!P.editarChequeo(req.usuario.rol)) throw prohibido();
+    if (!P.editarChequeo(req.usuario)) throw prohibido();
     const b = req.body;
     const r = await db.query(`update listas_chequeo set nombre = coalesce($2, nombre), categoria_id = coalesce($3, categoria_id), prioridad = coalesce($4, prioridad),
       clase = coalesce($5, clase), orden = coalesce($6, orden), activo = coalesce($7, activo) where id = $1`,
@@ -188,6 +188,7 @@ export function rutasExtras(app, { db, eventos, notificar }) {
       fotos: { type: 'array', items: { type: 'integer' }, maxItems: 2 } } } } } } } }, async (req) => {
     const u = req.usuario;
     const b = req.body;
+    if (!P.chequeo(u)) throw prohibido();
     const { rows: [ub] } = await db.query('select * from ubicaciones where id = $1 and activa', [b.ubicacionId]);
     if (!ub) throw invalido('La ubicación no existe o está desactivada.');
     exigirUnidad(req, ub.unidad_id);

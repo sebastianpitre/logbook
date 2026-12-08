@@ -7,7 +7,7 @@ import { iniciar, cliente, H, CLAVE } from './ayuda.js';
 import { tieneExif } from '../src/logic/jpeg.js';
 
 let app, dirFotos, c;
-let G, J, O1, O2, A, R, RH; // gerencia, jefe, operadores, admin ALD, recepción ALD (compartida), recepción HOL
+let G, Ge, J, O1, O2, A, R, RH; // superadministrador, gerencia, jefe, operadores, admin ALD, recepción ALD (compartida), recepción HOL
 let ald, hol, hab101, hab102, hab201, cocina, plomeria, electrico;
 
 beforeAll(async () => {
@@ -23,6 +23,7 @@ beforeAll(async () => {
   idHab103 = ub(ald.id, '103').id;
   hab101 = ub(ald.id, '101'); hab102 = ub(ald.id, '102'); hab201 = ub(hol.id, '201'); cocina = ub(ald.id, 'Cocina');
   plomeria = cat.categorias.find((x) => x.nombre === 'Plomería'); electrico = cat.categorias.find((x) => x.nombre === 'Eléctrico');
+  Ge = await c.crearUsuario(G, { usuario: 'gerente.prueba', nombre: 'Gerente Prueba', rol: 'gerencia' });
   J = await c.crearUsuario(G, { usuario: 'jefe.prueba', cedula: '1000000001', nombre: 'Jefe Prueba', rol: 'jefe', todas: true });
   O1 = await c.crearUsuario(G, { usuario: '1000000002', nombre: 'Operador Uno', rol: 'operador', unidades: [ald.id] });
   O2 = await c.crearUsuario(G, { usuario: 'operador.dos', nombre: 'Operador Dos', rol: 'operador', unidades: [ald.id, hol.id] });
@@ -103,7 +104,7 @@ describe('seguridad e ingreso', () => {
   });
   it('los ingresos guardan IP y dispositivo', async () => {
     await app.inject({ method: 'POST', url: '/api/auth/login', headers: { ...H, 'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Version/17.0 Mobile/15E148 Safari/604.1' }, payload: { usuario: 'gerencia', clave: CLAVE } });
-    const f = (await c.pedir(G, 'GET', '/api/auditoria?accion=ingreso')).json().filas[0];
+    const f = (await c.pedir(G, 'GET', '/api/auditoria?accion=ingreso_dispositivo_nuevo')).json().filas[0];
     expect(f.ip).toBeTruthy();
     expect(f.dispositivo).toBe('iPhone · Safari');
     expect(f.detalle.dispositivo).toBe('iPhone · Safari');
@@ -133,29 +134,27 @@ describe('configuración y permisos', () => {
     expect(cat.ubicaciones.every((u) => u.unidadId === hol.id)).toBe(true);
     expect((await c.pedir(O2, 'GET', '/api/catalogo')).json().unidades).toHaveLength(2);
   });
-  it('solo gerencia administra usuarios; el jefe, si gerencia lo habilita', async () => {
-    expect((await c.pedir(A, 'POST', '/api/usuarios', { usuario: 'rec.prueba', nombre: 'Rec Prueba', rol: 'recepcion', unidades: [ald.id] })).statusCode).toBe(403);
-    expect((await c.pedir(A, 'GET', '/api/usuarios')).statusCode).toBe(403);
-    expect((await c.pedir(J, 'POST', '/api/usuarios', { usuario: 'rec.prueba', nombre: 'Rec Prueba', rol: 'recepcion', unidades: [ald.id] })).statusCode).toBe(403);
-    expect((await c.pedir(G, 'PUT', '/api/ajustes', { jefeGestionaUsuarios: true })).statusCode).toBe(200);
-    const r = await c.pedir(J, 'POST', '/api/usuarios', { usuario: 'rec.prueba', nombre: 'Rec Prueba', rol: 'recepcion', unidades: [ald.id] });
-    expect(r.statusCode, r.body).toBe(200);
-    expect((await c.pedir(J, 'POST', '/api/usuarios', { usuario: 'otro.gerente', nombre: 'Otro Gerente', rol: 'gerencia' })).statusCode).toBe(403);
-    const lista = (await c.pedir(J, 'GET', '/api/usuarios')).json();
-    expect(lista.some((u) => u.rol === 'gerencia')).toBe(false);
-    const g = (await c.pedir(G, 'GET', '/api/auth/yo')).json().usuario;
-    expect((await c.pedir(J, 'PUT', `/api/usuarios/${g.id}`, { nombre: 'Cambiado' })).statusCode).toBe(403);
-    expect((await c.pedir(G, 'PUT', '/api/ajustes', { jefeGestionaUsuarios: false })).statusCode).toBe(200);
-    expect((await c.pedir(J, 'GET', '/api/usuarios')).statusCode).toBe(403);
-    expect((await c.pedir(O1, 'GET', '/api/usuarios')).statusCode).toBe(403);
+  it('solo la administración del sistema maneja usuarios; para los demás la ruta no existe (9.1)', async () => {
+    for (const s of [A, J, O1, Ge]) {
+      expect((await c.pedir(s, 'POST', '/api/usuarios', { usuario: 'rec.prueba', nombre: 'Rec Prueba', rol: 'recepcion', unidades: [ald.id] })).statusCode).toBe(404);
+      expect((await c.pedir(s, 'GET', '/api/usuarios')).statusCode).toBe(404);
+      expect((await c.pedir(s, 'GET', '/api/roles')).statusCode).toBe(404);
+    }
+    const lista = (await c.pedir(G, 'GET', '/api/usuarios')).json();
+    expect(lista.some((u) => u.rol === 'superadmin')).toBe(false);
+    expect(lista.find((u) => u.usuario === 'gerente.prueba').nombreRol).toBe('Gerencia');
   });
-  it('recepción tiene una sola unidad; solo jefe y gerencia ven todas', async () => {
+  it('recepción tiene una sola unidad; tope de un usuario de gerencia', async () => {
     expect((await c.pedir(G, 'POST', '/api/usuarios', { usuario: 'rec.doble', nombre: 'Rec Doble', rol: 'recepcion', unidades: [ald.id, hol.id] })).statusCode).toBe(400);
-    expect((await c.pedir(G, 'POST', '/api/usuarios', { usuario: 'op.todas', nombre: 'Op Todas', rol: 'operador', todas: true })).statusCode).toBe(400);
+    const otro = await c.pedir(G, 'POST', '/api/usuarios', { usuario: 'otro.gerente', nombre: 'Otro Gerente', rol: 'gerencia' });
+    expect(otro.statusCode).toBe(400);
+    expect(otro.json().error).toMatch(/un solo usuario/);
+    expect((await c.pedir(G, 'POST', '/api/usuarios', { usuario: 'x.super', nombre: 'Otro Super', rol: 'superadmin' })).statusCode).toBe(400);
   });
-  it('no se puede quedar sin gerencia', async () => {
+  it('el Superadministrador no se edita desde la aplicación', async () => {
     const yo = (await c.pedir(G, 'GET', '/api/auth/yo')).json().usuario;
-    expect((await c.pedir(G, 'PUT', `/api/usuarios/${yo.id}`, { activo: false })).statusCode).toBe(400);
+    expect(yo.nombre).toBe('Administración del sistema');
+    expect((await c.pedir(G, 'PUT', `/api/usuarios/${yo.id}`, { activo: false })).statusCode).toBe(404);
   });
   it('desactivar en vez de borrar: la habitación desactivada no se puede reportar', async () => {
     const h = (await c.pedir(G, 'POST', '/api/ubicaciones', { unidadId: ald.id, clase: 'habitacion', nombre: '199' })).json();
@@ -163,8 +162,9 @@ describe('configuración y permisos', () => {
     expect((await reportar(G, { ubicacionId: h.id })).statusCode).toBe(400);
     expect((await c.pedir(O1, 'PUT', `/api/ubicaciones/${h.id}`, { activa: true })).statusCode).toBe(403);
   });
-  it('tiempos objetivo y ajustes solo para gerencia', async () => {
-    expect((await c.pedir(J, 'PUT', '/api/prioridades/normal', { horasObjetivo: 48 })).statusCode).toBe(403);
+  it('tiempos objetivo y ajustes solo para la administración del sistema', async () => {
+    expect((await c.pedir(J, 'PUT', '/api/prioridades/normal', { horasObjetivo: 48 })).statusCode).toBe(404);
+    expect((await c.pedir(Ge, 'PUT', '/api/ajustes', { horasVerificacionAuto: 48 })).statusCode).toBe(404);
     expect((await c.pedir(G, 'PUT', '/api/ajustes', { horasVerificacionAuto: 48 })).json().horasVerificacionAuto).toBe(48);
   });
 });
@@ -275,11 +275,12 @@ describe('flujo completo de estados', () => {
     expect(d.materiales).toEqual([expect.objectContaining({ descripcion: 'Bombillo LED', cantidad: 2, valorUnitario: 8000 })]);
     expect(d.acciones).toEqual(['reabrir']);
   });
-  it('anular: recepción no puede; el jefe sí, con motivo', async () => {
+  it('anular: recepción y jefe no pueden (9.3); el administrador sí, con motivo', async () => {
     const dup = (await reportar(O2, { ubicacionId: hab102.id, titulo: 'Luz dañada (repetido)' })).json();
     expect((await accion(R, dup.id, 'anular', { motivo: 'Duplicado' })).statusCode).toBe(400);
-    expect((await accion(J, dup.id, 'anular', {})).statusCode).toBe(400);
-    expect((await accion(J, dup.id, 'anular', { motivo: `Duplicado de ${rep.codigo}` })).json()).toMatchObject({ estado: 'anulado', motivoAnulacion: `Duplicado de ${rep.codigo}` });
+    expect((await accion(J, dup.id, 'anular', { motivo: 'Duplicado' })).statusCode).toBe(400);
+    expect((await accion(A, dup.id, 'anular', {})).statusCode).toBe(400);
+    expect((await accion(A, dup.id, 'anular', { motivo: `Duplicado de ${rep.codigo}` })).json()).toMatchObject({ estado: 'anulado', motivoAnulacion: `Duplicado de ${rep.codigo}` });
     expect((await accion(J, dup.id, 'iniciar')).statusCode).toBe(400);
   });
   it('el jefe asigna solo a personas de esa unidad y cambia la prioridad', async () => {
@@ -311,7 +312,7 @@ describe('habitación fuera de servicio', () => {
     // reabrir algo verificado vuelve a bloquear
     await accion(A, rep.id, 'reabrir', { comentario: 'Volvió a gotear' });
     expect((await c.pedir(R, 'GET', '/api/fuera-de-servicio')).json()).toHaveLength(1);
-    await accion(J, rep.id, 'anular', { motivo: 'Se cambiará toda la tubería en otro pendiente' });
+    await accion(A, rep.id, 'anular', { motivo: 'Se cambiará toda la tubería en otro pendiente' });
     expect((await c.pedir(R, 'GET', '/api/fuera-de-servicio')).json()).toEqual([]);
   });
 });
@@ -390,7 +391,8 @@ describe('notificaciones y tareas programadas', () => {
     await app.tareas.ejecutar();
     const n = (await notis(J)).filas.filter((x) => x.reporteId === rep.id && x.tipo === 'vencido');
     expect(n).toHaveLength(1);
-    expect((await notis(G)).filas.some((x) => x.reporteId === rep.id && x.tipo === 'vencido')).toBe(true);
+    expect((await notis(Ge)).filas.some((x) => x.reporteId === rep.id && x.tipo === 'vencido')).toBe(true);
+    expect((await notis(G)).filas.some((x) => x.reporteId === rep.id)).toBe(false); // el Superadministrador no recibe avisos
     expect((await notis(O1)).filas.some((x) => x.reporteId === rep.id && x.tipo === 'vencido')).toBe(false);
   });
 });
@@ -474,7 +476,7 @@ describe('importación desde Excel', () => {
     expect(r.errores).toHaveLength(1);
     expect(r.avisos.some((a) => /201/.test(a.mensaje))).toBe(true);
     expect((await c.pedir(G, 'POST', '/api/importar', { hojas, confirmar: true })).statusCode).toBe(400);
-    expect((await c.pedir(J, 'POST', '/api/importar', { hojas })).statusCode).toBe(403);
+    expect((await c.pedir(J, 'POST', '/api/importar', { hojas })).statusCode).toBe(404);
   });
   it('importa en una transacción y no duplica al repetir', async () => {
     hojas.usuarios.pop();
@@ -492,7 +494,8 @@ describe('auditoría', () => {
   it('registra ingresos y cambios de usuarios y configuración; solo la ve gerencia', async () => {
     const a = (await c.pedir(G, 'GET', '/api/auditoria')).json();
     const acciones = new Set(a.filas.map((f) => f.accion));
-    for (const x of ['ingreso', 'ingreso_fallido', 'usuario_creado', 'unidad_creada', 'importacion', 'cambio_clave']) expect(acciones.has(x)).toBe(true);
-    expect((await c.pedir(J, 'GET', '/api/auditoria')).statusCode).toBe(403);
+    for (const x of ['ingreso_dispositivo_nuevo', 'ingreso_fallido', 'usuario_creado', 'unidad_creada', 'importacion', 'cambio_clave']) expect(acciones.has(x)).toBe(true);
+    expect((await c.pedir(J, 'GET', '/api/auditoria')).statusCode).toBe(404);
+    expect((await c.pedir(Ge, 'GET', '/api/auditoria')).statusCode).toBe(404);
   });
 });

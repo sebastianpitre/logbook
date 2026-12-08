@@ -4,7 +4,7 @@
 // {{1}} título, {{2}} detalle y {{3}} enlace.
 
 /** Tipos de aviso que justifican un WhatsApp (los demás se quedan en la campanita y el push). */
-export const TIPOS_WHATSAPP = new Set(['asignado', 'muy_urgente', 'vencido', 'reabierto', 'compromiso', 'tarea_vencida', 'tarea_proxima', 'certificacion', 'repuesto_bajo', 'chequeo_pendiente', 'garantia']);
+export const TIPOS_WHATSAPP = new Set(['asignado', 'sin_asignar', 'ingreso_nuevo', 'no_fui_yo', 'muy_urgente', 'vencido', 'reabierto', 'compromiso', 'tarea_vencida', 'tarea_proxima', 'certificacion', 'repuesto_bajo', 'chequeo_pendiente', 'garantia']);
 
 export function crearCanalWhatsapp({ db, log, token, telefonoId, plantilla = 'aviso_logbook', idioma = 'es', urlBase = '', enviar = globalThis.fetch }) {
   if (!token || !telefonoId) return null;

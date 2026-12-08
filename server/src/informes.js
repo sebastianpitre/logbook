@@ -9,7 +9,7 @@ import { P } from './logic/permisos.js';
 export function rutasInformes(app, { db }) {
   app.get('/api/informes', async (req) => {
     const u = req.usuario;
-    if (!P.informes(u.rol)) throw prohibido();
+    if (!P.informes(u)) throw prohibido();
     const q = req.query;
     const hasta = esFechaValida(q.hasta) ? q.hasta : hoyBogota();
     const desde = esFechaValida(q.desde) ? q.desde : sumarDias(hasta, -29);
@@ -58,11 +58,16 @@ export function rutasInformes(app, { db }) {
 
     const indicadores = calcularIndicadores({
       reportes, prioridades: prioridades.map((p) => ({ ...p, horasObjetivo: Number(p.horas_objetivo) })), desde, hasta, ahora: Date.now(),
-      conTarifas: P.tarifas(u.rol), activos, unidades,
+      conTarifas: P.costos(u), activos, unidades,
       costosCronograma: cron.map((c) => ({ fecha: c.creado, costo: Number(c.costo), unidadId: c.unidad_id, unidad: c.unidad, ubicacionId: c.ubicacion_id, ubicacion: c.ubicacion || 'Sin ubicación', equipoId: c.equipo_id, activo: `${c.codigo} · ${c.activo}` })),
       bloqueos: bloqueos.map((b) => ({ ubicacionId: b.ubicacion_id, ubicacion: b.ubicacion, unidadId: b.unidad_id, unidad: b.unidad, desde: b.desde, hasta: b.hasta, tarifa: Number(b.tarifa) || 0 })),
       agrupacion: ['dia', 'semana', 'mes'].includes(q.agrupacion) ? q.agrupacion : undefined,
     });
-    return { ...indicadores, operadoresFiltro: operadores, filtros: { desde, hasta, unidad, categoria: entero(q.categoria), prioridad: q.prioridad || null, operador: entero(q.operador) } };
+    // Sin «Ver costos y venta perdida» los informes no llevan plata
+    if (!P.costos(u)) {
+      indicadores.costos = null;
+      indicadores.comparativo = indicadores.comparativo.map((x) => ({ ...x, costo: null, ventaPerdida: null }));
+    }
+    return { ...indicadores, puedeExportar: P.exportarInformes(u), operadoresFiltro: operadores, filtros: { desde, hasta, unidad, categoria: entero(q.categoria), prioridad: q.prioridad || null, operador: entero(q.operador) } };
   });
 }

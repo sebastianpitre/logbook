@@ -61,7 +61,7 @@ beforeAll(async () => {
   A = await c.crearUsuario(G, { usuario: 'admin.c', nombre: 'Admin C', rol: 'admin', unidades: [ald.id] });
   for (const n of ['101', '102', '103']) {
     const ub = cat.ubicaciones.find((u) => u.unidadId === ald.id && u.nombre === n);
-    aires.push((await c.pedir(J, 'POST', '/api/activos', { unidadId: ald.id, ubicacionId: ub.id, claseId: claseAA, nombre: `Aire hab. ${n}`, serie: `S-${n}` })).json().id);
+    aires.push((await c.pedir(A, 'POST', '/api/activos', { unidadId: ald.id, ubicacionId: ub.id, claseId: claseAA, nombre: `Aire hab. ${n}`, serie: `S-${n}` })).json().id);
   }
 });
 afterAll(async () => { await app?.close(); });
@@ -147,7 +147,7 @@ describe('planes y tareas', () => {
   it('responsable externo: pide el certificado para terminar', async () => {
     const pv = (await c.pedir(J, 'POST', '/api/proveedores', { nombre: 'Tanques Prueba' })).json();
     const claseTA = (await c.pedir(J, 'GET', '/api/catalogo')).json().clasesActivo.find((x) => x.sigla === 'TA').id;
-    const tanque = (await c.pedir(J, 'POST', '/api/activos', { unidadId: ald.id, claseId: claseTA, nombre: 'Tanque' })).json().id;
+    const tanque = (await c.pedir(A, 'POST', '/api/activos', { unidadId: ald.id, claseId: claseTA, nombre: 'Tanque' })).json().id;
     const p = (await c.pedir(J, 'POST', '/api/planes', { unidadId: ald.id, nombre: 'Lavado de tanques', alcance: 'seleccion', activos: [tanque], frecuencia: 'manual',
       fechasManual: [hoy.slice(5)], responsableTipo: 'externo', proveedorId: pv.id })).json();
     const t = (await c.pedir(J, 'GET', `/api/cronograma?unidad=${ald.id}&anio=${anio}`)).json().tareas.find((x) => x.planId === p.id);
@@ -167,7 +167,8 @@ describe('planes y tareas', () => {
     // Desde noviembre el año siguiente ya se generó solo; volver a generar no duplica
     expect(g.tareas).toBe(generarSiguiente(hoy) ? 0 : 4);
     expect((await c.pedir(J, 'GET', `/api/cronograma?unidad=${ald.id}&anio=${anio + 1}`)).json().tareas.filter((t) => t.planId === plan)).toHaveLength(4);
-    const pdf = await c.pedir(O, 'GET', `/api/cronograma/pdf?unidad=${ald.id}&anio=${anio}`);
+    expect((await c.pedir(O, 'GET', `/api/cronograma/pdf?unidad=${ald.id}&anio=${anio}`)).statusCode).toBe(403); // el técnico no exporta (9.3)
+    const pdf = await c.pedir(A, 'GET', `/api/cronograma/pdf?unidad=${ald.id}&anio=${anio}`);
     expect(pdf.headers['content-type']).toBe('application/pdf');
     expect(pdf.rawPayload.subarray(0, 5).toString()).toBe('%PDF-');
     const todo = await c.pedir(J, 'GET', `/api/cronograma/pdf?unidad=todas&anio=${anio}`);
@@ -176,7 +177,8 @@ describe('planes y tareas', () => {
   it('formatos para entes de control: PDF consolidado, por activo, por rango y hoja de vida', async () => {
     const esPdf = (r) => { expect(r.statusCode, r.body?.slice?.(0, 200)).toBe(200); expect(r.rawPayload.subarray(0, 5).toString()).toBe('%PDF-'); };
     esPdf(await c.pedir(J, 'GET', `/api/tareas/${tarea}/pdf`));
-    esPdf(await c.pedir(O, 'GET', `/api/tareas/${tarea}/pdf?tipo=activos&fotos=1`));
+    expect((await c.pedir(O, 'GET', `/api/tareas/${tarea}/pdf`)).statusCode).toBe(403);
+    esPdf(await c.pedir(A, 'GET', `/api/tareas/${tarea}/pdf?tipo=activos&fotos=1`));
     esPdf(await c.pedir(J, 'GET', `/api/tareas/${tarea}/pdf?tipo=activos&equipo=${aires[0]}`));
     esPdf(await c.pedir(J, 'GET', `/api/formatos/pdf?unidad=${ald.id}&desde=${anio}-01-01&hasta=${anio}-12-31`));
     expect((await c.pedir(J, 'GET', `/api/formatos/pdf?desde=${anio}-01-01`)).statusCode).toBe(400);

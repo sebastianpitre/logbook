@@ -1,6 +1,6 @@
 // Bitácora de auditoría: ingresos y cambios de configuración y usuarios.
 import { esFechaValida, inicioDia, finDia } from './logic/fechas.js';
-import { prohibido } from './errores.js';
+import { noEncontrado } from './errores.js';
 import { dispositivo } from './logic/texto.js';
 
 /**
@@ -63,7 +63,7 @@ export const NOMBRE_ACCION = {
 
 export function rutasAuditoria(app, { db }) {
   app.get('/api/auditoria', async (req) => {
-    if (req.usuario.rol !== 'gerencia') throw prohibido();
+    if (req.usuario.rol !== 'superadmin') throw noEncontrado();
     const { desde, hasta, accion, usuario, pagina = '1' } = req.query;
     const cond = [], val = [];
     if (esFechaValida(desde)) { val.push(new Date(inicioDia(desde))); cond.push(`a.creado >= $${val.length}`); }

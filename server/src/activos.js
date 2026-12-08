@@ -39,8 +39,15 @@ select e.*, u.sigla as unidad_sigla, u.nombre as unidad_nombre, ub.nombre as ubi
   left join clases_activo ca on ca.id = e.clase_id
   left join proveedores pv on pv.id = e.proveedor_id`;
 
-/** Roles que ven la hoja de vida completa (compra, valores, documentos e historial). Recepción y administración: datos básicos. */
-const completo = (rol) => P.hojaActivo(rol);
+/** Quien tiene «Ver hoja de vida» la ve completa; los demás (al escanear o reportar) ven los datos básicos. */
+const completo = (u) => P.hojaActivo(u);
+/** Sin «Ver valor de compra y facturas» se ocultan el valor, la factura y los documentos de compra. */
+function sinValores(a) {
+  const { valor, factura, ...resto } = a;
+  void valor; void factura;
+  return { ...resto, valor: null, factura: null, valoresOcultos: true,
+    ...(a.documentos && { documentos: a.documentos.filter((d) => !['factura', 'compra'].includes(d.tipo)) }) };
+}
 
 export function mapActivo(r, { basico = false } = {}) {
   const clase = { campos: r.clase_campos || [], obligatorios: r.clase_obligatorios || [] };
@@ -152,7 +159,7 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
     return { sigla, campos: v.campos, obligatorios };
   }
   app.post('/api/clases-activo', { schema: { body: { ...esquemaClase, required: ['nombre', 'sigla'] } } }, async (req) => {
-    if (!P.clasesActivo(req.usuario.rol)) throw prohibido();
+    if (!P.clasesActivo(req.usuario)) throw prohibido();
     const b = req.body;
     const l = limpiarClase(b);
     const { rows: [r] } = await db.query(`insert into clases_activo (nombre, sigla, grupo, campos, obligatorios, vida_util_anos, orden)
@@ -164,7 +171,7 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
     return mapClase(r);
   });
   app.put('/api/clases-activo/:id', { schema: { body: esquemaClase } }, async (req) => {
-    if (!P.clasesActivo(req.usuario.rol)) throw prohibido();
+    if (!P.clasesActivo(req.usuario)) throw prohibido();
     const { rows: [actual] } = await db.query('select * from clases_activo where id = $1', [Number(req.params.id) || 0]);
     if (!actual) throw noEncontrado();
     const b = req.body;
@@ -201,19 +208,19 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
     }
     const { rows } = await db.query(`${SQL_ACTIVO} where ${cond.join(' and ')}
       order by u.nombre, ca.orden nulls last, nullif(substring(coalesce(ub.nombre, '') from '^[0-9]+'), '')::numeric nulls last, ub.nombre nulls first, e.codigo limit 3000`, val);
-    const basico = !completo(u.rol);
+    const basico = !completo(u);
     let lista = rows.map((r) => mapActivo(r, { basico }));
     if (q.faltantes === '1' && !basico) lista = lista.filter((a) => a.faltantes.length);
     return lista;
   }
   app.get('/api/activos', async (req) => {
     // Desde «Reportar daño» se piden los de una ubicación (cualquier rol); la lista completa es para mantenimiento y administración
-    if (!entero(req.query.ubicacion) && !P.activos(req.usuario.rol)) throw prohibido();
+    if (!entero(req.query.ubicacion) && !P.activos(req.usuario)) throw prohibido();
     return listar(req, req.query);
   });
   // Ruta vieja (pantallas guardadas en el celular antes de actualizar)
   app.get('/api/equipos', async (req) => {
-    if (!entero(req.query.ubicacion) && !P.activos(req.usuario.rol)) throw prohibido();
+    if (!entero(req.query.ubicacion) && !P.activos(req.usuario)) throw prohibido();
     return listar(req, req.query);
   });
 
@@ -229,15 +236,20 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
   app.get('/api/activos/:ref', async (req) => {
     const r = await cargar(req, req.params.ref);
     const u = req.usuario;
-    const basico = !completo(u.rol);
+    const basico = !completo(u);
     const { rows: reps } = await db.query(`${SQL_REPORTE} where r.equipo_id = $1 order by r.creado desc`, [r.id]);
     const reportes = reps.map(mapReporte);
     const acciones = {
       reportar: r.estado !== 'dado_de_baja',
-      editar: P.editarActivos(u.rol),
-      operar: P.operarActivos(u.rol) && r.estado !== 'dado_de_baja',
-      baja: P.bajaActivos(u.rol) && r.estado !== 'dado_de_baja',
-      reactivar: u.rol === 'gerencia' && r.estado === 'dado_de_baja',
+      editar: P.editarActivos(u),
+      operar: P.operarActivos(u) && r.estado !== 'dado_de_baja',
+      estado: P.editarActivos(u) && r.estado !== 'dado_de_baja',
+      trasladar: P.trasladarActivos(u) && r.estado !== 'dado_de_baja',
+      mantenimiento: P.mantenimientoActivo(u) && r.estado !== 'dado_de_baja',
+      documentos: P.documentosActivo(u) && r.estado !== 'dado_de_baja',
+      baja: P.bajaActivos(u) && r.estado !== 'dado_de_baja',
+      reactivar: P.bajaActivos(u) && r.estado === 'dado_de_baja',
+      pdf: P.formatosPdf(u),
     };
     if (basico) return { ...mapActivo(r, { basico: true }), reportes: reportes.filter((x) => PENDIENTES.includes(x.estado) || x.estado === 'terminado'), acciones, basico: true };
     const hoy = hoyBogota();
@@ -275,7 +287,8 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
     const proximo = candidatos[0] || null;
     // Para marcarlo desde el QR: tareas ya visibles en el tablero que lo incluyen y aún no lo tienen marcado
     const tareasEnCurso = proximas.rows.filter((t) => t.estado === 'en_ejecucion' || sumarDias(t.fecha, -t.dias_aviso) <= hoy).map((t) => ({ id: t.id, nombre: t.nombre, fecha: t.fecha }));
-    return { ...mapActivo(r), reportes, historial, documentos: docs.rows, preventivos: prevs.rows, indicadores, proximo, tareasEnCurso, acciones, basico: false };
+    const hoja = { ...mapActivo(r), reportes, historial, documentos: docs.rows, preventivos: prevs.rows, indicadores, proximo, tareasEnCurso, acciones, basico: false };
+    return P.valoresActivo(u) ? hoja : sinValores(hoja);
   });
 
   // ---------- Crear y editar
@@ -305,7 +318,7 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
 
   app.post('/api/activos', { schema: { body: { ...esquemaActivo, required: ['unidadId', 'claseId', 'nombre'] } } }, async (req) => {
     const u = req.usuario;
-    if (!P.editarActivos(u.rol)) throw prohibido();
+    if (!P.crearActivos(u)) throw prohibido();
     const b = req.body;
     exigirUnidad(req, b.unidadId);
     const { rows: [clase] } = await db.query('select * from clases_activo where id = $1 and activa', [b.claseId]);
@@ -333,7 +346,7 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
 
   app.put('/api/activos/:id', { schema: { body: esquemaActivo } }, async (req) => {
     const u = req.usuario;
-    if (!P.editarActivos(u.rol)) throw prohibido();
+    if (!P.editarActivos(u)) throw prohibido();
     const r = await cargar(req, Number(req.params.id) || 0);
     const b = req.body;
     if (b.unidadId && b.unidadId !== r.unidad_id) exigirUnidad(req, b.unidadId);
@@ -374,7 +387,7 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
   app.post('/api/activos/:id/traslado', { schema: { body: { type: 'object', required: ['ubicacionId'], additionalProperties: false, properties: {
     ubicacionId: { type: 'integer' }, motivo: { type: ['string', 'null'], maxLength: 300 }, nombre: { type: ['string', 'null'], maxLength: 80 } } } } }, async (req) => {
     const u = req.usuario;
-    if (!P.operarActivos(u.rol)) throw prohibido();
+    if (!P.trasladarActivos(u)) throw prohibido();
     const r = await cargar(req, Number(req.params.id) || 0);
     if (r.estado === 'dado_de_baja') throw invalido('El activo está dado de baja.');
     if (req.body.ubicacionId === r.ubicacion_id) throw invalido('El activo ya está en esa ubicación.');
@@ -394,7 +407,7 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
     estado: { enum: ['operativo', 'en_reparacion', 'fuera_de_servicio'] }, motivo: { type: ['string', 'null'], maxLength: 300 }, nombre: { type: ['string', 'null'], maxLength: 80 } } } } }, async (req) => {
     const u = req.usuario;
     const r = await cargar(req, Number(req.params.id) || 0);
-    if (r.estado === 'dado_de_baja' ? u.rol !== 'gerencia' : !P.operarActivos(u.rol)) throw prohibido(r.estado === 'dado_de_baja' ? 'Solo gerencia puede reactivar un activo dado de baja.' : undefined);
+    if (r.estado === 'dado_de_baja' ? !P.bajaActivos(u) : !P.editarActivos(u) && !P.mantenimientoActivo(u)) throw prohibido();
     if (r.estado === req.body.estado) throw invalido('El activo ya está en ese estado.');
     const motivo = req.body.motivo?.trim() || null;
     if (r.estado === 'dado_de_baja' && !motivo) throw invalido('Escriba por qué se reactiva.');
@@ -412,7 +425,7 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
   app.post('/api/activos/:id/baja', { schema: { body: { type: 'object', required: ['motivo', 'documentoId'], additionalProperties: false, properties: {
     motivo: { type: 'string', minLength: 5, maxLength: 500 }, documentoId: { type: 'integer' } } } } }, async (req) => {
     const u = req.usuario;
-    if (!P.bajaActivos(u.rol)) throw prohibido();
+    if (!P.bajaActivos(u)) throw prohibido();
     const r = await cargar(req, Number(req.params.id) || 0);
     if (r.estado === 'dado_de_baja') throw invalido('El activo ya está dado de baja.');
     const { rows: [doc] } = await db.query(`select id from activo_documentos where id = $1 and equipo_id = $2 and activo and mime like 'image/%'`, [req.body.documentoId, r.id]);
@@ -435,7 +448,7 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
     costo: { type: ['number', 'null'], minimum: 0, maximum: 1e10 }, ejecutor: { type: ['string', 'null'], maxLength: 120 }, fecha: { type: ['string', 'null'], maxLength: 10 },
     nombre: { type: ['string', 'null'], maxLength: 80 } } } } }, async (req) => {
     const u = req.usuario;
-    if (!P.operarActivos(u.rol)) throw prohibido();
+    if (!P.mantenimientoActivo(u)) throw prohibido();
     const r = await cargar(req, Number(req.params.id) || 0);
     if (r.estado === 'dado_de_baja') throw invalido('El activo está dado de baja.');
     const b = req.body;
@@ -456,7 +469,7 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
   };
   app.post('/api/activos/:id/documentos', { config: { rateLimit: { max: 120, timeWindow: '10 minutes' } } }, async (req) => {
     const u = req.usuario;
-    if (!P.operarActivos(u.rol)) throw prohibido();
+    if (!P.documentosActivo(u)) throw prohibido();
     const r = await cargar(req, Number(req.params.id) || 0);
     if (!req.isMultipart()) throw invalido('Envíe el archivo.');
     let buf = null, tipo = 'otro', nombre = null;
@@ -486,7 +499,7 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
     const { rows: [d] } = await db.query('select d.*, e.unidad_id from activo_documentos d join equipos e on e.id = d.equipo_id where d.id = $1', [Number(req.params.id) || 0]);
     if (!d) throw noEncontrado('El documento no existe.');
     exigirUnidad(req, d.unidad_id);
-    if (!completo(req.usuario.rol) && !['foto', 'placa'].includes(d.tipo)) throw prohibido();
+    if ((!completo(req.usuario) && !['foto', 'placa'].includes(d.tipo)) || (!P.valoresActivo(req.usuario) && ['factura', 'compra'].includes(d.tipo))) throw prohibido();
     const abs = path.resolve(dirFotos, d.archivo);
     if (!abs.startsWith(path.resolve(dirFotos) + path.sep) || !fs.existsSync(abs)) throw noEncontrado('El archivo no está en el servidor.');
     const nombre = (d.nombre || `documento-${d.id}`).replace(/["\\]/g, '');
@@ -497,7 +510,7 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
   });
 
   app.post('/api/documentos/:id/quitar', async (req) => {
-    if (!P.editarActivos(req.usuario.rol)) throw prohibido();
+    if (!P.documentosActivo(req.usuario)) throw prohibido();
     const { rows: [d] } = await db.query('select d.*, e.unidad_id from activo_documentos d join equipos e on e.id = d.equipo_id where d.id = $1', [Number(req.params.id) || 0]);
     if (!d) throw noEncontrado();
     exigirUnidad(req, d.unidad_id);
@@ -511,7 +524,7 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
   app.post('/api/activos/importar', { bodyLimit: 6 * 1024 * 1024, schema: { body: { type: 'object', required: ['filas'], additionalProperties: false, properties: {
     filas: { type: 'array', maxItems: 6000 }, confirmar: { type: 'boolean' } } } } }, async (req) => {
     const u = req.usuario;
-    if (!P.editarActivos(u.rol)) throw prohibido();
+    if (!P.crearActivos(u)) throw prohibido();
     const filas = req.body.filas.map((f) => (Array.isArray(f) ? f.slice(0, 40).map((v) => (v == null ? '' : String(v).slice(0, 300))) : []));
     const t = leerTablaActivos(filas);
     if (!t.encontrada) throw invalido(t.error);
@@ -550,7 +563,7 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
 
   // ---------- Hoja de etiquetas QR en PDF (unidad, ubicación, clase o una lista de ids; tamaño en cm)
   app.get('/api/activos/etiquetas.pdf', async (req, reply) => {
-    if (!P.activos(req.usuario.rol)) throw prohibido();
+    if (!P.etiquetasActivo(req.usuario)) throw prohibido();
     const q = req.query;
     const ancho = Math.min(15, Math.max(2.5, Number(q.ancho) || 5)), alto = Math.min(15, Math.max(1.5, Number(q.alto) || 3));
     const lista = await listar(req, { unidad: q.unidad, ubicacion: q.ubicacion, clase: q.clase, ids: q.ids, estado: q.estado, q: q.q });

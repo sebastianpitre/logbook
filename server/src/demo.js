@@ -162,6 +162,11 @@ export const USUARIOS_DEMO = [
   ['adminHol', 'admin.hollywood', '1000000007', 'Hernán Administra', 'admin', 'HOL', { cargo: 'Administrador' }],
   ['recAld', 'recepcion.aladdin', null, 'Recepción Aladdin', 'recepcion', 'ALD', { compartido: true, nombres: ['Laura', 'Camila', 'Diana'] }],
   ['recHol', 'recepcion.hollywood', '1000000009', 'Rosa Recepción', 'recepcion', 'HOL', { cargo: 'Recepcionista' }],
+  // Fase 5: roles nuevos y la cuenta oculta de la administración del sistema
+  ['hseq', 'hseq.demo', '1000000010', 'Helena Seguridad', 'hseq', null, { cargo: 'Coordinadora HSEQ' }],
+  ['conta', 'contabilidad.demo', '1000000011', 'Carlos Cuentas', 'contabilidad', null, { cargo: 'Contador' }],
+  ['contratista', 'tanques.demo', null, 'Técnico Tanques Limpios', 'contratista', null, { proveedor: 'Tanques Limpios Demo' }],
+  ['sistema', 'sistema.demo', null, 'Administración del sistema', 'superadmin', null, {}],
 ];
 
 export async function cargarDemo({ databaseUrl, dirFotos, admin = {}, log = console }) {
@@ -203,9 +208,11 @@ export async function cargarDemo({ databaseUrl, dirFotos, admin = {}, log = cons
       const hash = await hashClave(CLAVE_DEMO);
       const usuarios = {};
       for (const [k, login, cedula, nombre, rol, uns, extra] of USUARIOS_DEMO.map((x) => [...x.slice(0, 5), x[5] === 'ALD' ? [ald.id] : x[5] === 'HOL' ? [hol.id] : x[5] === 'AMBAS' ? [ald.id, hol.id] : [], x[6] || {}])) {
-        const { rows: [u] } = await c.query(`insert into usuarios (usuario, cedula, nombre, cargo, rol, clave_hash, compartido, todas_unidades, debe_cambiar_clave, nombres_frecuentes)
-          values ($1,$2,$3,$4,$5,$6,$7,$8,false,$9) returning id, nombre`,
-        [login, cedula, nombre, extra.cargo || null, rol, hash, !!extra.compartido, !!extra.todas, extra.nombres || []]);
+        // La instalación ya creó al Superadministrador: en la demo solo se le cambian usuario y clave
+        const { rows: [sup] } = rol === 'superadmin' ? await c.query(`update usuarios set usuario = $1, clave_hash = $2, debe_cambiar_clave = false where rol = 'superadmin' returning id, nombre`, [login, hash]) : { rows: [] };
+        const { rows: [u] } = sup ? { rows: [sup] } : await c.query(`insert into usuarios (usuario, cedula, nombre, cargo, rol, clave_hash, compartido, todas_unidades, debe_cambiar_clave, nombres_frecuentes, proveedor_id)
+          values ($1,$2,$3,$4,$5,$6,$7,$8,false,$9,(select id from proveedores where nombre = $10)) returning id, nombre`,
+        [login, cedula, nombre, extra.cargo || null, rol, hash, !!extra.compartido, !!extra.todas, extra.nombres || [], extra.proveedor || null]);
         for (const un of uns) await c.query('insert into usuario_unidades (usuario_id, unidad_id) values ($1, $2)', [u.id, un]);
         usuarios[k] = { ...u, usuario: login, rol };
       }

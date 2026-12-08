@@ -19,7 +19,7 @@ export function rutasEmpresa(app, { db, dirFotos }) {
     razonSocial: { type: 'string', maxLength: 150 }, nombreCorto: { type: 'string', maxLength: 40 }, nit: { type: 'string', maxLength: 30 },
     direccion: { type: 'string', maxLength: 200 }, telefono: { type: 'string', maxLength: 40 },
     unidades: { type: 'object', additionalProperties: { type: 'object', additionalProperties: false, properties: { direccion: { type: 'string', maxLength: 200 } } } } } } } }, async (req) => {
-    if (req.usuario.rol !== 'gerencia') throw prohibido();
+    if (req.usuario.rol !== 'superadmin') throw prohibido();
     const actual = await leer(db);
     const t = (v) => (typeof v === 'string' ? v.trim() : v);
     const nuevo = { ...actual, ...Object.fromEntries(Object.entries(req.body).map(([k, v]) => [k, k === 'unidades' ? v : t(v)])) };
@@ -28,7 +28,7 @@ export function rutasEmpresa(app, { db, dirFotos }) {
     return { ok: true };
   });
   app.post('/api/empresa/logo', async (req) => {
-    if (req.usuario.rol !== 'gerencia') throw prohibido();
+    if (req.usuario.rol !== 'superadmin') throw prohibido();
     if (!req.isMultipart()) throw invalido('Envíe la imagen.');
     let buf = null;
     for await (const parte of req.parts()) if (parte.type === 'file') buf = await parte.toBuffer();

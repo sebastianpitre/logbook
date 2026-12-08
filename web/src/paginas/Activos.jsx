@@ -33,15 +33,15 @@ export default function Activos() {
     return lista.filter((a) => `${a.codigo} ${a.nombre} ${a.serie || ''} ${a.marca || ''} ${a.ubicacion || ''} ${a.clase}`.toLowerCase().includes(t));
   }, [lista, f.q]);
   const conFaltas = (lista || []).filter((a) => a.faltantes?.length).length;
-  const completa = puede('editarActivos') || puede('operarActivos');
+  const completa = puede('valoresActivo');
 
   return (
     <>
       <Cabecera titulo="Activos" sub={lista ? `${plural(filas.length, 'activo', 'activos')}${conFaltas ? ` · ${plural(conFaltas, 'con datos por completar', 'con datos por completar')}` : ''}` : ' '}>
         <SelectorUnidad valor={unidadSel} onCambio={setUnidadSel} compacto />
-        <button className="btn btn-icono" onClick={() => setEtiquetas(true)} title="Etiquetas QR" aria-label="Etiquetas QR"><Icon n="qr" /></button>
-        {puede('editarActivos') && <button className="btn btn-icono solo-escritorio" onClick={() => setImportar(true)} title="Importar Excel" aria-label="Importar Excel"><Icon n="subir" /></button>}
-        {puede('editarActivos') && <button className="btn btn-primario" onClick={() => setNuevo(true)}><Icon n="mas" /><span className="solo-escritorio">Nuevo activo</span></button>}
+        {puede('etiquetasActivo') && <button className="btn btn-icono" onClick={() => setEtiquetas(true)} title="Etiquetas QR" aria-label="Etiquetas QR"><Icon n="qr" /></button>}
+        {puede('crearActivos') && <button className="btn btn-icono solo-escritorio" onClick={() => setImportar(true)} title="Importar Excel" aria-label="Importar Excel"><Icon n="subir" /></button>}
+        {puede('crearActivos') && <button className="btn btn-primario" onClick={() => setNuevo(true)}><Icon n="mas" /><span className="solo-escritorio">Nuevo activo</span></button>}
       </Cabecera>
       <div className="contenido">
         <div className="fila envolver">
@@ -58,7 +58,7 @@ export default function Activos() {
         </div>
         {!lista ? <Cargando /> : !filas.length ? (
           <div className="panel"><Vacio icono="activo" titulo="Sin activos" texto="Registre aires, colchones, muebles, tanques y extintores (uno por uno o con la plantilla de Excel) para llevar su hoja de vida y pegarles su QR."
-            accion={puede('editarActivos') ? <div className="fila envolver" style={{ justifyContent: 'center' }}><button className="btn btn-primario" onClick={() => setNuevo(true)}><Icon n="mas" />Nuevo activo</button><button className="btn" onClick={() => setImportar(true)}><Icon n="subir" />Importar Excel</button></div> : null} /></div>
+            accion={puede('crearActivos') ? <div className="fila envolver" style={{ justifyContent: 'center' }}><button className="btn btn-primario" onClick={() => setNuevo(true)}><Icon n="mas" />Nuevo activo</button><button className="btn" onClick={() => setImportar(true)}><Icon n="subir" />Importar Excel</button></div> : null} /></div>
         ) : (
           <>
             <section className="panel solo-movil-bloque">

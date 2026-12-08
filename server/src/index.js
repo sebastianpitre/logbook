@@ -10,6 +10,9 @@ const app = await crearApp({
   vapid: { publica: process.env.VAPID_PUBLICA, privada: process.env.VAPID_PRIVADA, contacto: process.env.VAPID_CONTACTO },
   whatsapp: { token: process.env.WHATSAPP_TOKEN, telefonoId: process.env.WHATSAPP_TELEFONO_ID, plantilla: process.env.WHATSAPP_PLANTILLA || 'aviso_logbook',
     idioma: process.env.WHATSAPP_IDIOMA || 'es', urlBase: String(process.env.URL_PUBLICA || 'https://logbook.ocloudev.lat').replace(/\/+$/, '') },
+  // Solo para la demo local: DOS_PASOS_SUPER=0 no pide el código al Superadministrador. En el servidor siempre se pide.
+  dosPasosSuper: process.env.DOS_PASOS_SUPER !== '0',
+  smtp: { url: process.env.SMTP_URL, de: process.env.SMTP_DE, superadmin: process.env.SUPERADMIN_CORREO },
   alfil: { url: process.env.ALFIL_URL || 'https://alfil.ocloudev.lat', token: process.env.ALFIL_TOKEN },
 });
 

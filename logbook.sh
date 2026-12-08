@@ -7,6 +7,8 @@
 #   sudo ./logbook.sh respaldo            base de datos + fotos en respaldos/ (se guardan los 14 más recientes)
 #   sudo ./logbook.sh restaurar <archivo> vuelve a un respaldo (pide confirmación y respalda antes)
 #   sudo ./logbook.sh puertos [...]      control de puertos del servidor (también queda como comando «puertos»)
+#   sudo ./logbook.sh superadmin          crea o recupera la cuenta oculta del Superadministrador (clave nueva y dos pasos desde cero)
+#   sudo ./logbook.sh apk                 compila la app de Android (APK firmada) y la publica en /descargas
 #   sudo ./logbook.sh estado | logs | clave <usuario> | consola | demo
 set -euo pipefail
 
@@ -66,7 +68,7 @@ crear_env() {
   umask 077
   cat > .env <<EOF
 DB_CLAVE=$(aleatorio 32)
-ADMIN_USUARIO=gerencia
+ADMIN_USUARIO=admin.sistema
 ADMIN_CLAVE=$(aleatorio 12)
 COOKIE_SEGURA=1
 DETRAS_DE_PROXY=1
@@ -231,8 +233,9 @@ instalar() {
   puertos_ || true
   paso "Listo"
   echo "  Dirección:  https://$NOMBRE"
+  echo "  Superadministrador (cuenta oculta, solo para usted):"
   echo "  Usuario:    $(valor_env ADMIN_USUARIO)"
-  echo "  Clave:      $(valor_env ADMIN_CLAVE)   (se pide cambiarla al primer ingreso)"
+  echo "  Clave:      $(valor_env ADMIN_CLAVE)   (al primer ingreso pide una clave fuerte y la verificación en dos pasos)"
   echo
   echo "  Para actualizar en adelante:  cd ~/logbook && sudo ./logbook.sh actualizar"
 }
@@ -266,6 +269,8 @@ actualizar() {
   paso "Reconstruyendo (las tablas nuevas se crean solas al arrancar)"
   "${COMPOSE[@]}" up -d --build
   esperar_salud
+  # 9.1 Si aún no hay Superadministrador, se crea una sola vez y se muestran sus datos aquí
+  "${COMPOSE[@]}" exec -T app node src/superadmin.js --si-falta
   [[ -f "$CRON" ]] || programar_respaldo
   instalar_puertos >/dev/null
   puertos_ reservar --reemplazar "$(puerto)" logbook "https://$NOMBRE" >/dev/null || true
@@ -319,6 +324,41 @@ clave() {
   ok "Nueva clave de $1: $nueva (deberá cambiarla al entrar)"
 }
 
+# 9.1 Crear o recuperar la cuenta del Superadministrador (clave nueva y verificación en dos pasos desde cero)
+superadmin() {
+  requiere_root superadmin
+  requiere_docker
+  app_corriendo || error "Logbook no está corriendo. Use: sudo ./logbook.sh actualizar"
+  "${COMPOSE[@]}" exec -T app node src/superadmin.js "$@"
+}
+
+# 11. App de Android (APK firmada) con Bubblewrap dentro de Docker. La llave de firma queda en android/firma y se copia a respaldos/.
+apk() {
+  requiere_root apk
+  requiere_docker
+  app_corriendo || error "Logbook no está corriendo. Use: sudo ./logbook.sh actualizar"
+  local clave version url
+  clave="$(valor_env APK_CLAVE)"
+  if [[ -z "$clave" ]]; then clave="$(aleatorio 24)"; echo "APK_CLAVE=$clave" >> .env; fi
+  version=$(( $(valor_env APK_VERSION || echo 0) + 1 ))
+  url="$(valor_env URL_PUBLICA)"; url="${url:-https://$NOMBRE}"
+  mkdir -p android/firma android/salida respaldos
+  chmod 700 android/firma
+  paso "Preparando el compilador de Android (la primera vez descarga el kit de Android: tarda varios minutos)"
+  docker build -q -t logbook-apk android >/dev/null
+  paso "Compilando la app versión 1.$version"
+  docker run --rm -e URL_PUBLICA="$url" -e APK_VERSION="$version" -e APK_CLAVE="$clave" \
+    -v "$PWD/android/firma:/trabajo/firma" -v "$PWD/android/salida:/trabajo/salida" -v logbook_gradle:/root/.gradle logbook-apk
+  [[ -s android/salida/logbook.apk ]] || error "No se generó el APK. Revise los mensajes de arriba."
+  if grep -qE '^APK_VERSION=' .env; then sed -i "s|^APK_VERSION=.*|APK_VERSION=$version|" .env; else echo "APK_VERSION=$version" >> .env; fi
+  paso "Publicando en $url/descargas"
+  "${COMPOSE[@]}" exec -T app mkdir -p /datos/descargas
+  for f in logbook.apk app.json assetlinks.json; do "${COMPOSE[@]}" cp "android/salida/$f" "app:/datos/descargas/$f"; done
+  cp android/firma/logbook.keystore "respaldos/logbook.keystore"
+  ok "App publicada: $url/descargas/logbook.apk (versión 1.$version)"
+  aviso "Guarde una copia de android/firma/logbook.keystore y de APK_CLAVE (en .env) FUERA del servidor: sin ellas no se puede actualizar la app instalada."
+}
+
 demo() {
   requiere_docker
   aviso "La demo BORRA todos los datos y carga moteles, usuarios y pendientes FICTICIOS. Solo para mostrar o probar."
@@ -337,9 +377,11 @@ case "${1:-}" in
   logs)       requiere_docker; "${COMPOSE[@]}" logs -f --tail=200 app ;;
   puertos)    shift; puertos_ "$@" ;;
   clave)      shift; clave "$@" ;;
+  superadmin) shift; superadmin "$@" ;;
+  apk)        shift; apk "$@" ;;
   consola)    requiere_docker; "${COMPOSE[@]}" exec db psql -U logbook logbook ;;
   demo)       demo ;;
   *)
-    sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
     exit 1 ;;
 esac

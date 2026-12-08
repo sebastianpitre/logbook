@@ -39,7 +39,7 @@ export default function Activo() {
   return (
     <>
       <Cabecera titulo={a.codigo} sub={`${a.clase} · ${a.unidad}`} volver="/activos">
-        {!a.basico && <a className="btn btn-icono" href={`/api/activos/${a.id}/pdf`} target="_blank" rel="noreferrer" title="Hoja de vida en PDF" aria-label="Hoja de vida en PDF"><Icon n="imprimir" /></a>}
+        {!a.basico && a.acciones.pdf && <a className="btn btn-icono" href={`/api/activos/${a.id}/pdf`} target="_blank" rel="noreferrer" title="Hoja de vida en PDF" aria-label="Hoja de vida en PDF"><Icon n="imprimir" /></a>}
         {a.acciones.editar && <button className="btn" onClick={() => setDialogo('editar')}><Icon n="editar" /><span className="solo-escritorio">Editar</span></button>}
       </Cabecera>
       <div className="contenido estrecho">
@@ -60,16 +60,16 @@ export default function Activo() {
           </div>
         </section>
 
-        {a.tareasEnCurso?.length > 0 && a.acciones.operar && (
+        {a.tareasEnCurso?.length > 0 && a.acciones.mantenimiento && (
           <div className="banda info" style={{ flexWrap: 'wrap' }}><Icon n="gantt" /><span className="crece">Está en {a.tareasEnCurso.length === 1 ? 'una tarea programada' : 'tareas programadas'} sin marcar:</span>
             {a.tareasEnCurso.map((t) => <Link key={t.id} className="btn btn-chico btn-primario" to={`/cronograma/tarea/${t.id}?activo=${a.id}`}>Marcar en {t.nombre.split(' – ').slice(0, 2).join(' – ')}</Link>)}</div>
         )}
         <div className="acciones-grandes">
           {a.acciones.reportar && <button className="btn btn-grande" style={{ background: 'var(--alta)', borderColor: 'var(--alta)', color: '#fff' }} onClick={reportar}><Icon n="camara" />Reportar daño</button>}
-          {a.acciones.operar && <button className="btn btn-grande btn-primario" onClick={() => setDialogo('mantenimiento')}><Icon n="herramienta" />Mantenimiento</button>}
-          {a.acciones.operar && <button className="btn btn-grande" onClick={() => setDialogo('traslado')}><Icon n="traslado" />Trasladar</button>}
-          {a.acciones.operar && <button className="btn btn-grande" onClick={() => setDialogo('estado')}><Icon n="bandera" />Estado</button>}
-          {a.acciones.operar && <button className="btn btn-grande" onClick={() => setDialogo('documento')}><Icon n="documento" />Documento</button>}
+          {a.acciones.mantenimiento && <button className="btn btn-grande btn-primario" onClick={() => setDialogo('mantenimiento')}><Icon n="herramienta" />Mantenimiento</button>}
+          {a.acciones.trasladar && <button className="btn btn-grande" onClick={() => setDialogo('traslado')}><Icon n="traslado" />Trasladar</button>}
+          {(a.acciones.estado || a.acciones.mantenimiento) && <button className="btn btn-grande" onClick={() => setDialogo('estado')}><Icon n="bandera" />Estado</button>}
+          {a.acciones.documentos && <button className="btn btn-grande" onClick={() => setDialogo('documento')}><Icon n="documento" />Documento</button>}
           {a.acciones.reactivar && <button className="btn btn-grande" onClick={() => setDialogo('estado')}><Icon n="deshacer" />Reactivar</button>}
           {a.acciones.baja && <button className="btn btn-grande btn-peligro" onClick={() => setDialogo('baja')}><Icon n="anular" />Dar de baja</button>}
         </div>
@@ -112,7 +112,7 @@ export default function Activo() {
 
         {!a.basico && (
           <section className="panel">
-            <div className="panel-cab"><h2>Documentos y fotos</h2>{a.acciones.operar && <button className="btn btn-chico" onClick={() => setDialogo('documento')}><Icon n="mas" t={15} />Agregar</button>}</div>
+            <div className="panel-cab"><h2>Documentos y fotos</h2>{a.acciones.documentos && <button className="btn btn-chico" onClick={() => setDialogo('documento')}><Icon n="mas" t={15} />Agregar</button>}</div>
             <div className="panel-cuerpo">
               {!a.documentos.length ? <p className="tenue peq">Sin documentos. Agregue fotos del activo y de su placa, la factura, el manual o los certificados.</p> : (
                 <div className="documentos">

@@ -16,7 +16,7 @@ internet ──► Cloudflare (HTTPS) ──► nginx del sistema (80/443)
 git clone https://github.com/sebastianpitre/logbook.git ~/logbook && cd ~/logbook && sudo ./logbook.sh instalar
 ```
 
-Al terminar muestra la dirección, el usuario `gerencia` y su clave inicial (también quedan en `~/logbook/.env`). Al entrar, el sistema pide cambiarla.
+Al terminar muestra la dirección y el usuario y la clave inicial del **Superadministrador** (también quedan en `~/logbook/.env`). Al entrar, el sistema pide una clave fuerte y configurar la verificación en dos pasos con una app autenticadora (Google Authenticator, Microsoft Authenticator o Authy). Desde esa cuenta se crean los demás usuarios.
 
 `instalar` hace todo esto:
 
@@ -62,6 +62,32 @@ cd ~/alfil && sudo ./alfil.sh actualizar && cd ~/logbook && sudo ./logbook.sh ac
 4. Agregue `WHATSAPP_TOKEN=…` y `WHATSAPP_TELEFONO_ID=…` al `.env` y corra `sudo ./logbook.sh actualizar`.
 5. Cada persona entra a Configuración → Mi cuenta → Avisos por WhatsApp, escribe su celular y lo activa.
 
+## Superadministrador
+
+En una instalación que ya existía, la primera vez que corra `actualizar` se crea la cuenta del Superadministrador y su usuario y clave aparecen **una sola vez** en la pantalla. Guárdelos. Gerencia y los demás roles ya no ven Configuración ni Auditoría.
+
+Para recibir un correo con cada ingreso del Superadministrador, agregue al `.env`: `SMTP_URL=smtps://usuario:clave@servidor:465`, `SMTP_DE=Logbook <no-responder@ocloudev.lat>` y `SUPERADMIN_CORREO=su@correo`. Sin eso, los avisos quedan solo en la app.
+
+Ciudad aproximada en las alertas de ingreso: en Cloudflare, Reglas › Transform Rules › Managed Transforms, active «Add visitor location headers». Es opcional.
+
+## App para Android
+
+```bash
+cd ~/logbook && sudo ./logbook.sh apk
+```
+
+La primera vez descarga el kit de Android dentro de un contenedor (varios minutos) y crea la **llave de firma** en `android/firma/logbook.keystore` (su clave queda en `.env` como `APK_CLAVE`; copia en `respaldos/`). **Guarde una copia de la llave y de `APK_CLAVE` fuera del servidor**: sin ellas no se pueden instalar actualizaciones encima de la app, y cada persona tendría que desinstalar y volver a instalar.
+
+Publica `logbook.apk`, su ficha (versión y fecha) y `/.well-known/assetlinks.json`, que confirma que el dominio es de la app para que abra sin barra de dirección. En los celulares Android aparece el botón «Descargar app para Android» en la pantalla de ingreso y en Ayuda.
+
+Solo hay que volver a compilar si cambia el ícono, el nombre o el empaquetado: lo que cambie en la web se ve en la app sin reinstalar. Al compilar una versión nueva, la app instalada muestra «Hay una nueva versión, toque para actualizar».
+
+**Verificación de desarrollador de Google (obligatoria desde enero de 2027):**
+1. Cree una cuenta en Android Developer Console (la consola para quien distribuye fuera de Google Play) a nombre del titular que acuerde la empresa, y verifique la identidad.
+2. Registre el paquete `lat.ocloudev.logbook` y suba el APK firmado (`android/salida/logbook.apk`) para demostrar que tiene la llave.
+3. Deje por escrito quién es el titular de la cuenta y de la llave, y cómo se entregan si el ingeniero deja de prestar el servicio.
+4. Pruebe la instalación en un celular Android sin modo desarrollador.
+
 ## Otros comandos
 
 | Comando | Qué hace |
@@ -73,6 +99,8 @@ cd ~/alfil && sudo ./alfil.sh actualizar && cd ~/logbook && sudo ./logbook.sh ac
 | `sudo ./logbook.sh clave 1065000111` | Nueva clave aleatoria para un usuario (deberá cambiarla al entrar) |
 | `sudo ./logbook.sh consola` | Consola de PostgreSQL |
 | `sudo ./logbook.sh puertos` | Igual que `sudo puertos` (mapa y control de puertos del servidor) |
+| `sudo ./logbook.sh superadmin` | Crea o recupera la cuenta oculta del Superadministrador: clave nueva y verificación en dos pasos desde cero |
+| `sudo ./logbook.sh apk` | Compila la app de Android firmada y la publica en `/descargas/logbook.apk` (ver abajo) |
 | `sudo ./logbook.sh demo` | BORRA todo y carga datos ficticios (pide escribir BORRAR y respalda antes) |
 
 ## Control de puertos (para todos los proyectos)

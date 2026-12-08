@@ -191,7 +191,7 @@ export function DialogoAccion({ accion, reporte, onCerrar, onListo }) {
           {responsables.map((p) => (
             <label key={p.id} className="interruptor" style={{ padding: '.6rem .8rem' }}>
               <span><strong>{p.nombre}</strong>{p.enTurno && <span className="pill estado-terminado" style={{ marginLeft: '.4rem' }}>De turno</span>}
-                <span className="tenue peq" style={{ display: 'block' }}>{p.rol === 'jefe' ? 'Jefe de mantenimiento' : 'Operador'}{p.turno ? ` · ${p.turno.replace(/^De turno · /, '')}` : ''}</span></span>
+                <span className="tenue peq" style={{ display: 'block' }}>{p.nombre_rol || (p.rol === 'jefe' ? 'Jefe de mantenimiento' : 'Técnico de mantenimiento')}{p.turno ? ` · ${p.turno.replace(/^De turno · /, '')}` : ''}</span></span>
               <input type="radio" name="responsable" style={{ width: 22, height: 22, accentColor: 'var(--acento)' }} checked={String(responsableId) === String(p.id)} onChange={() => setResponsableId(p.id)} />
             </label>
           ))}

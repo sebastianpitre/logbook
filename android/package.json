@@ -1,0 +1,9 @@
+{
+  "name": "logbook-android",
+  "private": true,
+  "type": "module",
+  "description": "Empaqueta Logbook como app de Android (TWA). Ver android/Dockerfile y logbook.sh apk.",
+  "dependencies": {
+    "@bubblewrap/core": "1.28.1"
+  }
+}

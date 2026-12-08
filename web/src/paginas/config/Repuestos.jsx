@@ -1,12 +1,15 @@
 // 7.3 Inventario de repuestos (opcional). Al registrar materiales de un daño se escogen de aquí y se descuentan solos.
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../api.js';
+import { useApp } from '../../estado.jsx';
 import Icon from '../../ui/Icon.jsx';
 import { Cargando, Modal, Vacio, fechaHora, numero, pesos, useAvisos } from '../../ui/componentes.jsx';
 
 const MOTIVO = { consumo: 'Usado en', devolucion: 'Devuelto de', inicial: 'Existencia inicial', entrada: 'Entrada', ajuste: 'Ajuste por conteo' };
 
 export default function Repuestos() {
+  const { puede } = useApp();
+  const editable = puede('repuestos'), mueve = puede('movimientosRepuestos');
   const avisar = useAvisos();
   const [lista, setLista] = useState(null);
   const [editar, setEditar] = useState(null);
@@ -25,7 +28,7 @@ export default function Repuestos() {
   return (
     <section className="panel">
       <div className="panel-cab"><div><h2>Repuestos</h2><p>Opcional. Si un material del cierre coincide con un repuesto, se descuenta del inventario. Avisa cuando algo llega al mínimo.{bajos > 0 && <strong className="texto-alta"> {bajos} por agotarse.</strong>}</p></div>
-        <button className="btn btn-primario" onClick={() => setEditar({ nombre: '', unidadMedida: 'und', minimo: '', valorUnitario: '', existencia: '', activo: true })}><Icon n="mas" />Nuevo</button></div>
+        {editable && <button className="btn btn-primario" onClick={() => setEditar({ nombre: '', unidadMedida: 'und', minimo: '', valorUnitario: '', existencia: '', activo: true })}><Icon n="mas" />Nuevo</button>}</div>
       {!lista ? <Cargando /> : !lista.length ? <div className="panel-cuerpo"><Vacio titulo="Sin repuestos" texto="Cree los repuestos que guarda en bodega (filtros, capacitores, chapas…). Si no los usa, los materiales se escriben a mano como siempre." /></div> : (
         <div className="tabla-envoltura">
           <table className="tabla">
@@ -38,8 +41,8 @@ export default function Repuestos() {
                   <td className="der num">{numero(r.minimo, 2)}</td>
                   <td className="der num">{pesos(r.valorUnitario)}</td>
                   <td className="der"><span className="fila" style={{ justifyContent: 'flex-end' }}>
-                    <button className="btn btn-chico" onClick={() => setMover({ r, tipo: 'entrada', cantidad: '', valorUnitario: '', nota: '' })}><Icon n="mas" t={15} />Entrada</button>
-                    <button className="btn btn-chico btn-icono" onClick={() => setEditar({ ...r })} aria-label={`Editar ${r.nombre}`}><Icon n="editar" t={15} /></button></span></td>
+                    {mueve && <button className="btn btn-chico" onClick={() => setMover({ r, tipo: 'entrada', cantidad: '', valorUnitario: '', nota: '' })}><Icon n="mas" t={15} />Entrada</button>}
+                    {editable && <button className="btn btn-chico btn-icono" onClick={() => setEditar({ ...r })} aria-label={`Editar ${r.nombre}`}><Icon n="editar" t={15} /></button>}</span></td>
                 </tr>
               ))}
             </tbody>
@@ -60,7 +63,7 @@ export default function Repuestos() {
         </Modal>
       )}
       {mover && <Movimiento m={mover} setM={setMover} onListo={() => { setMover(null); cargar(); }} />}
-      {ver && <Kardex r={ver} onCerrar={() => setVer(null)} onAjustar={() => { setMover({ r: ver, tipo: 'ajuste', cantidad: String(ver.existencia), valorUnitario: '', nota: '' }); setVer(null); }} />}
+      {ver && <Kardex r={ver} onCerrar={() => setVer(null)} onAjustar={!mueve ? null : () => { setMover({ r: ver, tipo: 'ajuste', cantidad: String(ver.existencia), valorUnitario: '', nota: '' }); setVer(null); }} />}
     </section>
   );
 }
@@ -96,7 +99,7 @@ function Kardex({ r, onCerrar, onAjustar }) {
   useEffect(() => { api.get(`/api/repuestos/${r.id}/movimientos`).then(setL).catch((e) => avisar(e.message, 'error')); }, [r.id, avisar]);
   return (
     <Modal ancho titulo={r.nombre} descripcion={`Existencia: ${numero(r.existencia, 2)} ${r.unidadMedida}`} onCerrar={onCerrar}
-      pie={<><button className="btn" onClick={onAjustar}>Ajustar por conteo</button><button className="btn" onClick={onCerrar}>Cerrar</button></>}>
+      pie={<>{onAjustar && <button className="btn" onClick={onAjustar}>Ajustar por conteo</button>}<button className="btn" onClick={onCerrar}>Cerrar</button></>}>
       {!l ? <Cargando /> : !l.length ? <p className="tenue">Sin movimientos.</p> : (
         <table className="tabla"><tbody>
           {l.map((m) => (

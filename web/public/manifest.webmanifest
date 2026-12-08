@@ -3,6 +3,7 @@
   "short_name": "Logbook",
   "description": "Daños, pendientes y reparaciones de los moteles (Ocloudev).",
   "lang": "es-CO",
+  "id": "/",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

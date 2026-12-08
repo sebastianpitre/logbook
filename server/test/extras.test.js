@@ -3,7 +3,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { iniciar, cliente } from './ayuda.js';
 import { hoyBogota, sumarDias, sumarMeses } from '../src/logic/fechas.js';
 
-let app, c, G, J, O, R, ald, hol, hab, habHol, cats, cocinaHol;
+let app, c, G, J, O, R, A, ald, hol, hab, habHol, cats, cocinaHol;
 beforeAll(async () => {
   ({ app } = await iniciar());
   c = cliente(app);
@@ -20,22 +20,24 @@ beforeAll(async () => {
   J = await c.crearUsuario(G, { usuario: 'jefe.x', cedula: '2000000001', nombre: 'Jefe Prueba', rol: 'jefe', todas: true });
   O = await c.crearUsuario(G, { usuario: 'operador.x', nombre: 'Operador Prueba', rol: 'operador', unidades: [ald.id] });
   R = await c.crearUsuario(G, { usuario: 'recepcion.x', nombre: 'Recepción Prueba', rol: 'recepcion', unidades: [ald.id] });
+  A = await c.crearUsuario(G, { usuario: 'admin.x', nombre: 'Admin Prueba', rol: 'admin', unidades: [ald.id] });
 });
 afterAll(async () => { await app?.close(); });
 
 describe('activos ligados a daños y costos', () => {
   let aire, claseAire;
-  it('jefe crea activos; operador los ve pero no los crea; recepción no ve la lista', async () => {
+  it('el administrador crea activos; jefe y operador los ven pero no los crean', async () => {
     claseAire = (await c.pedir(J, 'GET', '/api/clases-activo')).json().find((x) => x.sigla === 'AA').id;
-    const r = await c.pedir(J, 'POST', '/api/activos', { unidadId: ald.id, ubicacionId: hab.id, claseId: claseAire, nombre: 'Aire hab. 1', marca: 'Marca X', fechaCompra: '2025-01-15', garantiaHasta: '2027-01-15' });
+    expect((await c.pedir(J, 'POST', '/api/activos', { unidadId: ald.id, claseId: claseAire, nombre: 'TV' })).statusCode).toBe(403);
+    const r = await c.pedir(A, 'POST', '/api/activos', { unidadId: ald.id, ubicacionId: hab.id, claseId: claseAire, nombre: 'Aire hab. 1', marca: 'Marca X', fechaCompra: '2025-01-15', garantiaHasta: '2027-01-15' });
     expect(r.statusCode, r.body).toBe(200);
     expect(r.json().codigo).toBe('MA-AA-0001');
     aire = r.json().id;
     expect((await c.pedir(O, 'POST', '/api/activos', { unidadId: ald.id, claseId: claseAire, nombre: 'TV' })).statusCode).toBe(403);
-    expect((await c.pedir(J, 'POST', '/api/activos', { unidadId: ald.id, ubicacionId: habHol.id, claseId: claseAire, nombre: 'TV' })).statusCode).toBe(400);
-    expect((await c.pedir(J, 'POST', '/api/activos', { unidadId: ald.id, claseId: claseAire, nombre: 'TV', fechaCompra: '2025-13-40' })).statusCode).toBe(400);
+    expect((await c.pedir(A, 'POST', '/api/activos', { unidadId: ald.id, ubicacionId: habHol.id, claseId: claseAire, nombre: 'TV' })).statusCode).toBe(400);
+    expect((await c.pedir(A, 'POST', '/api/activos', { unidadId: ald.id, claseId: claseAire, nombre: 'TV', fechaCompra: '2025-13-40' })).statusCode).toBe(400);
     expect((await c.pedir(O, 'GET', '/api/activos')).json().map((e) => e.nombre)).toEqual(['Aire hab. 1']);
-    expect((await c.pedir(R, 'GET', '/api/activos')).statusCode).toBe(403);
+    expect((await c.pedir(R, 'GET', '/api/activos')).statusCode).toBe(200); // 9.3: recepción ve la hoja de vida (solo lectura)
     // al reportar, cualquiera ve los activos de esa ubicación
     expect((await c.pedir(R, 'GET', `/api/activos?ubicacion=${hab.id}`)).json()).toHaveLength(1);
   });
@@ -102,17 +104,18 @@ describe('lista de chequeo', () => {
     const tv = items.find((x) => x.nombre.startsWith('TV'));
     const puerta = items.find((x) => x.nombre.startsWith('Puerta'));
     const resultados = items.map((x) => ({ itemId: x.id, estado: x.id === tv.id || x.id === puerta.id ? 'malo' : 'bien', nota: x.id === tv.id ? 'no hay señal en el canal 5' : null }));
-    const f = await c.foto(R);
+    const f = await c.foto(O);
     resultados.find((x) => x.itemId === puerta.id).fotos = [f];
-    const r = (await c.pedir(R, 'POST', '/api/chequeos', { ubicacionId: hab.id, resultados })).json();
+    expect((await c.pedir(R, 'POST', '/api/chequeos', { ubicacionId: hab.id, resultados })).statusCode).toBe(403); // 9.3: recepción no hace el chequeo
+    const r = (await c.pedir(O, 'POST', '/api/chequeos', { ubicacionId: hab.id, resultados })).json();
     expect(r.creados).toHaveLength(2);
     const lista = (await c.pedir(R, 'GET', `/api/ubicaciones/${hab.id}/abiertos`)).json();
     const tvRep = lista.find((x) => x.titulo.startsWith('TV'));
     expect(tvRep).toMatchObject({ titulo: 'TV, control y señal: no hay señal en el canal 5', origen: 'chequeo', prioridad: 'normal' });
     expect(lista.find((x) => x.titulo.startsWith('Puerta')).fotoId).toBeTruthy();
     // segunda revisión (con otra foto): no repite, la foto va como comentario
-    resultados.find((x) => x.itemId === puerta.id).fotos = [await c.foto(R)];
-    const r2 = (await c.pedir(R, 'POST', '/api/chequeos', { ubicacionId: hab.id, resultados })).json();
+    resultados.find((x) => x.itemId === puerta.id).fotos = [await c.foto(O)];
+    const r2 = (await c.pedir(O, 'POST', '/api/chequeos', { ubicacionId: hab.id, resultados })).json();
     expect(r2.creados).toHaveLength(0);
     expect(r2.existentes).toHaveLength(2);
     const det = (await c.pedir(R, 'GET', `/api/reportes/${lista.find((x) => x.titulo.startsWith('Puerta')).id}`)).json();
@@ -120,8 +123,9 @@ describe('lista de chequeo', () => {
     const h = (await c.pedir(R, 'GET', `/api/ubicaciones/${hab.id}/historial`)).json();
     expect(h.chequeos[0]).toMatchObject({ malos: 2 });
   });
-  it('solo jefe y gerencia cambian los ítems', async () => {
+  it('los ítems los cambia la administración del sistema (o a quien se delegue)', async () => {
     expect((await c.pedir(R, 'POST', '/api/chequeo/items', { nombre: 'Minibar', categoriaId: cats['Electrodomésticos y equipos'] })).statusCode).toBe(403);
-    expect((await c.pedir(J, 'POST', '/api/chequeo/items', { nombre: 'Minibar', categoriaId: cats['Electrodomésticos y equipos'] })).statusCode).toBe(200);
+    expect((await c.pedir(J, 'POST', '/api/chequeo/items', { nombre: 'Minibar', categoriaId: cats['Electrodomésticos y equipos'] })).statusCode).toBe(403);
+    expect((await c.pedir(G, 'POST', '/api/chequeo/items', { nombre: 'Minibar', categoriaId: cats['Electrodomésticos y equipos'] })).statusCode).toBe(200);
   });
 });

@@ -1,13 +1,23 @@
 // Catálogos fijos de Logbook. Lo usan el servidor y la web (alias @logica).
 
-export const ROLES = ['gerencia', 'jefe', 'operador', 'admin', 'recepcion'];
+/** Roles iniciales (los permisos de cada uno viven en la tabla roles; ver logic/permisos.js). */
+export const ROLES = ['gerencia', 'admin', 'jefe', 'operador', 'recepcion', 'hseq', 'contabilidad', 'contratista', 'consulta'];
 export const NOMBRE_ROL = {
   gerencia: 'Gerencia',
-  jefe: 'Jefe de mantenimiento',
-  operador: 'Operador de mantenimiento',
   admin: 'Administrador de motel',
+  jefe: 'Jefe de mantenimiento',
+  operador: 'Técnico de mantenimiento',
   recepcion: 'Recepción',
+  hseq: 'HSEQ / SST',
+  contabilidad: 'Contabilidad / Compras',
+  contratista: 'Contratista externo',
+  consulta: 'Consulta',
+  superadmin: 'Administración del sistema',
 };
+/** Cómo aparece el Superadministrador para los demás (sin nombre de usuario). */
+export const NOMBRE_SISTEMA = 'Administración del sistema';
+/** Minutos sin actividad tras los que se cierra la sesión del Superadministrador (los demás no vencen). */
+export const MINUTOS_INACTIVIDAD_SUPER = 30;
 
 export const ESTADOS = ['reportado', 'asignado', 'en_proceso', 'en_espera', 'terminado', 'verificado', 'reabierto', 'anulado'];
 export const NOMBRE_ESTADO = {
@@ -61,8 +71,6 @@ export const TIPOS_EQUIPO = ['Aire acondicionado', 'TV', 'Motobomba', 'Calentado
 
 export const AJUSTES_POR_DEFECTO = {
   horasVerificacionAuto: 48,
-  /** Si es verdadero, el jefe de mantenimiento también crea y edita usuarios (operadores, administradores y recepción). */
-  jefeGestionaUsuarios: false,
   /** Chequeo programado: cada cuántos días debe revisarse cada habitación (0 = sin programa). */
   chequeoCadaDias: 0,
 };

@@ -1,6 +1,6 @@
 // Cliente de la API. Toda escritura lleva la cabecera propia (protección CSRF).
 export class ErrorApi extends Error {
-  constructor(status, mensaje, detalle) { super(mensaje); this.status = status; this.detalle = detalle; }
+  constructor(status, mensaje, detalle, codigo) { super(mensaje); this.status = status; this.detalle = detalle; this.codigo = codigo; }
 }
 /** Sin conexión (el celular no tiene señal o el servidor no responde). */
 export const esSinConexion = (e) => e instanceof ErrorApi && e.status === 0;
@@ -14,10 +14,12 @@ async function pedir(metodo, url, cuerpo, { formulario = null } = {}) {
   const tipo = r.headers.get('content-type') || '';
   const datos = tipo.includes('application/json') ? await r.json() : await r.text();
   if (!r.ok) {
-    if (r.status === 401 && !url.includes('/auth/')) window.dispatchEvent(new CustomEvent('logbook:sesion-vencida'));
+    // 9.6.4 La sesión se cerró (otro dispositivo, administración, bloqueo): el mensaje se muestra en la pantalla de ingreso
+    if (r.status === 401 && datos?.codigo === 'sesion_cerrada') { try { sessionStorage.setItem('logbook:aviso-ingreso', datos.error); } catch { /* sin almacenamiento */ } }
+    if (r.status === 401 && (!url.includes('/auth/') || datos?.codigo === 'sesion_cerrada')) window.dispatchEvent(new CustomEvent('logbook:sesion-vencida'));
     if (r.status === 428) window.dispatchEvent(new CustomEvent('logbook:cambiar-clave'));
     if (r.status >= 502 && r.status <= 504) throw new ErrorApi(0, 'El servidor no responde. Intente en un momento.');
-    throw new ErrorApi(r.status, datos?.error || 'No se pudo completar la acción.', datos?.detalle);
+    throw new ErrorApi(r.status, datos?.error || 'No se pudo completar la acción.', datos?.detalle, datos?.codigo);
   }
   return datos;
 }
@@ -26,6 +28,7 @@ export const api = {
   get: (u) => pedir('GET', u),
   post: (u, c = {}) => pedir('POST', u, c),
   put: (u, c = {}) => pedir('PUT', u, c),
+  del: (u) => pedir('DELETE', u),
   /** Sube una foto ya comprimida (JPEG) con su miniatura. Devuelve { id }. */
   foto: ({ archivo, miniatura }) => {
     const f = new FormData();

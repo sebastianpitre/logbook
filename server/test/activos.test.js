@@ -2,7 +2,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { iniciar, cliente, H, JPEG } from './ayuda.js';
 
-let app, c, G, J, O, A, R, ald, hol, h101, h102, hHol, clases;
+let app, c, G, Ge, J, O, A, R, ald, hol, h101, h102, hHol, clases;
 const clase = (sigla) => clases.find((x) => x.sigla === sigla);
 
 async function subirDoc(s, id, contenido, tipo = 'foto', nombre = 'archivo') {
@@ -27,6 +27,7 @@ beforeAll(async () => {
   h101 = cat.ubicaciones.find((u) => u.unidadId === ald.id && u.nombre === '101');
   h102 = cat.ubicaciones.find((u) => u.unidadId === ald.id && u.nombre === '102');
   hHol = cat.ubicaciones.find((u) => u.unidadId === hol.id && u.nombre === '201');
+  Ge = await c.crearUsuario(G, { usuario: 'gerente.a', nombre: 'Gerente A', rol: 'gerencia' });
   J = await c.crearUsuario(G, { usuario: 'jefe.a', nombre: 'Jefe A', rol: 'jefe', todas: true });
   O = await c.crearUsuario(G, { usuario: 'operador.a', nombre: 'Operador A', rol: 'operador', unidades: [ald.id] });
   A = await c.crearUsuario(G, { usuario: 'admin.a', nombre: 'Admin A', rol: 'admin', unidades: [ald.id] });
@@ -36,12 +37,13 @@ beforeAll(async () => {
 afterAll(async () => { await app?.close(); });
 
 describe('clases de activo', () => {
-  it('vienen las clases iniciales con sus campos, y solo gerencia las edita', async () => {
+  it('vienen las clases iniciales con sus campos, y solo la administración del sistema las edita', async () => {
     expect(clases.length).toBeGreaterThanOrEqual(20);
     expect(clase('CO').campos.map((x) => x.clave)).toEqual(['medida', 'tipo', 'firmeza', 'ultimo_volteo']);
     expect(clase('EX').obligatorios).toContain('datos.vence_recarga');
     const nueva = { nombre: 'Minibar de lujo', sigla: 'mb2', grupo: 'equipos', campos: [{ nombre: 'Litros', tipo: 'numero', unidad: 'L' }], obligatorios: ['marca', 'datos.litros', 'datos.no_existe'] };
     expect((await c.pedir(J, 'POST', '/api/clases-activo', nueva)).statusCode).toBe(403);
+    expect((await c.pedir(Ge, 'POST', '/api/clases-activo', nueva)).statusCode).toBe(403);
     const r = (await c.pedir(G, 'POST', '/api/clases-activo', nueva)).json();
     expect(r).toMatchObject({ sigla: 'MB2', campos: [{ clave: 'litros', tipo: 'numero', unidad: 'L' }], obligatorios: ['marca', 'datos.litros'] });
     expect((await c.pedir(G, 'POST', '/api/clases-activo', { ...nueva, nombre: 'Otra' })).statusCode).toBe(400); // sigla repetida
@@ -54,17 +56,20 @@ describe('hoja de vida', () => {
   it('código automático por unidad y clase, campos por clase y series sin repetir', async () => {
     const base = { unidadId: ald.id, ubicacionId: h101.id, claseId: clase('AA').id, nombre: 'Aire hab. 101', marca: 'FríoMax', serie: 'SER-001', capacidad: '12.000 BTU',
       refrigerante: 'R-410A', fechaCompra: '2025-02-01', valor: 1500000, datos: { tipo: 'mini split' } };
-    const a = await c.pedir(J, 'POST', '/api/activos', base);
+    // 9.3: el jefe de mantenimiento no crea activos; el administrador solo en su motel
+    expect((await c.pedir(J, 'POST', '/api/activos', base)).statusCode).toBe(403);
+    expect((await c.pedir(A, 'POST', '/api/activos', { ...base, unidadId: hol.id, ubicacionId: hHol.id })).statusCode).toBe(403);
+    const a = await c.pedir(A, 'POST', '/api/activos', base);
     expect(a.statusCode, a.body).toBe(200);
     expect(a.json().codigo).toBe('ALD-AA-0001');
     aire = a.json().id;
-    const rep = await c.pedir(J, 'POST', '/api/activos', { ...base, serie: 'ser-001', nombre: 'Otro aire' });
+    const rep = await c.pedir(A, 'POST', '/api/activos', { ...base, serie: 'ser-001', nombre: 'Otro aire' });
     expect(rep.statusCode).toBe(400);
     expect(rep.json().error).toMatch(/serie SER-001|serie ser-001/);
-    expect((await c.pedir(J, 'POST', '/api/activos', { ...base, serie: 'SER-002', datos: { tipo: 'Inventado' } })).statusCode).toBe(400);
-    expect((await c.pedir(J, 'POST', '/api/activos', { ...base, serie: 'SER-002', nombre: 'Aire hab. 102', ubicacionId: h102.id })).json().codigo).toBe('ALD-AA-0002');
-    expect((await c.pedir(J, 'POST', '/api/activos', { ...base, unidadId: hol.id, ubicacionId: hHol.id, serie: 'SER-003' })).json().codigo).toBe('HOL-AA-0001');
-    const co = (await c.pedir(J, 'POST', '/api/activos', { unidadId: ald.id, ubicacionId: h101.id, claseId: clase('CO').id, nombre: 'Colchón hab. 101', datos: { medida: 'queen' } })).json();
+    expect((await c.pedir(A, 'POST', '/api/activos', { ...base, serie: 'SER-002', datos: { tipo: 'Inventado' } })).statusCode).toBe(400);
+    expect((await c.pedir(A, 'POST', '/api/activos', { ...base, serie: 'SER-002', nombre: 'Aire hab. 102', ubicacionId: h102.id })).json().codigo).toBe('ALD-AA-0002');
+    expect((await c.pedir(Ge, 'POST', '/api/activos', { ...base, unidadId: hol.id, ubicacionId: hHol.id, serie: 'SER-003' })).json().codigo).toBe('HOL-AA-0001');
+    const co = (await c.pedir(A, 'POST', '/api/activos', { unidadId: ald.id, ubicacionId: h101.id, claseId: clase('CO').id, nombre: 'Colchón hab. 101', datos: { medida: 'queen' } })).json();
     expect(co.codigo).toBe('ALD-CO-0001');
     colchon = co.id;
     const det = (await c.pedir(J, 'GET', `/api/activos/${colchon}`)).json();
@@ -72,15 +77,16 @@ describe('hoja de vida', () => {
     expect(det.faltantes).toEqual(['Fecha de compra']);
     expect(det.vidaUtilAnos).toBe(8); // de la clase
   });
-  it('el QR abre la hoja de vida por código; recepción y administración ven solo lo básico', async () => {
+  it('el QR abre la hoja de vida por código; el valor de compra solo con su permiso', async () => {
     const j = (await c.pedir(O, 'GET', '/api/activos/ald-aa-0001')).json();
-    expect(j).toMatchObject({ id: aire, codigo: 'ALD-AA-0001', basico: false, valor: 1500000 });
-    expect(j.acciones).toMatchObject({ reportar: true, operar: true, editar: false });
+    expect(j).toMatchObject({ id: aire, codigo: 'ALD-AA-0001', basico: false, valor: null, valoresOcultos: true });
+    expect(j.acciones).toMatchObject({ reportar: true, mantenimiento: true, editar: false, trasladar: false, baja: false });
+    const jj = (await c.pedir(J, 'GET', '/api/activos/ald-aa-0001')).json();
+    expect(jj.acciones).toMatchObject({ mantenimiento: true, documentos: true, editar: false, trasladar: false, baja: false });
     const r = (await c.pedir(R, 'GET', '/api/activos/ALD-AA-0001')).json();
-    expect(r.basico).toBe(true);
-    expect(r.valor).toBeUndefined();
-    expect(r.historial).toBeUndefined();
-    expect((await c.pedir(A, 'GET', '/api/activos/ALD-AA-0001')).json().basico).toBe(true);
+    expect(r.basico).toBe(false);
+    expect(r.valor).toBeNull();
+    expect((await c.pedir(A, 'GET', '/api/activos/ALD-AA-0001')).json()).toMatchObject({ basico: false, valor: 1500000 });
     // Sin sesión no se ve nada
     expect((await app.inject({ method: 'GET', url: '/api/activos/ALD-AA-0001' })).statusCode).toBe(401);
     // De otra unidad tampoco
@@ -88,47 +94,53 @@ describe('hoja de vida', () => {
   });
   it('traslado y cambios de estado quedan en el historial; el código no cambia', async () => {
     expect((await c.pedir(R, 'POST', `/api/activos/${colchon}/traslado`, { ubicacionId: h102.id })).statusCode).toBe(403);
-    expect((await c.pedir(O, 'POST', `/api/activos/${colchon}/traslado`, { ubicacionId: hHol.id })).statusCode).toBe(400);
-    expect((await c.pedir(O, 'POST', `/api/activos/${colchon}/traslado`, { ubicacionId: h102.id, motivo: 'Cambio por uno nuevo' })).statusCode).toBe(200);
+    expect((await c.pedir(O, 'POST', `/api/activos/${colchon}/traslado`, { ubicacionId: h102.id })).statusCode).toBe(403);
+    expect((await c.pedir(J, 'POST', `/api/activos/${colchon}/traslado`, { ubicacionId: h102.id })).statusCode).toBe(403);
+    expect((await c.pedir(A, 'POST', `/api/activos/${colchon}/traslado`, { ubicacionId: hHol.id })).statusCode).toBe(400);
+    expect((await c.pedir(A, 'POST', `/api/activos/${colchon}/traslado`, { ubicacionId: h102.id, motivo: 'Cambio por uno nuevo' })).statusCode).toBe(200);
     expect((await c.pedir(O, 'POST', `/api/activos/${aire}/estado`, { estado: 'fuera_de_servicio', motivo: 'No enciende' })).statusCode).toBe(200);
     expect((await c.pedir(O, 'POST', `/api/activos/${aire}/mantenimientos`, { descripcion: 'Lavado de filtros', costo: 30000, materiales: 'Desengrasante' })).statusCode).toBe(200);
     const d = (await c.pedir(J, 'GET', `/api/activos/${colchon}`)).json();
     expect(d).toMatchObject({ codigo: 'ALD-CO-0001', ubicacion: '102' });
-    expect(d.historial[0]).toMatchObject({ tipo: 'traslado', descripcion: 'De Hab. 101 a Hab. 102: Cambio por uno nuevo', usuario: 'Operador A' });
+    expect(d.historial[0]).toMatchObject({ tipo: 'traslado', descripcion: 'De Hab. 101 a Hab. 102: Cambio por uno nuevo', usuario: 'Admin A' });
     const a = (await c.pedir(J, 'GET', `/api/activos/${aire}`)).json();
     expect(a.estado).toBe('fuera_de_servicio');
     expect(a.indicadores).toMatchObject({ costoMantenimientos: 30000, costoTotal: 30000, pctValor: 2 });
   });
   it('documentos: fotos y PDF sí, otros archivos no; recepción solo ve fotos', async () => {
-    expect((await subirDoc(O, aire, JPEG, 'placa', 'placa.jpg')).statusCode).toBe(200);
+    expect((await subirDoc(O, aire, JPEG, 'placa', 'placa.jpg')).statusCode).toBe(403);
+    expect((await subirDoc(J, aire, JPEG, 'placa', 'placa.jpg')).statusCode).toBe(200);
     const pdf = await subirDoc(J, aire, Buffer.from('%PDF-1.4\n%prueba\n'), 'factura', 'factura.pdf');
     expect(pdf.statusCode, pdf.body).toBe(200);
     expect((await subirDoc(J, aire, Buffer.from('<html></html>'), 'manual', 'x.html')).statusCode).toBe(400);
     expect((await subirDoc(R, aire, JPEG)).statusCode).toBe(403);
-    const docs = (await c.pedir(J, 'GET', `/api/activos/${aire}`)).json().documentos;
+    const docs = (await c.pedir(A, 'GET', `/api/activos/${aire}`)).json().documentos;
     expect(docs.map((d) => d.tipo).sort()).toEqual(['factura', 'placa']);
     const factura = docs.find((d) => d.tipo === 'factura');
-    const g = await c.pedir(J, 'GET', `/api/documentos/${factura.id}`);
+    expect((await c.pedir(J, 'GET', `/api/activos/${aire}`)).json().documentos.map((d) => d.tipo)).toEqual(['placa']); // sin permiso de valores
+    expect((await c.pedir(J, 'GET', `/api/documentos/${factura.id}`)).statusCode).toBe(403);
+    const g = await c.pedir(A, 'GET', `/api/documentos/${factura.id}`);
     expect(g.headers['content-type']).toBe('application/pdf');
     expect((await c.pedir(R, 'GET', `/api/documentos/${factura.id}`)).statusCode).toBe(403);
     expect((await c.pedir(R, 'GET', `/api/documentos/${docs.find((d) => d.tipo === 'placa').id}`)).statusCode).toBe(200);
   });
   it('dar de baja pide motivo y foto; conserva el historial y sale de la lista', async () => {
     expect((await c.pedir(O, 'POST', `/api/activos/${colchon}/baja`, { motivo: 'Está roto', documentoId: 1 })).statusCode).toBe(403);
-    expect((await c.pedir(J, 'POST', `/api/activos/${colchon}/baja`, { motivo: 'Resortes rotos', documentoId: 9999 })).statusCode).toBe(400);
-    const foto = (await subirDoc(J, colchon, JPEG, 'baja', 'baja.jpg')).json();
-    expect((await c.pedir(J, 'POST', `/api/activos/${colchon}/baja`, { motivo: 'Resortes rotos', documentoId: foto.id })).statusCode).toBe(200);
+    expect((await c.pedir(J, 'POST', `/api/activos/${colchon}/baja`, { motivo: 'Está roto', documentoId: 1 })).statusCode).toBe(403);
+    expect((await c.pedir(A, 'POST', `/api/activos/${colchon}/baja`, { motivo: 'Resortes rotos', documentoId: 9999 })).statusCode).toBe(400);
+    const foto = (await subirDoc(A, colchon, JPEG, 'baja', 'baja.jpg')).json();
+    expect((await c.pedir(A, 'POST', `/api/activos/${colchon}/baja`, { motivo: 'Resortes rotos', documentoId: foto.id })).statusCode).toBe(200);
     const lista = (await c.pedir(J, 'GET', `/api/activos?unidad=${ald.id}`)).json();
     expect(lista.some((x) => x.id === colchon)).toBe(false);
     expect((await c.pedir(J, 'GET', `/api/activos?unidad=${ald.id}&estado=dado_de_baja`)).json().map((x) => x.codigo)).toEqual(['ALD-CO-0001']);
     const d = (await c.pedir(J, 'GET', `/api/activos/${colchon}`)).json();
     expect(d).toMatchObject({ estado: 'dado_de_baja', bajaMotivo: 'Resortes rotos', faltantes: [] });
     expect(d.historial.some((h) => h.tipo === 'traslado')).toBe(true);
-    expect((await c.pedir(J, 'POST', `/api/activos/${colchon}/traslado`, { ubicacionId: h101.id })).statusCode).toBe(400);
-    // Solo gerencia lo reactiva, con motivo
+    expect((await c.pedir(A, 'POST', `/api/activos/${colchon}/traslado`, { ubicacionId: h101.id })).statusCode).toBe(400);
+    // Lo reactiva quien puede dar de baja, con motivo
     expect((await c.pedir(J, 'POST', `/api/activos/${colchon}/estado`, { estado: 'operativo', motivo: 'Error' })).statusCode).toBe(403);
-    expect((await c.pedir(G, 'POST', `/api/activos/${colchon}/estado`, { estado: 'operativo' })).statusCode).toBe(400);
-    expect((await c.pedir(G, 'POST', `/api/activos/${colchon}/estado`, { estado: 'operativo', motivo: 'Se dio de baja por error' })).statusCode).toBe(200);
+    expect((await c.pedir(Ge, 'POST', `/api/activos/${colchon}/estado`, { estado: 'operativo' })).statusCode).toBe(400);
+    expect((await c.pedir(Ge, 'POST', `/api/activos/${colchon}/estado`, { estado: 'operativo', motivo: 'Se dio de baja por error' })).statusCode).toBe(200);
   });
 });
 
@@ -146,23 +158,25 @@ describe('carga masiva y etiquetas', () => {
   ];
   it('vista previa: errores por fila, series repetidas y existentes', async () => {
     expect((await c.pedir(O, 'POST', '/api/activos/importar', { filas: filas() })).statusCode).toBe(403);
-    const r = (await c.pedir(J, 'POST', '/api/activos/importar', { filas: filas() })).json();
+    expect((await c.pedir(J, 'POST', '/api/activos/importar', { filas: filas() })).statusCode).toBe(403);
+    const r = (await c.pedir(Ge, 'POST', '/api/activos/importar', { filas: filas() })).json();
     expect(r.errores.map((e) => e.fila)).toEqual([5, 6, 8, 9]);
     expect(r.avisos.map((a) => a.fila)).toEqual([3, 7]); // proveedor fuera del directorio, serie ya registrada
     expect(r.registros.map((x) => x.nombre)).toEqual(['Aire acondicionado 101', 'Aire hab. 102 (nuevo)']);
     expect(r.registros[0]).toMatchObject({ fechaCompra: '2025-03-15', valor: 1650000, notas: 'Proveedor: Refrigeración Inventada' });
     expect(r.registros[1].fechaCompra).toBe('2025-03-14'); // número de serie de Excel
-    expect((await c.pedir(J, 'POST', '/api/activos/importar', { filas: filas(), confirmar: true })).statusCode).toBe(400);
+    expect((await c.pedir(Ge, 'POST', '/api/activos/importar', { filas: filas(), confirmar: true })).statusCode).toBe(400);
   });
   it('importa sin errores y no duplica al repetir', async () => {
     const ok = filas().filter((_, i) => [0, 1, 2, 3].includes(i));
-    const r = (await c.pedir(J, 'POST', '/api/activos/importar', { filas: ok, confirmar: true })).json();
+    const r = (await c.pedir(Ge, 'POST', '/api/activos/importar', { filas: ok, confirmar: true })).json();
     expect(r.creados.map((x) => x.codigo)).toEqual(['ALD-AA-0003', 'ALD-AA-0004']);
-    const otra = (await c.pedir(J, 'POST', '/api/activos/importar', { filas: ok })).json();
+    const otra = (await c.pedir(Ge, 'POST', '/api/activos/importar', { filas: ok })).json();
     expect(otra.resumen).toMatchObject({ nuevos: 0, omitidos: 2 });
   });
   it('hoja de etiquetas en PDF', async () => {
-    const r = await c.pedir(O, 'GET', `/api/activos/etiquetas.pdf?unidad=${ald.id}&ancho=5&alto=3`);
+    expect((await c.pedir(O, 'GET', `/api/activos/etiquetas.pdf?unidad=${ald.id}`)).statusCode).toBe(403);
+    const r = await c.pedir(A, 'GET', `/api/activos/etiquetas.pdf?unidad=${ald.id}&ancho=5&alto=3`);
     expect(r.statusCode).toBe(200);
     expect(r.headers['content-type']).toBe('application/pdf');
     expect(r.rawPayload.subarray(0, 5).toString()).toBe('%PDF-');

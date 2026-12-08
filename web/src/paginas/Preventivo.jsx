@@ -11,7 +11,8 @@ import { formatoFecha, hoyBogota, sumarDias } from '@logica/fechas.js';
 const UNIDAD = { dias: ['día', 'días'], semanas: ['semana', 'semanas'], meses: ['mes', 'meses'] };
 export const frecuencia = (cada, u) => (cada === 1 ? `Cada ${UNIDAD[u][0]}` : `Cada ${cada} ${UNIDAD[u][1]}`);
 
-export default function Preventivo() {
+/** Mantenimiento preventivo por ubicación y categoría (crea pendientes que se repiten). Desde 10.2.1 es una vista del Cronograma. */
+export default function Preventivo({ embebido = false }) {
   const { catalogo, unidadSel } = useApp();
   const avisar = useAvisos();
   const [confirmar, nodoConfirmar] = useConfirmar();
@@ -28,11 +29,16 @@ export default function Preventivo() {
   const nuevo = () => setEditar({ ubicacionId: '', categoriaId: '', equipoId: '', titulo: '', descripcion: '', prioridad: 'normal', cada: 1, unidadTiempo: 'meses', proxima: sumarDias(hoy, 1), responsableId: '', activo: true, unidadId: unidadSel || catalogo.unidades[0]?.id });
   return (
     <>
-      <Cabecera titulo="Mantenimiento preventivo" sub="Tareas que se repiten">
-        <button className="btn btn-primario" onClick={nuevo}><Icon n="mas" /><span className="solo-escritorio">Nueva tarea</span></button>
-      </Cabecera>
-      <div className="contenido">
-        <p className="suave peq">Cada día, a primera hora, Logbook crea el pendiente de las tareas que llegan a su fecha (asignado si tiene responsable) y calcula la siguiente fecha.</p>
+      {!embebido && (
+        <Cabecera titulo="Mantenimiento preventivo" sub="Tareas que se repiten">
+          <button className="btn btn-primario" onClick={nuevo}><Icon n="mas" /><span className="solo-escritorio">Nueva tarea</span></button>
+        </Cabecera>
+      )}
+      <div className={embebido ? 'pila' : 'contenido'}>
+        <div className="fila-entre envolver">
+          <p className="suave peq" style={{ maxWidth: 720 }}>Pendientes que se repiten por habitación o área (filtros de la campana, bomba del jacuzzi…). Cada día, a primera hora, Logbook crea el pendiente de las que llegan a su fecha (asignado si tiene responsable) y calcula la siguiente. Los mantenimientos por tipo de activo, con formato y firmas, van en «Planes».</p>
+          {embebido && <button className="btn btn-primario" onClick={nuevo}><Icon n="mas" />Nueva tarea repetitiva</button>}
+        </div>
         {!lista ? <Cargando /> : !filas.length ? <div className="panel"><Vacio icono="repetir" titulo="Sin tareas programadas" texto="Programe lo que se repite: filtros de aires cada mes, jacuzzis, motobombas, calentadores, extintores." accion={<button className="btn btn-primario" onClick={nuevo}><Icon n="mas" />Nueva tarea</button>} /></div> : (
           <div className="lista-tarjetas">
             {filas.map((p) => (

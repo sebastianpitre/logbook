@@ -1,14 +1,14 @@
-// Usuarios: el usuario es un nombre libre (recepcion.aladdin); la cédula es opcional y solo para cuentas personales.
-// Solo gerencia los administra (y el jefe de mantenimiento si gerencia lo habilita). La clave inicial se muestra
-// una sola vez y se cambia al primer ingreso.
+// Usuarios (sección 9): solo el Superadministrador los administra. El usuario es un nombre libre (recepcion.aladdin);
+// la cédula es opcional y solo para cuentas personales. La clave inicial se muestra una sola vez y se cambia al primer ingreso.
+// En la ficha: rol y unidades, permisos personalizados, bloqueo temporal, verificación en dos pasos y sesiones abiertas.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../../api.js';
 import { useApp } from '../../estado.jsx';
 import Icon from '../../ui/Icon.jsx';
 import { Cargando, Modal, normalizar, useAvisos } from '../../ui/componentes.jsx';
-import { NOMBRE_ROL, ROLES, limpiarUsuario, usuarioValido, cedulaValida } from '@logica/constantes.js';
-import { rolesQuePuedeCrear } from '@logica/permisos.js';
-import { formatoFechaHora, formatoHora } from '@logica/fechas.js';
+import { limpiarUsuario, usuarioValido, cedulaValida } from '@logica/constantes.js';
+import { formatoFechaHora, formatoHora, formatoFecha } from '@logica/fechas.js';
+import { useSearchParams } from 'react-router-dom';
 
 const sugerirUsuario = (nombre, rol, sigla) => {
   const base = normalizar(nombre).replace(/[^a-z0-9 ]/g, '').trim().split(/\s+/).filter(Boolean);
@@ -17,23 +17,34 @@ const sugerirUsuario = (nombre, rol, sigla) => {
 };
 
 export default function Usuarios() {
-  const { usuario, catalogo } = useApp();
+  const { catalogo } = useApp();
   const avisar = useAvisos();
   const [lista, setLista] = useState(null);
+  const [roles, setRoles] = useState([]);
+  const [permisos, setPermisos] = useState([]);
+  const [proveedores, setProveedores] = useState([]);
+  const [params] = useSearchParams();
   const [buscar, setBuscar] = useState('');
   const [rol, setRol] = useState('');
   const [editar, setEditar] = useState(null);
   const [clave, setClave] = useState(null);
-  const cargar = useCallback(() => api.get('/api/usuarios').then(setLista).catch((e) => avisar(e.message, 'error')), [avisar]);
-  useEffect(() => { cargar(); }, [cargar]);
-  const creables = rolesQuePuedeCrear(usuario.rol, catalogo.ajustes);
+  const cargar = useCallback(() => api.get('/api/usuarios').then((l) => { setLista(l); return l; }).catch((e) => avisar(e.message, 'error')), [avisar]);
+  useEffect(() => {
+    cargar().then((l) => { const id = Number(params.get('id')); const u = id && l?.find((x) => x.id === id); if (u) setEditar(fichaDe(u)); });
+    api.get('/api/roles').then(setRoles).catch(() => {});
+    api.get('/api/permisos').then(setPermisos).catch(() => {});
+    api.get('/api/proveedores').then(setProveedores).catch(() => {});
+  }, [cargar, params]);
+  const nombreRol = (c) => roles.find((r) => r.codigo === c)?.nombre || c;
   const filas = useMemo(() => (lista || []).filter((u) => (!rol || u.rol === rol) && (!buscar || normalizar(`${u.nombre} ${u.usuario} ${u.cedula || ''}`).includes(normalizar(buscar)))), [lista, rol, buscar]);
   const sigla = (id) => catalogo.unidades.find((x) => x.id === id)?.sigla;
 
   const guardar = async (d) => {
     try {
       const cuerpo = { usuario: d.usuario, nombre: d.nombre, cargo: d.cargo || null, rol: d.rol, unidades: d.unidades, todas: d.todas, compartido: d.compartido,
-        cedula: d.compartido ? null : d.cedula || null, nombresFrecuentes: d.compartido ? d.nombresFrecuentes : [] };
+        cedula: d.compartido ? null : d.cedula || null, nombresFrecuentes: d.compartido ? d.nombresFrecuentes : [],
+        permisosMas: d.permisosMas, permisosMenos: d.permisosMenos, dosPasos: d.dosPasos, sesionesCelular: Number(d.sesionesCelular) || 1,
+        sesionesComputador: Number(d.sesionesComputador) || 1, proveedorId: d.proveedorId ? Number(d.proveedorId) : null };
       if (d.id) {
         await api.put(`/api/usuarios/${d.id}`, { ...cuerpo, activo: d.activo });
         avisar('Usuario guardado.');
@@ -50,18 +61,18 @@ export default function Usuarios() {
   const desbloquear = async (u) => {
     try { await api.post(`/api/usuarios/${u.id}/desbloquear`); avisar(`${u.nombre} puede volver a intentar.`); cargar(); } catch (e) { avisar(e.message, 'error'); }
   };
-  const nuevo = () => setEditar({ usuario: '', cedula: '', nombre: '', cargo: '', rol: creables.includes('operador') ? 'operador' : creables[0], unidades: [], todas: false,
-    compartido: false, activo: true, nombresFrecuentes: [] });
+  const nuevo = () => setEditar({ usuario: '', cedula: '', nombre: '', cargo: '', rol: 'operador', unidades: [], todas: false,
+    compartido: false, activo: true, nombresFrecuentes: [], permisosMas: [], permisosMenos: [], dosPasos: false, sesionesCelular: 1, sesionesComputador: 1, proveedorId: '' });
 
   return (
     <section className="panel">
       <div className="panel-cab"><div><h2>Usuarios</h2><p>Cada persona o cuenta compartida entra con su usuario. Desactivar quita el acceso y conserva el historial.</p></div>
-        {creables.length > 0 && <button className="btn btn-primario" onClick={nuevo}><Icon n="mas" />Nuevo</button>}</div>
+        <button className="btn btn-primario" onClick={nuevo}><Icon n="mas" />Nuevo</button></div>
       <div className="panel-cuerpo pila">
         <div className="fila envolver">
           <input className="entrada crece" type="search" placeholder="Buscar por nombre, usuario o cédula" value={buscar} onChange={(e) => setBuscar(e.target.value)} style={{ minWidth: 180 }} />
           <select className="entrada" style={{ width: 'auto' }} value={rol} onChange={(e) => setRol(e.target.value)}>
-            <option value="">Todos los roles</option>{ROLES.map((r) => <option key={r} value={r}>{NOMBRE_ROL[r]}</option>)}
+            <option value="">Todos los roles</option>{roles.map((r) => <option key={r.codigo} value={r.codigo}>{r.nombre}</option>)}
           </select>
         </div>
         {!lista ? <Cargando /> : (
@@ -73,18 +84,21 @@ export default function Usuarios() {
                   <strong>{u.nombre}</strong>{!u.activo && <span className="pill" style={{ marginLeft: 6 }}>Inactivo</span>}
                   {u.debeCambiar && u.activo && <span className="pill" style={{ marginLeft: 6 }}>Clave inicial</span>}
                   {u.bloqueadoHasta && <span className="pill fuera" style={{ marginLeft: 6 }}><Icon n="bloqueo" t={12} />Bloqueado hasta {formatoHora(u.bloqueadoHasta)}</span>}
-                  <span className="tenue peq" style={{ display: 'block' }}>{u.usuario} · {NOMBRE_ROL[u.rol]} · {u.todas ? 'Todas' : u.unidades.map(sigla).join(', ')}{u.compartido ? ' · compartida' : ''}{u.cargo ? ` · ${u.cargo}` : ''}</span>
+                  {u.suspendido && <span className="pill fuera" style={{ marginLeft: 6 }}><Icon n="bloqueo" t={12} />{u.suspendidoHasta ? `Bloqueado hasta ${formatoFecha(u.suspendidoHasta)}` : 'Bloqueado'}</span>}
+                  {u.personalizados && <span className="pill estado-asignado" style={{ marginLeft: 6 }}>Permisos personalizados</span>}
+                  {u.dosPasos && <span className="pill" style={{ marginLeft: 6 }}><Icon n="escudo" t={12} />Dos pasos</span>}
+                  <span className="tenue peq" style={{ display: 'block' }}>{u.usuario} · {nombreRol(u.rol)} · {u.todas ? 'Todas' : u.unidades.map(sigla).join(', ')}{u.compartido ? ' · compartida' : ''}{u.cargo ? ` · ${u.cargo}` : ''}</span>
                   <span className="tenue mini" style={{ display: 'block' }}>{u.ultimoIngreso ? `Último ingreso ${formatoFechaHora(u.ultimoIngreso)}` : 'Nunca ha ingresado'}</span>
                 </span>
-                {u.bloqueadoHasta && u.id !== usuario.id && <button className="btn btn-chico" onClick={() => desbloquear(u)}>Desbloquear</button>}
-                {u.id !== usuario.id || usuario.rol === 'gerencia' ? <button className="btn btn-chico" onClick={() => setEditar({ ...u, cedula: u.cedula || '', cargo: u.cargo || '' })}><Icon n="editar" t={15} />Editar</button> : null}
+                {u.bloqueadoHasta && <button className="btn btn-chico" onClick={() => desbloquear(u)}>Desbloquear</button>}
+                <button className="btn btn-chico" onClick={() => setEditar(fichaDe(u))}><Icon n="editar" t={15} />Editar</button>
               </li>
             ))}
             {!filas.length && <li className="tenue">No hay usuarios que coincidan.</li>}
           </ul>
         )}
       </div>
-      {editar && <FormUsuario d0={editar} creables={editar.id && usuario.rol === 'gerencia' ? ROLES : creables} onCerrar={() => setEditar(null)} onGuardar={guardar} onClave={restablecer} />}
+      {editar && <FormUsuario d0={editar} roles={roles} permisos={permisos} proveedores={proveedores} onCerrar={() => setEditar(null)} onGuardar={guardar} onClave={restablecer} onCambio={cargar} />}
       {clave && (
         <Modal titulo={clave.nuevo ? 'Usuario creado' : 'Contraseña restablecida'} onCerrar={() => setClave(null)} pie={<button className="btn btn-primario" onClick={() => setClave(null)}>Listo</button>}>
           <p>Entréguele estos datos a <strong>{clave.nombre}</strong>. La clave se muestra <strong>solo esta vez</strong> y deberá cambiarla al entrar.</p>
@@ -97,18 +111,23 @@ export default function Usuarios() {
   );
 }
 
-function FormUsuario({ d0, creables, onCerrar, onGuardar, onClave }) {
-  const { catalogo, usuario } = useApp();
+/** Ficha editable a partir del usuario que da el servidor. */
+const fichaDe = (u) => ({ ...u, cedula: u.cedula || '', cargo: u.cargo || '', todas: u.todasPropia, proveedorId: u.proveedorId || '', permisosMas: u.permisosMas || [], permisosMenos: u.permisosMenos || [] });
+
+function FormUsuario({ d0, roles, permisos, proveedores, onCerrar, onGuardar, onClave, onCambio }) {
+  const { catalogo } = useApp();
   const [d, setD] = useState(d0);
+  const [pestana, setPestana] = useState('datos');
   const [tocadoUsuario, setTocadoUsuario] = useState(!!d0.id);
   const [nombreNuevo, setNombreNuevo] = useState('');
-  const unidadesPosibles = usuario.rol === 'gerencia' || usuario.todas ? catalogo.unidades : catalogo.unidades.filter((u) => usuario.unidades.includes(u.id));
-  const puedeTodas = d.rol === 'jefe';
-  const unaSola = d.rol === 'recepcion';
+  const rol = roles.find((r) => r.codigo === d.rol) || {};
+  const unidadesPosibles = catalogo.unidades;
+  const puedeTodas = !rol.todas && !rol.unaUnidad;
+  const unaSola = !!rol.unaUnidad;
   const login = limpiarUsuario(d.usuario);
   const cedulaOk = d.compartido || !d.cedula.trim() || cedulaValida(d.cedula);
   const valido = usuarioValido(login) && cedulaOk && d.nombre.trim().length >= 3
-    && (d.rol === 'gerencia' || (puedeTodas && d.todas) || (unaSola ? d.unidades.length === 1 : d.unidades.length > 0));
+    && (rol.todas || rol.soloAsignadas || (puedeTodas && d.todas) || (unaSola ? d.unidades.length === 1 : d.unidades.length > 0));
   const set = (cambios) => {
     const n = { ...d, ...cambios };
     if (!tocadoUsuario && ('nombre' in cambios || 'rol' in cambios || 'unidades' in cambios)) n.usuario = sugerirUsuario(n.nombre, n.rol, catalogo.unidades.find((u) => u.id === n.unidades[0])?.sigla);
@@ -120,13 +139,50 @@ function FormUsuario({ d0, creables, onCerrar, onGuardar, onClave }) {
     if (n.length >= 2 && !d.nombresFrecuentes.includes(n)) setD({ ...d, nombresFrecuentes: [...d.nombresFrecuentes, n] });
     setNombreNuevo('');
   };
+  // Permiso efectivo de una casilla: el del rol, salvo que a esta persona se le haya dado o quitado
+  const delRol = (c) => (rol.permisos || []).includes(c);
+  const efectivo = (c) => (delRol(c) || d.permisosMas.includes(c)) && !d.permisosMenos.includes(c);
+  const alternar = (c) => {
+    const quiere = !efectivo(c);
+    const mas = d.permisosMas.filter((x) => x !== c), menos = d.permisosMenos.filter((x) => x !== c);
+    if (quiere && !delRol(c)) mas.push(c);
+    if (!quiere && delRol(c)) menos.push(c);
+    setD({ ...d, permisosMas: mas, permisosMenos: menos });
+  };
+  const personalizados = d.permisosMas.length + d.permisosMenos.length;
+  const modulos = [...new Set(permisos.map((p) => p.modulo))];
   return (
     <Modal titulo={d0.id ? 'Editar usuario' : 'Nuevo usuario'} onCerrar={onCerrar}
       pie={<>
         {d0.id && <button className="btn" onClick={() => onClave(d0)} style={{ marginRight: 'auto' }}><Icon n="llave" />Restablecer clave</button>}
         <button className="btn" onClick={onCerrar}>Cancelar</button>
-        <button className="btn btn-primario" disabled={!valido} onClick={() => onGuardar({ ...d, usuario: login, todas: puedeTodas ? d.todas : d.rol === 'gerencia', unidades: d.rol === 'gerencia' || (puedeTodas && d.todas) ? [] : d.unidades })}>Guardar</button>
+        <button className="btn btn-primario" disabled={!valido} onClick={() => onGuardar({ ...d, usuario: login, todas: puedeTodas ? d.todas : false, unidades: rol.todas || (puedeTodas && d.todas) ? [] : d.unidades })}>Guardar</button>
       </>}>
+      <div className="segmentado" role="tablist" aria-label="Secciones de la ficha" style={{ marginBottom: '.75rem', flexWrap: 'wrap', flexShrink: 0 }}>
+        {[['datos', 'Datos y rol'], ['permisos', personalizados ? `Permisos (${personalizados})` : 'Permisos'], ...(d0.id ? [['seguridad', 'Seguridad y sesiones']] : [])].map(([k, t]) => (
+          <button key={k} role="tab" aria-selected={pestana === k} aria-pressed={pestana === k} onClick={() => setPestana(k)}>{t}</button>))}
+      </div>
+      {pestana === 'permisos' && (
+        <div className="pila">
+          <p className="peq suave">Las casillas parten de los permisos del rol <strong>{rol.nombre}</strong>. Lo que cambie aquí aplica solo a esta persona y su ficha muestra «Permisos personalizados».</p>
+          {modulos.map((m) => (
+            <div key={m} className="pila-chica">
+              <h3 className="seccion-titulo">{m}</h3>
+              <div className="rejilla-permisos">
+              {permisos.filter((p) => p.modulo === m).map((p) => (
+                <label key={p.clave} className="casilla-check">
+                  <input type="checkbox" checked={efectivo(p.clave)} onChange={() => alternar(p.clave)} />
+                  <span>{p.nombre}{d.permisosMas.includes(p.clave) && <span className="pill estado-terminado mini" style={{ marginLeft: 6 }}>Dado</span>}{d.permisosMenos.includes(p.clave) && <span className="pill fuera mini" style={{ marginLeft: 6 }}>Quitado</span>}</span>
+                </label>
+              ))}
+              </div>
+            </div>
+          ))}
+          {personalizados > 0 && <div><button className="btn btn-chico" onClick={() => setD({ ...d, permisosMas: [], permisosMenos: [] })}>Volver a los permisos del rol</button></div>}
+        </div>
+      )}
+      {pestana === 'seguridad' && <SeguridadUsuario u={d0} d={d} setD={setD} onCambio={onCambio} />}
+      {pestana === 'datos' && <>
       <div className="campo"><span>Tipo de cuenta</span>
         <div className="segmentado">
           <button aria-pressed={!d.compartido} onClick={() => setD({ ...d, compartido: false })}><Icon n="persona" t={15} /> Personal</button>
@@ -149,13 +205,20 @@ function FormUsuario({ d0, creables, onCerrar, onGuardar, onClave }) {
         </div>
       )}
       <label className="campo"><span>Rol</span>
-        <select className="entrada" value={d.rol} onChange={(e) => set({ rol: e.target.value, unidades: e.target.value === 'recepcion' ? d.unidades.slice(0, 1) : d.unidades })} disabled={creables.length <= 1}>
-          {creables.map((r) => <option key={r} value={r}>{NOMBRE_ROL[r]}</option>)}
+        <select className="entrada" value={d.rol} onChange={(e) => { const r = roles.find((x) => x.codigo === e.target.value); set({ rol: e.target.value, unidades: r?.unaUnidad ? d.unidades.slice(0, 1) : d.unidades }); }}>
+          {roles.map((r) => <option key={r.codigo} value={r.codigo}>{r.nombre}{r.bloqueado ? ' (bloqueado)' : ''}</option>)}
         </select>
+        {rol.descripcion && <small>{rol.descripcion}</small>}
       </label>
-      {d.rol !== 'gerencia' && (
+      {rol.soloAsignadas && (
+        <label className="campo"><span>Empresa contratista</span>
+          <select className="entrada" value={d.proveedorId} onChange={(e) => setD({ ...d, proveedorId: e.target.value })}>
+            <option value="">Elija el proveedor</option>{proveedores.filter((p) => p.activo).map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}</select>
+          <small>Verá solo las tareas del cronograma asignadas a esta empresa, mientras estén abiertas.</small></label>
+      )}
+      {rol.todas ? <p className="peq suave">Este rol ve todas las unidades.</p> : (
         <div className="campo"><span>{unaSola ? 'Unidad' : 'Unidades'}</span>
-          {puedeTodas && (usuario.rol === 'gerencia' || usuario.todas) && <label className="casilla-check"><input type="checkbox" checked={d.todas} onChange={(e) => setD({ ...d, todas: e.target.checked })} />Todas las unidades</label>}
+          {puedeTodas && <label className="casilla-check"><input type="checkbox" checked={d.todas} onChange={(e) => setD({ ...d, todas: e.target.checked })} />Todas las unidades</label>}
           {!(puedeTodas && d.todas) && unidadesPosibles.map((u) => (
             <label key={u.id} className="casilla-check"><input type={unaSola ? 'radio' : 'checkbox'} name="unidades" checked={d.unidades.includes(u.id)} onChange={(e) => cambiarUnidad(u.id, e.target.checked)} />{u.nombre} ({u.sigla})</label>
           ))}
@@ -174,7 +237,76 @@ function FormUsuario({ d0, creables, onCerrar, onGuardar, onClave }) {
           <small>Aparecen como botones al entrar, para elegir rápido quién usa la cuenta.</small>
         </div>
       )}
-      {d0.id && <label className="casilla-check"><input type="checkbox" checked={d.activo} onChange={(e) => setD({ ...d, activo: e.target.checked })} />Activo</label>}
+      {d0.id && <label className="casilla-check"><input type="checkbox" checked={d.activo} onChange={(e) => setD({ ...d, activo: e.target.checked })} />Activo (desactivar quita el acceso para siempre y conserva el historial)</label>}
+      </>}
     </Modal>
+  );
+}
+
+/** Bloqueo temporal, verificación en dos pasos, cupos de sesiones y sesiones abiertas (9.4.5 y 9.6). */
+function SeguridadUsuario({ u, d, setD, onCambio }) {
+  const avisar = useAvisos();
+  const [sesiones, setSesiones] = useState(null);
+  const [bloqueo, setBloqueo] = useState({ motivo: '', hasta: '' });
+  const [estado, setEstado] = useState(u);
+  const cargar = useCallback(() => api.get(`/api/usuarios/${u.id}/sesiones`).then(setSesiones).catch(() => setSesiones([])), [u.id]);
+  useEffect(() => { cargar(); }, [cargar]);
+  const bloquear = async (si) => {
+    try {
+      const r = await api.post(`/api/usuarios/${u.id}/bloqueo`, si ? { bloqueado: true, motivo: bloqueo.motivo, hasta: bloqueo.hasta || null } : { bloqueado: false });
+      setEstado(r); avisar(si ? 'Usuario bloqueado y sus sesiones cerradas.' : 'Usuario desbloqueado.'); onCambio?.(); cargar();
+    } catch (e) { avisar(e.message, 'error'); }
+  };
+  const cerrar = async (ref) => {
+    try { await api.del(`/api/usuarios/${u.id}/sesiones/${ref}`); avisar('Sesión cerrada.'); cargar(); onCambio?.(); } catch (e) { avisar(e.message, 'error'); }
+  };
+  const reiniciar2p = async () => {
+    try { await api.post(`/api/usuarios/${u.id}/dos-pasos/reiniciar`); avisar('La verificación en dos pasos se configurará de nuevo en el próximo ingreso.'); onCambio?.(); } catch (e) { avisar(e.message, 'error'); }
+  };
+  return (
+    <div className="pila">
+      <div className="pila-chica">
+        <h3 className="seccion-titulo">Bloqueo temporal</h3>
+        {estado.suspendido ? (
+          <div className="banda alerta"><Icon n="bloqueo" /><span className="crece">Bloqueado{estado.suspendidoHasta ? ` hasta el ${formatoFechaHora(estado.suspendidoHasta)}` : ''}: {estado.suspensionMotivo}</span>
+            <button className="btn btn-chico" onClick={() => bloquear(false)}>Desbloquear</button></div>
+        ) : (
+          <div className="rejilla-campos">
+            <label className="campo"><span>Motivo</span><input className="entrada" value={bloqueo.motivo} maxLength={300} onChange={(e) => setBloqueo({ ...bloqueo, motivo: e.target.value })} placeholder="Vacaciones, investigación…" /></label>
+            <label className="campo"><span>Hasta (opcional)</span><input className="entrada" type="date" value={bloqueo.hasta} onChange={(e) => setBloqueo({ ...bloqueo, hasta: e.target.value })} /></label>
+            <div className="campo" style={{ alignSelf: 'end' }}><button className="btn btn-peligro" disabled={bloqueo.motivo.trim().length < 5} onClick={() => bloquear(true)}><Icon n="bloqueo" />Bloquear</button></div>
+          </div>
+        )}
+        <small className="tenue">Es temporal y distinto de desactivar: el usuario no puede entrar mientras dure, y se cierran sus sesiones.</small>
+      </div>
+      <div className="pila-chica">
+        <h3 className="seccion-titulo">Verificación en dos pasos</h3>
+        <label className="casilla-check"><input type="checkbox" checked={d.dosPasos} onChange={(e) => setD({ ...d, dosPasos: e.target.checked })} />Pedir código de una app autenticadora al entrar desde un equipo nuevo</label>
+        {u.conDosPasos && <div><button className="btn btn-chico" onClick={reiniciar2p}>Reiniciar (celular perdido o cambiado)</button></div>}
+      </div>
+      <div className="pila-chica">
+        <h3 className="seccion-titulo">Sesiones permitidas</h3>
+        <div className="rejilla-campos">
+          <label className="campo"><span>Celulares o tabletas</span><input className="entrada" type="number" min="1" max="5" value={d.sesionesCelular} onChange={(e) => setD({ ...d, sesionesCelular: e.target.value })} /></label>
+          <label className="campo"><span>Computadores</span><input className="entrada" type="number" min="1" max="5" value={d.sesionesComputador} onChange={(e) => setD({ ...d, sesionesComputador: e.target.value })} /></label>
+        </div>
+        <small className="tenue">Si entra en otro equipo cuando ya tiene todas las permitidas, se cierra la más antigua del mismo tipo.</small>
+      </div>
+      <div className="pila-chica">
+        <h3 className="seccion-titulo">Sesiones abiertas</h3>
+        {!sesiones ? <Cargando /> : !sesiones.length ? <p className="peq tenue">Ninguna.</p> : (
+          <ul className="lista-simple">
+            {sesiones.map((x) => (
+              <li key={x.ref || x.creado}>
+                <Icon n={x.tipo === 'celular' ? 'telefono' : 'tablero'} />
+                <span className="crece"><strong>{x.dispositivo || 'Equipo desconocido'}</strong>
+                  <span className="tenue peq" style={{ display: 'block' }}>{x.tipo === 'celular' ? 'Celular' : 'Computador'} · IP {x.ip || '—'}{x.ciudad ? ` · ${x.ciudad}` : ''} · ingresó {formatoFechaHora(x.creado)} · último uso {formatoFechaHora(x.ultimaActividad)}</span></span>
+                {x.ref && <button className="btn btn-chico" onClick={() => cerrar(x.ref)}>Cerrar</button>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
   );
 }

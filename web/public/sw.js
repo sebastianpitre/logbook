@@ -19,7 +19,8 @@ self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (url.origin !== location.origin || url.pathname.startsWith('/api/')) return;
+  // La API, el APK y los archivos de verificación de Android van siempre directo a la red
+  if (url.origin !== location.origin || /^\/(api|descargas|\.well-known)\//.test(url.pathname)) return;
   // Páginas: primero la red (para tener siempre la última versión); sin señal, la copia guardada
   if (req.mode === 'navigate') {
     e.respondWith((async () => {

@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { api } from './api.js';
 import { NOMBRE_ROL } from '@logica/constantes.js';
-import { P } from '@logica/permisos.js';
+import { P, tiene } from '@logica/permisos.js';
 
 const Ctx = createContext(null);
 export const useApp = () => useContext(Ctx);
@@ -97,10 +97,12 @@ export function ProveedorApp({ children }) {
     let fuente, reintento, cerrado = false;
     const conectar = () => {
       fuente = new EventSource('/api/eventos');
-      for (const tipo of ['reporte', 'catalogo', 'notificacion']) {
+      for (const tipo of ['reporte', 'catalogo', 'notificacion', 'permisos']) {
         fuente.addEventListener(tipo, (e) => {
           const d = JSON.parse(e.data);
           if (tipo === 'catalogo') cargarCatalogo().catch(() => {});
+          // 9.4.6 La administración cambió roles o permisos: el menú y los botones se ajustan sin volver a entrar
+          if (tipo === 'permisos') cargarSesion();
           if (tipo === 'notificacion') { setNoLeidas((n) => n + 1); }
           window.dispatchEvent(new CustomEvent('logbook:evento', { detail: d }));
         });
@@ -113,7 +115,7 @@ export function ProveedorApp({ children }) {
     const visible = () => { if (document.visibilityState === 'visible') { window.dispatchEvent(new CustomEvent('logbook:conectado')); cargarNoLeidas(); } };
     document.addEventListener('visibilitychange', visible);
     return () => { cerrado = true; fuente?.close(); clearTimeout(reintento); document.removeEventListener('visibilitychange', visible); };
-  }, [usuario, cargarCatalogo, cargarNoLeidas]);
+  }, [usuario, cargarCatalogo, cargarNoLeidas, cargarSesion]);
 
   const setUnidadSel = (id) => { setUnidadSelRaw(id); guardarLocal('logbook:unidad', id); };
 
@@ -125,7 +127,10 @@ export function ProveedorApp({ children }) {
     return {
       usuario, setUsuario, cargarSesion, catalogo, cargarCatalogo, unidadSel, setUnidadSel, tema, setTema: setTemaRaw,
       noLeidas, setNoLeidas, cargarNoLeidas, enLinea, ahora,
-      rol, nombreRol: NOMBRE_ROL[rol], puede: (permiso) => !!rol && !!P[permiso]?.(rol, catalogo.ajustes || {}),
+      rol, nombreRol: usuario?.nombreRol || NOMBRE_ROL[rol], puede: (permiso) => !!usuario && !!P[permiso]?.(usuario),
+      /** ¿Tiene este permiso del catálogo (pendientes.asignar, activos.editar…)? */
+      tiene: (clave) => tiene(usuario, clave),
+      esSuper: rol === 'superadmin',
       /** Cuenta compartida: quién la está usando en este dispositivo (queda en la sesión y en el historial). */
       cambiarPersona: async (persona) => {
         const r = await api.put('/api/auth/persona', { persona });

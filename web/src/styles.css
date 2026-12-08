@@ -568,3 +568,20 @@ details.rol-ayuda > div { padding: 0 1rem 1rem; }
 .tabla-pendientes th, .tabla-pendientes td { padding: .5rem .5rem; }
 .tabla-pendientes td.tiempo { white-space: normal; min-width: 118px; }
 .tabla-pendientes td.tiempo .semaforo { white-space: normal; }
+/* Roles y permisos: matriz con la primera columna fija */
+.tabla-permisos { font-size: .86rem; }
+.tabla-permisos th, .tabla-permisos td { padding: .45rem .5rem; }
+.tabla-permisos thead th { position: sticky; top: 0; background: var(--panel); z-index: 1; vertical-align: bottom; min-width: 96px; }
+.tabla-permisos td:first-child, .tabla-permisos th:first-child { position: sticky; left: 0; background: var(--panel); min-width: 220px; z-index: 2; }
+.tabla-permisos .centro { text-align: center; }
+.tabla-permisos input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--acento); }
+.tabla-permisos td.cambiada { background: color-mix(in srgb, var(--acento) 14%, var(--panel)); }
+.tabla-permisos tr.fila-grupo td { background: var(--casilla); font-weight: 700; text-transform: uppercase; font-size: .72rem; letter-spacing: .04em; color: var(--tinta-3); }
+.qr-2p { width: 200px; height: 200px; background: #fff; padding: 6px; border-radius: var(--r-s); }
+.qr-2p svg { width: 100%; height: 100%; }
+.apk-caja { display: flex; flex-direction: column; align-items: stretch; border-top: 1px solid var(--linea); padding-top: .9rem; margin-top: .3rem; }
+.guia-apk { list-style: none; padding: 0; margin: 0 0 .75rem; display: grid; gap: .75rem; }
+.guia-apk li { display: grid; grid-template-columns: 28px 26px 1fr; gap: .6rem; align-items: start; }
+.guia-apk .num-paso { width: 26px; height: 26px; border-radius: 50%; background: var(--acento); color: var(--sobre-acento); display: grid; place-items: center; font-weight: 700; }
+.apk-nueva { background: var(--acento); color: var(--sobre-acento); text-decoration: none; }
+.rejilla-permisos { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: .35rem .9rem; }

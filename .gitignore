@@ -4,3 +4,7 @@ dist/
 respaldos/
 capturas/
 *.log
+# App de Android: la llave de firma y el APK nunca van al repositorio
+android/firma/
+android/salida/
+android/node_modules/

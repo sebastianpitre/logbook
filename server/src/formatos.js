@@ -311,7 +311,7 @@ export function rutasFormatos(app, { db, dirFotos }) {
 
   // Un PDF de una tarea: ?tipo=consolidado (por defecto) | activos, &equipo=ID para un solo activo, &fotos=1
   app.get('/api/tareas/:id/pdf', async (req, reply) => {
-    if (!P.cronograma(req.usuario.rol)) throw prohibido();
+    if (!P.formatosPdf(req.usuario)) throw prohibido();
     const d = await cargarTareaFormato(db, Number(req.params.id) || 0);
     if (!d) throw noEncontrado('La tarea no existe.');
     exigirUnidad(req, d.t.unidad_id);
@@ -328,7 +328,7 @@ export function rutasFormatos(app, { db, dirFotos }) {
 
   // Todos los registros de una unidad en un rango (ej. todos los de aires de Aladdin en 2027)
   app.get('/api/formatos/pdf', async (req, reply) => {
-    if (!P.cronograma(req.usuario.rol)) throw prohibido();
+    if (!P.formatosPdf(req.usuario)) throw prohibido();
     const q = req.query;
     const unidad = entero(q.unidad);
     if (!unidad) throw invalido('Elija la unidad.');
@@ -348,7 +348,7 @@ export function rutasFormatos(app, { db, dirFotos }) {
 
   // Hoja de vida del activo en PDF
   app.get('/api/activos/:id/pdf', async (req, reply) => {
-    if (!P.hojaActivo(req.usuario.rol)) throw prohibido();
+    if (!P.hojaActivo(req.usuario) || !P.formatosPdf(req.usuario)) throw prohibido();
     const { rows: [r] } = await db.query(`${SQL_ACTIVO} where e.id = $1`, [Number(req.params.id) || 0]);
     if (!r) throw noEncontrado('El activo no existe.');
     exigirUnidad(req, r.unidad_id);

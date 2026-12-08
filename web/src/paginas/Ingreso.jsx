@@ -1,11 +1,13 @@
 // Ingreso: usuario (texto libre) y contraseña. Opcional: recordar el usuario en este dispositivo; las cuentas
 // recordadas se muestran como accesos rápidos solo en este celular o computador (nunca una lista pública).
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import qrcode from 'qrcode-generator';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api.js';
 import { useApp, cuentasDelDispositivo, recordarCuenta, olvidarCuenta, leerLocal, guardarLocal } from '../estado.jsx';
 import { Logo } from '../Marco.jsx';
 import Icon from '../ui/Icon.jsx';
+import { BotonApk } from '../ui/apk.jsx';
 
 export default function Ingreso() {
   const { usuario, cargarSesion } = useApp();
@@ -17,23 +19,43 @@ export default function Ingreso() {
   const [recordar, setRecordar] = useState(() => leerLocal('logbook:recordar', true) !== false);
   const [error, setError] = useState('');
   const [enviando, setEnviando] = useState(false);
+  // Segundo paso (9.6.6): { tipo: 'configurar' | 'codigo', reto, secreto?, uri? }
+  const [paso, setPaso] = useState(null);
+  const [codigo, setCodigo] = useState('');
+  // 9.6.4 Por qué se cerró la sesión de este equipo (otro dispositivo, administración, bloqueo)
+  const [aviso] = useState(() => { try { const t = sessionStorage.getItem('logbook:aviso-ingreso'); sessionStorage.removeItem('logbook:aviso-ingreso'); return t; } catch { return null; } });
   if (usuario && !usuario.sinConexion) return <Navigate to={volver} replace />;
 
+  const terminar = async () => {
+    guardarLocal('logbook:recordar', recordar);
+    const login = datos.usuario.trim().toLowerCase();
+    const yo = await api.get('/api/auth/yo').then((r) => r.usuario).catch(() => null);
+    if (recordar && yo?.rol !== 'superadmin') {
+      const previa = cuentasDelDispositivo().find((x) => x.usuario === (yo?.usuario || login));
+      recordarCuenta({ usuario: yo?.usuario || login, nombre: yo?.nombre || login, compartido: yo?.compartido, nombres: previa?.nombres });
+    } else olvidarCuenta(login);
+    await cargarSesion();
+    nav(volver, { replace: true });
+  };
   const enviar = async (e) => {
     e.preventDefault();
     setError(''); setEnviando(true);
     try {
-      await api.post('/api/auth/login', datos);
-      guardarLocal('logbook:recordar', recordar);
-      const login = datos.usuario.trim().toLowerCase();
-      if (recordar) {
-        const yo = await api.get('/api/auth/yo').then((r) => r.usuario).catch(() => null);
-        const previa = cuentasDelDispositivo().find((x) => x.usuario === (yo?.usuario || login));
-        recordarCuenta({ usuario: yo?.usuario || login, nombre: yo?.nombre || login, compartido: yo?.compartido, nombres: previa?.nombres });
-      } else olvidarCuenta(login);
-      await cargarSesion();
-      nav(volver, { replace: true });
+      const r = await api.post('/api/auth/login', datos);
+      if (r.dosPasos) { setPaso({ tipo: r.dosPasos, reto: r.reto, secreto: r.secreto, uri: r.uri }); setCodigo(''); return; }
+      await terminar();
     } catch (err) { setError(err.message); } finally { setEnviando(false); }
+  };
+  const enviarCodigo = async (e) => {
+    e.preventDefault();
+    setError(''); setEnviando(true);
+    try {
+      await api.post('/api/auth/dos-pasos', { reto: paso.reto, codigo: codigo.replace(/\D/g, '') });
+      await terminar();
+    } catch (err) {
+      setError(err.message);
+      if (err.status === 401) { setPaso(null); setDatos({ ...datos, clave: '' }); }
+    } finally { setEnviando(false); }
   };
   const quitar = (u) => { olvidarCuenta(u); setCuentas(cuentasDelDispositivo()); if (datos.usuario === u) setDatos({ ...datos, usuario: '' }); };
 
@@ -48,11 +70,14 @@ export default function Ingreso() {
         <p className="peq solo-escritorio" style={{ color: '#7E8B9C' }}>Ocloudev · Mantenimiento de moteles</p>
       </section>
       <section className="ingreso-forma">
+        {paso ? <SegundoPaso paso={paso} codigo={codigo} setCodigo={setCodigo} error={error} enviando={enviando} onEnviar={enviarCodigo}
+          onVolver={() => { setPaso(null); setError(''); setDatos({ ...datos, clave: '' }); }} /> : (
         <form onSubmit={enviar} noValidate>
           <div>
             <h2 style={{ fontSize: '1.45rem' }}>Ingresar</h2>
-            <p className="tenue" style={{ marginTop: 4 }}>Use el usuario y la contraseña que le entregó gerencia.</p>
+            <p className="tenue" style={{ marginTop: 4 }}>Use el usuario y la contraseña que le entregaron.</p>
           </div>
+          {aviso && <div className="banda alerta" role="status"><Icon n="info" /><span>{aviso}</span></div>}
           {cuentas.length > 0 && (
             <div className="pila-chica">
               <span className="negrita peq">Cuentas de este dispositivo</span>
@@ -82,9 +107,44 @@ export default function Ingreso() {
           <button className="btn btn-primario btn-grande" disabled={enviando || !datos.usuario || !datos.clave}>
             {enviando ? 'Ingresando…' : 'Ingresar'}
           </button>
-          <p className="tenue peq">¿Olvidó la contraseña? Pídale a gerencia que la restablezca. Después de 5 intentos fallidos el usuario se bloquea 15 minutos.</p>
+          <p className="tenue peq">¿Olvidó la contraseña? Pida que se la restablezcan. Después de 5 intentos fallidos el usuario se bloquea 15 minutos.</p>
+          <BotonApk />
         </form>
+        )}
       </section>
     </div>
+  );
+}
+
+/** Código de la app autenticadora; la primera vez muestra el QR para agregar la cuenta. */
+function SegundoPaso({ paso, codigo, setCodigo, error, enviando, onEnviar, onVolver }) {
+  const svg = useMemo(() => {
+    if (!paso.uri) return null;
+    const q = qrcode(0, 'M');
+    q.addData(paso.uri);
+    q.make();
+    return q.createSvgTag({ cellSize: 5, margin: 2, scalable: true });
+  }, [paso.uri]);
+  return (
+    <form onSubmit={onEnviar} noValidate>
+      <div>
+        <h2 style={{ fontSize: '1.45rem' }}>Verificación en dos pasos</h2>
+        <p className="tenue" style={{ marginTop: 4 }}>{paso.tipo === 'configurar'
+          ? 'Abra su app autenticadora (Google Authenticator, Microsoft Authenticator o Authy), toque «Agregar» y escanee este código. Luego escriba los 6 números que muestra.'
+          : 'Escriba los 6 números que muestra su app autenticadora para Logbook.'}</p>
+      </div>
+      {svg && (
+        <div className="pila-chica" style={{ alignItems: 'center' }}>
+          <div className="qr-2p" dangerouslySetInnerHTML={{ __html: svg }} />
+          <small className="tenue">¿No puede escanear? Escriba esta clave en la app: <span className="codigo" style={{ wordBreak: 'break-all' }}>{paso.secreto.replace(/(.{4})/g, '$1 ').trim()}</span></small>
+        </div>
+      )}
+      <label className="campo"><span>Código</span>
+        <input className="entrada" inputMode="numeric" autoComplete="one-time-code" maxLength={7} value={codigo} autoFocus
+          onChange={(e) => setCodigo(e.target.value.replace(/[^\d ]/g, ''))} style={{ fontSize: '1.4rem', letterSpacing: '.3em', textAlign: 'center' }} aria-invalid={!!error} /></label>
+      {error && <p role="alert" style={{ color: 'var(--alta)', fontWeight: 700 }}>{error}</p>}
+      <button className="btn btn-primario btn-grande" disabled={enviando || codigo.replace(/\D/g, '').length !== 6}>{enviando ? 'Verificando…' : 'Verificar'}</button>
+      <button type="button" className="btn btn-fantasma" onClick={onVolver}><Icon n="izq" t={16} />Volver</button>
+    </form>
   );
 }

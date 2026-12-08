@@ -20,7 +20,7 @@ const ICONO_RESULTADO = { realizado: 'check', observacion: 'alerta', no_realizad
 export default function Tarea() {
   const { id } = useParams();
   const [params, setParams] = useSearchParams();
-  const { usuario, enLinea } = useApp();
+  const { usuario, enLinea, puede } = useApp();
   const avisar = useAvisos();
   const [t, setT] = useState(() => leerLocal(`logbook:tarea:${id}`, null));
   const [error, setError] = useState('');
@@ -88,7 +88,7 @@ export default function Tarea() {
           {t.puede.verificar && <button className="btn btn-grande btn-primario" onClick={() => accion('verificar', {}, 'Tarea verificada.')}><Icon n="doblecheck" />Verificar</button>}
           {t.puede.mover && <button className="btn btn-grande" onClick={() => setDialogo('mover')}><Icon n="calendario" />Mover fecha</button>}
           {t.puede.reabrir && <button className="btn btn-grande" onClick={() => setDialogo('reabrir')}><Icon n="deshacer" />Reabrir</button>}
-          {t.marcados > 0 && <button className="btn btn-grande" onClick={() => setDialogo('pdf')}><Icon n="imprimir" />Formatos PDF</button>}
+          {t.marcados > 0 && puede('formatosPdf') && <button className="btn btn-grande" onClick={() => setDialogo('pdf')}><Icon n="imprimir" />Formatos PDF</button>}
           {'BarcodeDetector' in window && t.puede.marcar && <button className="btn btn-grande" onClick={() => setDialogo('qr')}><Icon n="qr" />Escanear QR</button>}
         </div>
 

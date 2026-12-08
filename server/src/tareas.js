@@ -3,6 +3,7 @@
 import { tx } from './db.js';
 import { leerAjustes, usuariosDeUnidad } from './comun.js';
 import { PENDIENTES } from './logic/constantes.js';
+import { hoyBogota } from './logic/fechas.js';
 import { limpiarFotosSueltas } from './fotos.js';
 import { leerReporte, lugar } from './reportes.js';
 
@@ -49,6 +50,28 @@ export function crearTareas({ db, eventos, notificar, log, dirFotos, extras = []
     return rows.length;
   }
 
+  /**
+   * 10.2.2 Escalamiento: un Muy urgente sigue sin responsable después de 1 hora, o cualquier pendiente se venció sin
+   * responsable. Avisa a gerencia y al jefe de mantenimiento, y repite cada día mientras siga así.
+   */
+  async function escalarSinAsignar() {
+    const hoy = hoyBogota();
+    const { rows } = await db.query(
+      `update reportes set escalado_en = $2::date
+        where estado = any($1) and responsable_id is null and (escalado_en is null or escalado_en < $2::date)
+          and ((prioridad = 'muy_urgente' and creado < now() - interval '1 hour')
+            or (estado <> 'en_espera' and creado + make_interval(secs => horas_objetivo * 3600 + segundos_espera) < now()))
+        returning id`, [PENDIENTES, hoy]);
+    for (const { id } of rows) {
+      const rep = await leerReporte(db, id);
+      const vencido = rep.estado !== 'en_espera' && new Date(rep.creado).getTime() + (rep.horasObjetivo * 3600 + (rep.segundosEspera || 0)) * 1000 < Date.now();
+      await notificar({ usuarios: await usuariosDeUnidad(db, rep.unidadId, ['jefe', 'gerencia']), reporte: rep, tipo: 'sin_asignar',
+        titulo: `Sin responsable: ${rep.codigo}`,
+        texto: `${rep.prioridad === 'muy_urgente' ? 'Muy urgente' : 'Pendiente'}${vencido ? ', vencido' : ''} · ${rep.titulo} · ${lugar(rep)} (${rep.sigla}). Nadie lo ha tomado: asígnelo.` });
+    }
+    return rows.length;
+  }
+
   /** 6.3: la fecha de compromiso de una espera pasó y el pendiente sigue en espera. Un aviso por espera. */
   async function avisarCompromisos() {
     const { rows } = await db.query(
@@ -82,6 +105,7 @@ export function crearTareas({ db, eventos, notificar, log, dirFotos, extras = []
       r.verificados = await verificarAutomaticos();
       r.vencidos = await avisarVencidos();
       r.compromisos = await avisarCompromisos();
+      r.escalados = await escalarSinAsignar();
       for (const t of extras) Object.assign(r, await t());
       await limpiar();
     } catch (e) {

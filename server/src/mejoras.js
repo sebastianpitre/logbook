@@ -31,7 +31,7 @@ export async function moverInventario(c, { reporteId, usuarioId, antes, despues 
 export function rutasMejoras(app, { db, notificar }) {
   // ---------- 7.3 Repuestos (inventario opcional: si no se crea ninguno, nada cambia)
   app.get('/api/repuestos', async (req) => {
-    if (!P.materiales(req.usuario.rol) && !P.repuestos(req.usuario.rol)) throw prohibido();
+    if (!P.materiales(req.usuario) && !P.verRepuestos(req.usuario) && !P.repuestos(req.usuario)) throw prohibido();
     const { rows } = await db.query('select * from repuestos where ($1::boolean or activo) order by activo desc, nombre', [req.query.todos === '1']);
     return rows.map(mapRepuesto);
   });
@@ -39,7 +39,7 @@ export function rutasMejoras(app, { db, notificar }) {
     nombre: { type: 'string', minLength: 2, maxLength: 120 }, unidadMedida: { type: 'string', minLength: 1, maxLength: 12 }, minimo: { type: 'number', minimum: 0, maximum: 1e6 },
     valorUnitario: { type: 'number', minimum: 0, maximum: 1e10 }, existencia: { type: 'number', minimum: 0, maximum: 1e7 }, activo: { type: 'boolean' } } };
   app.post('/api/repuestos', { schema: { body: { ...esquemaRepuesto, required: ['nombre'] } } }, async (req) => {
-    if (!P.repuestos(req.usuario.rol)) throw prohibido();
+    if (!P.repuestos(req.usuario)) throw prohibido();
     const b = req.body;
     const r = await tx(db, async (c) => {
       const { rows: [x] } = await c.query('insert into repuestos (nombre, unidad_medida, minimo, valor_unitario, existencia) values ($1, $2, $3, $4, $5) returning *',
@@ -53,7 +53,7 @@ export function rutasMejoras(app, { db, notificar }) {
     return mapRepuesto(r);
   });
   app.put('/api/repuestos/:id', { schema: { body: esquemaRepuesto } }, async (req) => {
-    if (!P.repuestos(req.usuario.rol)) throw prohibido();
+    if (!P.repuestos(req.usuario)) throw prohibido();
     const b = req.body;
     if ('existencia' in b) throw invalido('La existencia cambia con una entrada o un ajuste.');
     const { rows: [r] } = await db.query(`update repuestos set nombre = coalesce($2, nombre), unidad_medida = coalesce($3, unidad_medida), minimo = coalesce($4, minimo),
@@ -68,7 +68,7 @@ export function rutasMejoras(app, { db, notificar }) {
   app.post('/api/repuestos/:id/movimientos', { schema: { body: { type: 'object', required: ['tipo', 'cantidad'], additionalProperties: false, properties: {
     tipo: { enum: ['entrada', 'ajuste'] }, cantidad: { type: 'number', minimum: 0, maximum: 1e7 }, valorUnitario: { type: ['number', 'null'], minimum: 0, maximum: 1e10 },
     nota: { type: ['string', 'null'], maxLength: 200 } } } } }, async (req) => {
-    if (!P.repuestos(req.usuario.rol)) throw prohibido();
+    if (!P.movimientosRepuestos(req.usuario)) throw prohibido();
     const b = req.body;
     const r = await tx(db, async (c) => {
       const { rows: [x] } = await c.query('select * from repuestos where id = $1 for update', [Number(req.params.id) || 0]);
@@ -85,7 +85,7 @@ export function rutasMejoras(app, { db, notificar }) {
     return mapRepuesto(r);
   });
   app.get('/api/repuestos/:id/movimientos', async (req) => {
-    if (!P.repuestos(req.usuario.rol)) throw prohibido();
+    if (!P.verRepuestos(req.usuario) && !P.repuestos(req.usuario)) throw prohibido();
     const { rows } = await db.query(`select m.*, coalesce(m.nombre_actor, u.nombre) as actor, r.codigo as reporte
       from repuesto_movimientos m left join usuarios u on u.id = m.usuario_id left join reportes r on r.id = m.reporte_id
       where m.repuesto_id = $1 order by m.id desc limit 100`, [Number(req.params.id) || 0]);
@@ -94,7 +94,7 @@ export function rutasMejoras(app, { db, notificar }) {
 
   // ---------- 7.2 Tarifas por hora (solo gerencia): la de la unidad y, si alguna habitación es distinta, la suya
   app.get('/api/tarifas', async (req) => {
-    if (!P.tarifas(req.usuario.rol)) throw prohibido();
+    if (!P.tarifas(req.usuario)) throw prohibido();
     const { rows: u } = await db.query('select id, tarifa_hora from unidades order by nombre');
     const { rows: h } = await db.query(`select id, tarifa_hora from ubicaciones where clase = 'habitacion' and tarifa_hora is not null`);
     return { unidades: u.map((x) => ({ id: x.id, tarifaHora: x.tarifa_hora == null ? null : Number(x.tarifa_hora) })),
@@ -104,7 +104,7 @@ export function rutasMejoras(app, { db, notificar }) {
   app.put('/api/tarifas', { schema: { body: { type: 'object', additionalProperties: false, properties: {
     unidades: { type: 'array', maxItems: 100, items: { type: 'object', required: ['id'], additionalProperties: false, properties: { id: { type: 'integer' }, tarifaHora: tarifa } } },
     ubicaciones: { type: 'array', maxItems: 2000, items: { type: 'object', required: ['id'], additionalProperties: false, properties: { id: { type: 'integer' }, tarifaHora: tarifa } } } } } } }, async (req) => {
-    if (!P.tarifas(req.usuario.rol)) throw prohibido();
+    if (!P.tarifas(req.usuario)) throw prohibido();
     await tx(db, async (c) => {
       for (const x of req.body.unidades || []) await c.query('update unidades set tarifa_hora = $2 where id = $1', [x.id, x.tarifaHora || null]);
       for (const x of req.body.ubicaciones || []) await c.query(`update ubicaciones set tarifa_hora = $2 where id = $1 and clase = 'habitacion'`, [x.id, x.tarifaHora || null]);
@@ -116,6 +116,7 @@ export function rutasMejoras(app, { db, notificar }) {
   // ---------- 7.5 Chequeo programado: habitaciones sin chequeo en los últimos N días
   app.get('/api/chequeos/pendientes', async (req) => {
     const u = req.usuario;
+    if (!P.chequeo(u) && !P.resultadosChequeo(u)) throw prohibido();
     const unidad = entero(req.query.unidad);
     if (unidad) exigirUnidad(req, unidad);
     const { chequeoCadaDias } = await leerAjustes(db);

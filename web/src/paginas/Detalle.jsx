@@ -19,7 +19,7 @@ const TEXTO_ACCION = {
 
 export default function Detalle() {
   const { id } = useParams();
-  const { usuario, ahora, prioridad } = useApp();
+  const { usuario, ahora, prioridad, tiene } = useApp();
   const avisar = useAvisos();
   const [r, setR] = useState(null);
   const [error, setError] = useState('');
@@ -173,9 +173,9 @@ export default function Detalle() {
                 </li>
               )))}
             </ol>
-            <div className="pila-chica" style={{ borderTop: '1px solid var(--linea)', paddingTop: '.8rem' }}>
+            {tiene('pendientes.comentar') && <div className="pila-chica" style={{ borderTop: '1px solid var(--linea)', paddingTop: '.8rem' }}>
               {usuario.compartido && <input className="entrada" placeholder="Su nombre" value={nombre} onChange={(e) => setNombre(e.target.value)} maxLength={80} aria-label="Su nombre" />}
-              <textarea className="entrada" rows={2} placeholder={usuario.rol === 'operador' ? 'Registrar un avance o comentario…' : 'Escribir un comentario…'} value={comentario} onChange={(e) => setComentario(e.target.value)} maxLength={1000} aria-label="Comentario" />
+              <textarea className="entrada" rows={2} placeholder={tiene('pendientes.trabajar') ? 'Registrar un avance o comentario…' : 'Escribir un comentario…'} value={comentario} onChange={(e) => setComentario(e.target.value)} maxLength={1000} aria-label="Comentario" />
               {verFotosCom && <CampoFotos fotos={fotosCom} setFotos={setFotosCom} max={3} min={0} etiqueta="Agregar foto" />}
               <div className="fila-entre">
                 {!verFotosCom ? <button className="btn btn-fantasma btn-chico" onClick={() => setVerFotosCom(true)}><Icon n="camara" t={16} />Foto</button> : <span />}
@@ -183,7 +183,7 @@ export default function Detalle() {
                   <Icon n="chat" t={17} />{enviando ? 'Enviando…' : 'Comentar'}
                 </button>
               </div>
-            </div>
+            </div>}
           </div>
         </section>
       </div>

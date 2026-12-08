@@ -111,6 +111,8 @@ El documento «Logbook – Requerimientos de mejora para el programador» se ent
 | 2 | Activos con hoja de vida ampliada, carga masiva por Excel y etiquetas QR (sección 5) | Hecha |
 | 3 | Cronograma anual, ejecución activo por activo, exportación a Excel y PDF (secciones 2 y 3) | Hecha |
 | 4 | Formatos PDF para entes de control y mejoras adicionales (secciones 4 y 7) | Hecha |
+| 5 | Superadministrador, roles y permisos; sesiones por equipo; segunda revisión (secciones 9 y 10) | Hecha |
+| 6 | App para Android (APK) (sección 11) | Lista para compilar en el servidor (`sudo ./logbook.sh apk`); falta la verificación de desarrollador de Google, que hace el titular |
 
 Decisiones de la fase 1:
 
@@ -159,6 +161,22 @@ Decisiones de la fase 3:
 59. **Vista en tabla (7.7)**: en escritorio, el tablero tiene Tarjetas / Tabla. Gerencia abre en tabla; jefe y administración pueden elegirla. Se ordena por cualquier columna y la elección queda guardada en el navegador. En el celular siempre son tarjetas.
 60. **Comparación entre moteles (7.8)**: en Informes, sin filtrar por unidad, una tabla pone lado a lado reportados, cerrados, abiertos, vencidos, cumplimiento, tiempo de solución, reaperturas, horas fuera de servicio, venta perdida y costo; resalta en verde el mejor y en rojo el que más necesita atención.
 
+61. **Superadministrador**: una sola cuenta (rol `superadmin`, índice único en la base). En una instalación nueva es el primer usuario; en una existente, `logbook.sh actualizar` la crea una vez y muestra usuario y clave en pantalla. Se recupera con `sudo ./logbook.sh superadmin` (clave nueva y dos pasos desde cero). No aparece en listas, avisos, responsables, conteos ni Ayuda; sus acciones se ven como «Administración del sistema». Para quien no lo es, las rutas de administración responden 404 (no se revela que existen).
+62. **Permisos**: cada acción de la tabla 9.3 es un permiso con nombre (`pendientes.asignar`, `activos.editar`…). Las casillas «V» (solo ver) se dan como permiso, porque en esos casos el permiso ya es de lectura. El Superadministrador tiene todos. Se agregaron 4 permisos de catálogos delegables (habitaciones y áreas, lista de chequeo, clases de activo, tarifas), que por defecto nadie tiene. Usuarios, roles, permisos, empresa, unidades, categorías, tiempos, importación y auditoría no se delegan.
+63. **Cambios inmediatos**: los permisos se leen de la base en cada petición y, al cambiarlos, las pantallas abiertas reciben un aviso en vivo y recargan el usuario. No hay que volver a entrar.
+64. **Roles iniciales**: Gerencia (tope 1), Administrador de motel (1 por motel), Jefe de mantenimiento, Técnico de mantenimiento (antes «Operador»; el código interno sigue siendo `operador`), Recepción (una unidad), HSEQ/SST, Contabilidad/Compras, Contratista externo y Consulta. Los usuarios actuales conservan su rol e historial y toman los permisos por defecto. Gerencia pierde Configuración y Auditoría (9.5).
+65. **Contratista externo**: se liga a un proveedor del directorio y solo ve las tareas del cronograma cuyo plan es de ese proveedor, mientras estén abiertas. No ve tablero ni pendientes.
+66. **Proveedores, Repuestos y Formatos** salieron de Configuración a su propia página del menú, porque los usan roles que no administran el sistema. «Mi cuenta» también tiene su página (`/cuenta`), con las sesiones abiertas.
+67. **Bloqueos**: bloquear un rol o un usuario pide motivo, cierra sus sesiones y queda en Auditoría. El bloqueo de usuario puede tener fecha de fin; vencida, el usuario vuelve a entrar solo. Es distinto de desactivar (permanente) y del bloqueo de 15 minutos por intentos fallidos.
+68. **Sesiones (9.6)**: un cupo para celular o tableta y otro para computador (el tipo sale del navegador; la app de Android cuenta como celular). No vencen (10 años); se cierran al salir, al entrar con otro equipo del mismo tipo (se cierra la más antigua) o desde la administración. El equipo se reconoce por una cookie propia de larga duración. El equipo que se cerró ve el motivo en la pantalla de ingreso. La administración puede dar más cupos por usuario.
+69. **Alerta de ingreso**: cada ingreso desde un equipo nuevo (salvo el primero de la cuenta) avisa al usuario en la app y por WhatsApp si lo tiene activo, con dispositivo, ciudad aproximada y hora. La ciudad sale de las cabeceras de ubicación de Cloudflare (`cf-ipcity`), si se activan en el dominio; si no, se omite. «No fui yo» cierra esa sesión, bloquea la cuenta y avisa a la administración.
+70. **Verificación en dos pasos**: con app autenticadora (TOTP, 6 dígitos), configurable por usuario o por rol; solo pide código en equipos nuevos. El código por WhatsApp o correo no se implementó: la app autenticadora no cuesta y no depende de terceros. El Superadministrador la tiene obligatoria en cada ingreso, clave fuerte (14+ caracteres con mayúscula, minúscula, número y símbolo), cierre a los 30 minutos sin uso y aviso por correo de cada ingreso si se configura `SMTP_URL` y `SUPERADMIN_CORREO`.
+71. **Sin señal**: los reportes guardados en un equipo cuya sesión se cerró no se pierden; se envían cuando alguien vuelve a entrar en ese equipo.
+72. **Preventivo (10.2.1)**: pasó a ser la vista «Repetitivos» del Cronograma (crea pendientes por habitación o área). No se migró a «Planes», porque los planes son por tipo de activo, con formato y firmas, y los preventivos crean pendientes del tablero; son cosas distintas. `/preventivo` redirige a la vista nueva.
+73. **Escalamiento (10.2.2)**: un Muy urgente sin responsable después de 1 hora, o cualquier pendiente vencido sin responsable, avisa a gerencia y al jefe de su unidad; se repite una vez al día mientras siga así.
+74. **Ayuda (10.2.3)**: se arma con las secciones que los permisos de la persona permiten. Ya no muestra manuales de otros roles.
+75. **App de Android (11)**: se empaqueta con `@bubblewrap/core` dentro de Docker en el servidor (no se usa la CLI interactiva). Paquete `lat.ocloudev.logbook`. La app abre `/?apk=<versión>`; así la web sabe qué versión está instalada y muestra «Hay una nueva versión» cuando se publique otra. La llave de firma queda en `android/firma/` (fuera de git), con copia en `respaldos/`. La guía de instalación usa íconos y pasos escritos en lugar de capturas de pantalla reales.
+
 ## Desarrollo
 
 Requisitos: Node 22 y PostgreSQL 16.
@@ -180,15 +198,19 @@ Para trabajar: `npm --prefix server run dev` (API en :3000) y `npm --prefix web 
 
 | Usuario | Rol |
 |---|---|
+| sistema.demo | Superadministrador (en local, con `DOS_PASOS_SUPER=0` no pide código) |
 | gerente.demo | Gerencia |
 | jefe.mantenimiento | Jefe de mantenimiento (todas) |
-| oscar.tecnico | Operador (ALD) |
-| pablo.tecnico | Operador (ALD y HOL) |
-| ramiro.tecnico | Operador (HOL) |
+| oscar.tecnico | Técnico (ALD) |
+| pablo.tecnico | Técnico (ALD y HOL) |
+| ramiro.tecnico | Técnico (HOL) |
 | admin.aladdin | Administrador (ALD) |
 | admin.hollywood | Administrador (HOL) |
 | recepcion.aladdin | Recepción ALD (cuenta compartida: Laura, Camila, Diana) |
 | recepcion.hollywood | Recepción HOL |
+| hseq.demo | HSEQ / SST |
+| contabilidad.demo | Contabilidad / Compras |
+| tanques.demo | Contratista externo (Tanques Limpios Demo) |
 
 ### Estructura
 
@@ -197,7 +219,11 @@ server/src/
   logic/        lógica pura compartida con la web (@logica): estados, semáforo, tiempos, indicadores, importación
   app.js        arma el servidor (Fastify) y las rutas
   db.js         conexión y migraciones idempotentes
-  auth.js       sesión con cookie httpOnly, roles y unidades
+  auth.js       ingreso, sesiones por equipo, dos pasos y permisos
+  usuarios.js   usuarios, roles y bloqueos (solo Superadministrador)
+  superadmin.js crea o recupera la cuenta del Superadministrador
+  totp.js       códigos de la app autenticadora
+  correo.js     aviso por correo de ingresos del Superadministrador
   catalogo.js   unidades, ubicaciones, categorías, prioridades, usuarios, importación
   reportes.js   pendientes, flujo de estados, comentarios, costos, historial por ubicación
   fotos.js      subida y entrega de fotos (solo con permiso)

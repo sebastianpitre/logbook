@@ -556,6 +556,67 @@ create index if not exists repuesto_movimientos_repuesto on repuesto_movimientos
 alter table materiales add column if not exists repuesto_id int references repuestos(id);
 -- 7.4 Aviso de certificación de proveedor por vencer
 alter table proveedores add column if not exists aviso_certificacion_en date;
+-- Fase 5: roles configurables, permisos por usuario y Superadministrador oculto
+create table if not exists roles (
+  codigo text primary key,
+  nombre text not null,
+  descripcion text,
+  permisos text[] not null default '{}',
+  todas_unidades boolean not null default false,
+  una_unidad boolean not null default false,
+  solo_asignadas boolean not null default false,
+  tope int,
+  tope_por_unidad int,
+  dos_pasos boolean not null default false,
+  bloqueado boolean not null default false,
+  bloqueo_motivo text,
+  inicial boolean not null default false,
+  orden int not null default 100,
+  creado timestamptz not null default now()
+);
+alter table usuarios drop constraint if exists usuarios_rol_check;
+alter table usuarios add column if not exists permisos_mas text[] not null default '{}';
+alter table usuarios add column if not exists permisos_menos text[] not null default '{}';
+alter table usuarios add column if not exists suspendido boolean not null default false;
+alter table usuarios add column if not exists suspendido_hasta timestamptz;
+alter table usuarios add column if not exists suspension_motivo text;
+alter table usuarios add column if not exists dos_pasos boolean not null default false;
+alter table usuarios add column if not exists totp_secreto text;
+alter table usuarios add column if not exists sesiones_celular int not null default 1;
+alter table usuarios add column if not exists sesiones_computador int not null default 1;
+alter table usuarios add column if not exists proveedor_id int references proveedores(id);
+create unique index if not exists un_solo_superadmin on usuarios ((rol)) where rol = 'superadmin';
+-- 9.6 Sesiones: un computador y un celular por usuario, sin vencimiento
+alter table sesiones add column if not exists ref text;
+alter table sesiones add column if not exists tipo text not null default 'computador';
+alter table sesiones add column if not exists equipo text;
+alter table sesiones add column if not exists ultima_actividad timestamptz not null default now();
+alter table sesiones add column if not exists ciudad text;
+alter table sesiones add column if not exists navegador text;
+create unique index if not exists sesiones_ref on sesiones(ref) where ref is not null;
+create table if not exists sesiones_cerradas (
+  id text primary key,
+  usuario_id int references usuarios(id) on delete cascade,
+  motivo text not null,
+  detalle jsonb not null default '{}',
+  cerrada timestamptz not null default now()
+);
+create table if not exists equipos_conocidos (
+  usuario_id int not null references usuarios(id) on delete cascade,
+  equipo text not null,
+  primero timestamptz not null default now(),
+  ultimo timestamptz not null default now(),
+  primary key (usuario_id, equipo)
+);
+create table if not exists retos_ingreso (
+  id text primary key,
+  usuario_id int not null references usuarios(id) on delete cascade,
+  secreto_nuevo text,
+  intentos int not null default 0,
+  expira timestamptz not null
+);
+-- 10.2.2 Escalamiento de pendientes sin responsable (un aviso por día)
+alter table reportes add column if not exists escalado_en date;
 `;
 
 export async function migrar(db) {

@@ -20,11 +20,13 @@ import { rutasActivos, prepararActivos } from './activos.js';
 import { rutasCronograma, sembrarPlantillas } from './cronograma.js';
 import { rutasEmpresa } from './empresa.js';
 import { rutasMejoras } from './mejoras.js';
+import { rutasUsuarios, sembrarRoles } from './usuarios.js';
+import { crearCorreo } from './correo.js';
 import { crearCanalWhatsapp } from './whatsapp.js';
 import { crearClienteAlfil } from './alfil.js';
 import { rutasFormatos } from './formatos.js';
 import { veUnidad } from './logic/permisos.js';
-import { CATEGORIAS_INICIALES, PRIORIDADES_INICIALES, AJUSTES_POR_DEFECTO, limpiarUsuario } from './logic/constantes.js';
+import { CATEGORIAS_INICIALES, PRIORIDADES_INICIALES, AJUSTES_POR_DEFECTO, NOMBRE_SISTEMA, limpiarUsuario } from './logic/constantes.js';
 
 /** Datos iniciales: categorías, prioridades, ajustes y el usuario de gerencia. No toca lo que ya existe. */
 export async function sembrar(db, log, { usuario, clave }) {
@@ -38,18 +40,21 @@ export async function sembrar(db, log, { usuario, clave }) {
   await sembrarChequeo(db);
   await prepararActivos(db);
   await sembrarPlantillas(db);
+  await sembrarRoles(db);
+  // Instalación nueva: el primer usuario es el Superadministrador (lo administra el ingeniero; ver logbook.sh superadmin)
   const { rows: [u] } = await db.query('select count(*)::int as n from usuarios');
   if (!u.n) {
     const clave0 = clave || Math.random().toString(36).slice(2, 12);
-    await db.query(`insert into usuarios (usuario, nombre, rol, clave_hash, todas_unidades, debe_cambiar_clave) values ($1, 'Gerencia', 'gerencia', $2, true, true)`,
-      [limpiarUsuario(usuario || 'gerencia'), await hashClave(clave0)]);
-    if (!clave) log.warn(`Usuario inicial creado: ${usuario || 'gerencia'} / ${clave0} (debe cambiarla al ingresar).`);
+    await db.query(`insert into usuarios (usuario, nombre, rol, clave_hash, todas_unidades, debe_cambiar_clave) values ($1, $2, 'superadmin', $3, true, true)`,
+      [limpiarUsuario(usuario || 'admin.sistema'), NOMBRE_SISTEMA, await hashClave(clave0)]);
+    if (!clave) log.warn(`Superadministrador creado: ${usuario || 'admin.sistema'} / ${clave0} (debe cambiarla al ingresar).`);
   }
 }
 
 export async function crearApp({
   databaseUrl, seguro = false, logger = true, webDir = null, admin = {}, detrasDeProxy = false,
   dirFotos = '/datos/fotos', tareas = true, push = true, vapid = {}, intentosIngreso = 8, whatsapp = {}, alfil: alfilCfg = {},
+  dosPasosSuper = true, smtp = {},
 } = {}) {
   const app = Fastify({
     logger: logger && { redact: ['req.headers.cookie', 'res.headers["set-cookie"]'], serializers: { req: (r) => ({ method: r.method, url: r.url, ip: r.ip }) } },
@@ -92,14 +97,16 @@ export async function crearApp({
   app.setErrorHandler((err, req, reply) => {
     if (err.validation) return reply.code(400).send({ error: 'Datos inválidos: revise los campos enviados.', detalle: err.validation.map((v) => `${v.instancePath || 'cuerpo'} ${v.message}`) });
     if (err instanceof ErrorHttp || (err.statusCode && err.statusCode < 500)) {
-      return reply.code(err.statusCode).send({ error: err.statusCode === 413 ? 'El archivo es demasiado grande.' : err.message });
+      return reply.code(err.statusCode).send({ error: err.statusCode === 413 ? 'El archivo es demasiado grande.' : err.message, ...(err.codigo && { codigo: err.codigo }) });
     }
     req.log.error(err);
     return reply.code(500).send({ error: 'Ocurrió un error inesperado. Intente de nuevo.' });
   });
 
   app.get('/api/salud', async () => ({ ok: true }));
-  rutasAuth(app, { db, seguro, intentosIngreso });
+  const correo = crearCorreo({ url: smtp.url, de: smtp.de, log: app.log });
+  const { cerrarSesiones } = rutasAuth(app, { db, seguro, intentosIngreso, notificar, correo, correoSuper: smtp.superadmin, dosPasosSuper });
+  rutasUsuarios(app, { db, eventos, cerrarSesiones });
   rutasAuditoria(app, { db });
   rutasCatalogo(app, { db, eventos, alfil });
   rutasFotos(app, { db, dirFotos });
@@ -132,6 +139,23 @@ export async function crearApp({
   app.decorate('mejoras', mejoras);
   if (tareas) programadas.iniciar();
   app.addHook('onClose', async () => { programadas.detener(); await db.end(); });
+
+  // 11. App de Android: el APK, su ficha (versión y fecha) y el Digital Asset Links que confirma que el dominio es de la app
+  const dirDescargas = process.env.DESCARGAS_DIR || path.join(path.dirname(dirFotos), 'descargas');
+  const DESCARGAS = { 'logbook.apk': 'application/vnd.android.package-archive', 'app.json': 'application/json' };
+  app.get('/descargas/:archivo', async (req, reply) => {
+    const tipo = DESCARGAS[req.params.archivo];
+    const f = tipo && path.join(dirDescargas, req.params.archivo);
+    if (!f || !fs.existsSync(f)) return reply.code(404).send({ error: 'No encontrado.' });
+    reply.header('Cache-Control', 'no-cache').type(tipo);
+    if (req.params.archivo.endsWith('.apk')) reply.header('Content-Disposition', 'attachment; filename="logbook.apk"');
+    return reply.send(fs.createReadStream(f));
+  });
+  app.get('/.well-known/assetlinks.json', async (req, reply) => {
+    const f = path.join(dirDescargas, 'assetlinks.json');
+    if (!fs.existsSync(f)) return reply.code(404).send([]);
+    return reply.header('Cache-Control', 'no-cache').type('application/json').send(fs.readFileSync(f));
+  });
 
   app.setNotFoundHandler((req, reply) => {
     if (req.url.startsWith('/api/') || !webDir) return reply.code(404).send({ error: 'No encontrado.' });

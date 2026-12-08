@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import { tx } from './db.js';
 import { invalido, noEncontrado, prohibido, exigirUnidad, nombreActor } from './auth.js';
 import { auditar } from './auditoria.js';
-import { usuariosDeUnidad, leerEmpresa, entero } from './comun.js';
+import { usuariosDeUnidad, leerEmpresa, entero, PERMISO_SQL, UNIDAD_SQL } from './comun.js';
 import { crearReporte, leerReporte, avisarNuevo } from './reportes.js';
 import { nuevoCodigo, actualizarEstadoPorReportes } from './activos.js';
 import { esJpeg } from './logic/jpeg.js';
@@ -122,7 +122,7 @@ export function mapTarea(t, hoy = hoyBogota()) {
 }
 
 const SQL_TAREA = `
-select t.*, u.nombre as unidad, u.sigla, p.nombre as plan, p.clase_id, ca.nombre as clase, p.duracion_dias, p.dias_aviso, p.responsable_tipo, p.responsable_id, p.alcance,
+select t.*, u.nombre as unidad, u.sigla, p.nombre as plan, p.clase_id, ca.nombre as clase, p.duracion_dias, p.dias_aviso, p.responsable_tipo, p.responsable_id, p.alcance, p.proveedor_id as plan_proveedor_id,
        us.nombre as responsable, pv.nombre as proveedor, tp.nombre as terminada_por_nombre, vp.nombre as verificada_por_nombre,
        (select count(*) from tarea_activos x where x.tarea_id = t.id)::int as marcados,
        (select count(*) from tarea_activos x where x.tarea_id = t.id and x.resultado = 'no_realizado')::int as no_realizados,
@@ -184,7 +184,7 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
     return { actividades, mediciones, campos: v.campos };
   };
   app.post('/api/plantillas', { schema: { body: { ...esquemaPlantilla, required: ['nombre', 'codigo'] } } }, async (req) => {
-    if (!P.plantillas(req.usuario.rol)) throw prohibido();
+    if (!P.plantillas(req.usuario)) throw prohibido();
     const b = req.body;
     const l = limpiarPlantilla(b);
     const { rows: [r] } = await db.query(`insert into plantillas (nombre, codigo, version, fecha_version, clase_id, actividades, mediciones, campos, fotos, requiere_certificado, referencia, orden)
@@ -195,7 +195,7 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
     return mapPlantilla(r);
   });
   app.put('/api/plantillas/:id', { schema: { body: esquemaPlantilla } }, async (req) => {
-    if (!P.plantillas(req.usuario.rol)) throw prohibido();
+    if (!P.plantillas(req.usuario)) throw prohibido();
     const { rows: [a] } = await db.query('select * from plantillas where id = $1', [Number(req.params.id) || 0]);
     if (!a) throw noEncontrado();
     const b = { ...mapPlantilla(a), ...req.body };
@@ -210,7 +210,7 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
 
   // ---------- Planes
   app.get('/api/planes', async (req) => {
-    if (!P.cronograma(req.usuario.rol)) throw prohibido();
+    if (!P.cronograma(req.usuario)) throw prohibido();
     const unidad = entero(req.query.unidad);
     if (unidad) exigirUnidad(req, unidad);
     const u = req.usuario;
@@ -252,8 +252,7 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
       const { rows } = await c.query('select 1 from proveedores where id = $1 and activo', [b.proveedorId]);
       if (!rows.length) throw invalido('El proveedor no existe o está inactivo.');
     } else if (b.responsableId) {
-      const { rows } = await c.query(`select 1 from usuarios u where u.id = $1 and u.activo and u.rol in ('operador','jefe')
-        and (u.todas_unidades or exists (select 1 from usuario_unidades x where x.usuario_id = u.id and x.unidad_id = $2))`, [b.responsableId, b.unidadId]);
+      const { rows } = await c.query(`select 1 from usuarios u where u.id = $1 and u.activo and ${PERMISO_SQL('cronograma.ejecutar')} and ${UNIDAD_SQL(2)}`, [b.responsableId, b.unidadId]);
       if (!rows.length) throw invalido('El responsable no trabaja en esa unidad.');
     }
     const l = limpiarPlantilla(b);
@@ -266,7 +265,7 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
     b.costoEstimado || 0, b.diasAviso ?? 7];
 
   app.post('/api/planes', { schema: { body: { ...esquemaPlan, required: ['unidadId', 'nombre', 'frecuencia'] } } }, async (req) => {
-    if (!P.planes(req.usuario.rol)) throw prohibido();
+    if (!P.crearPlanes(req.usuario)) throw prohibido();
     const b = req.body;
     const r = await tx(db, async (c) => {
       const l = await validarPlan(c, req, b);
@@ -282,7 +281,7 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
   });
 
   app.put('/api/planes/:id', { schema: { body: esquemaPlan } }, async (req) => {
-    if (!P.planes(req.usuario.rol)) throw prohibido();
+    if (!P.editarPlanes(req.usuario)) throw prohibido();
     const { rows: [a] } = await db.query(`${SQL_PLAN} where p.id = $1`, [Number(req.params.id) || 0]);
     if (!a) throw noEncontrado();
     exigirUnidad(req, a.unidad_id);
@@ -313,7 +312,7 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
     return [id];
   }
   app.get('/api/cronograma', async (req) => {
-    if (!P.cronograma(req.usuario.rol)) throw prohibido();
+    if (!P.cronograma(req.usuario)) throw prohibido();
     const q = req.query;
     const anio = entero(q.anio) || anioDe(hoyBogota());
     const unidades = await unidadesPedidas(req, q);
@@ -321,7 +320,7 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
   });
 
   app.get('/api/cronograma/pdf', async (req, reply) => {
-    if (!P.cronograma(req.usuario.rol)) throw prohibido();
+    if (!P.exportarCronograma(req.usuario)) throw prohibido();
     const q = req.query;
     const anio = entero(q.anio) || anioDe(hoyBogota());
     const unidades = await unidadesPedidas(req, q);
@@ -340,7 +339,7 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
   // Generar el año siguiente (o volver a generar uno) para todos los planes activos de una unidad
   app.post('/api/cronograma/generar', { schema: { body: { type: 'object', required: ['unidadId', 'anio'], additionalProperties: false, properties: {
     unidadId: { type: 'integer' }, anio: { type: 'integer', minimum: 2020, maximum: 2100 } } } } }, async (req) => {
-    if (!P.planes(req.usuario.rol)) throw prohibido();
+    if (!P.crearPlanes(req.usuario)) throw prohibido();
     exigirUnidad(req, req.body.unidadId);
     const n = await tx(db, async (c) => {
       const { rows } = await c.query('select id from planes where unidad_id = $1 and activo', [req.body.unidadId]);
@@ -356,7 +355,7 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
   // Copiar los planes de una unidad a otra (los activos elegidos a mano no se copian: pasa a «todos los de la clase»)
   app.post('/api/cronograma/copiar', { schema: { body: { type: 'object', required: ['deUnidad', 'aUnidad'], additionalProperties: false, properties: {
     deUnidad: { type: 'integer' }, aUnidad: { type: 'integer' }, planes: { type: 'array', items: { type: 'integer' }, maxItems: 500 } } } } }, async (req) => {
-    if (!P.planes(req.usuario.rol)) throw prohibido();
+    if (!P.crearPlanes(req.usuario)) throw prohibido();
     const { deUnidad, aUnidad } = req.body;
     exigirUnidad(req, deUnidad); exigirUnidad(req, aUnidad);
     if (deUnidad === aUnidad) throw invalido('Elija otra unidad de destino.');
@@ -383,9 +382,17 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
   async function cargarTarea(req, id) {
     const { rows: [t] } = await db.query(`${SQL_TAREA} where t.id = $1`, [Number(id) || 0]);
     if (!t) throw noEncontrado('La tarea no existe.');
+    // Contratista externo: solo las tareas de su empresa, y mientras estén abiertas
+    if (req.usuario.soloAsignadas) {
+      if (!(t.responsable_tipo === 'externo' && t.plan_proveedor_id && t.plan_proveedor_id === req.usuario.proveedorId && ['programada', 'en_ejecucion'].includes(t.estado))) {
+        throw noEncontrado('La tarea no existe o ya se cerró.');
+      }
+      return t;
+    }
     exigirUnidad(req, t.unidad_id);
     return t;
   }
+  const veTareas = (u) => P.cronograma(u) || (u.soloAsignadas && P.ejecutarTareas(u));
   /** Activos de la tarea: los que quedaron fijados al empezar o, si aún no empieza, los que hoy entran en el plan. */
   async function activosDeTarea(c, t) {
     if (t.activos) return t.activos;
@@ -402,15 +409,18 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
   // Tareas que ya se ven en el tablero (X días antes) y las vencidas sin terminar
   app.get('/api/tareas/proximas', async (req) => {
     const u = req.usuario;
-    if (!P.cronograma(u.rol)) return [];
+    if (!veTareas(u)) return [];
     const hoy = hoyBogota();
-    const { rows } = await db.query(`${SQL_TAREA} where ($1::boolean or t.unidad_id = any($2)) and t.estado in ('programada', 'en_ejecucion')
+    const { rows } = u.soloAsignadas
+      ? await db.query(`${SQL_TAREA} where p.responsable_tipo = 'externo' and p.proveedor_id = $1 and t.estado in ('programada', 'en_ejecucion')
+          and t.fecha - p.dias_aviso <= $2::date order by t.fecha limit 100`, [u.proveedorId ?? 0, hoy])
+      : await db.query(`${SQL_TAREA} where ($1::boolean or t.unidad_id = any($2)) and t.estado in ('programada', 'en_ejecucion')
       and t.fecha - p.dias_aviso <= $3::date and ($4::int is null or t.unidad_id = $4) order by t.fecha limit 100`, [u.todas, u.unidades, hoy, entero(req.query.unidad)]);
     return rows.map((t) => mapTarea(t, hoy));
   });
 
   app.get('/api/tareas/:id', async (req) => {
-    if (!P.cronograma(req.usuario.rol)) throw prohibido();
+    if (!veTareas(req.usuario)) throw prohibido();
     const t = await cargarTarea(req, req.params.id);
     const u = req.usuario;
     const ids = await activosDeTarea(db, t);
@@ -441,11 +451,11 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
       }),
       documentos: docs.rows, reprogramaciones: reprog.rows,
       puede: {
-        marcar: P.ejecutarTareas(u.rol) && ['programada', 'en_ejecucion'].includes(t.estado),
-        terminar: P.ejecutarTareas(u.rol) && ['programada', 'en_ejecucion'].includes(t.estado) && (u.rol !== 'operador' || esResponsable || !t.responsable_id || t.responsable_tipo === 'externo'),
-        verificar: P.verificarTareas(u.rol) && t.estado === 'terminada',
-        reabrir: P.verificarTareas(u.rol) && ['terminada', 'verificada'].includes(t.estado),
-        mover: P.moverTareas(u.rol) && ['programada', 'en_ejecucion'].includes(t.estado),
+        marcar: P.ejecutarTareas(u) && ['programada', 'en_ejecucion'].includes(t.estado),
+        terminar: P.ejecutarTareas(u) && ['programada', 'en_ejecucion'].includes(t.estado) && (P.planes(u) || esResponsable || !t.responsable_id || t.responsable_tipo === 'externo'),
+        verificar: P.verificarTareas(u) && t.estado === 'terminada',
+        reabrir: P.verificarTareas(u) && ['terminada', 'verificada'].includes(t.estado),
+        mover: P.moverTareas(u) && ['programada', 'en_ejecucion'].includes(t.estado),
       },
     };
   });
@@ -453,7 +463,7 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
   // Mover una fecha puntual (el resto del plan no cambia). Queda en Auditoría con el motivo.
   app.post('/api/tareas/:id/mover', { schema: { body: { type: 'object', required: ['fecha', 'motivo'], additionalProperties: false, properties: {
     fecha: { type: 'string', maxLength: 10 }, motivo: { type: 'string', minLength: 3, maxLength: 300 } } } } }, async (req) => {
-    if (!P.moverTareas(req.usuario.rol)) throw prohibido();
+    if (!P.moverTareas(req.usuario)) throw prohibido();
     const t = await cargarTarea(req, req.params.id);
     if (!['programada', 'en_ejecucion'].includes(t.estado)) throw invalido('Solo se mueve una tarea que no se ha terminado.');
     if (!esFechaValida(req.body.fecha)) throw invalido('Fecha inválida.');
@@ -469,7 +479,7 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
   });
 
   app.post('/api/tareas/:id/iniciar', async (req) => {
-    if (!P.ejecutarTareas(req.usuario.rol)) throw prohibido();
+    if (!P.ejecutarTareas(req.usuario)) throw prohibido();
     const t = await cargarTarea(req, req.params.id);
     if (t.estado !== 'programada') throw invalido('La tarea ya empezó o terminó.');
     await tx(db, async (c) => {
@@ -493,7 +503,7 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
 
   app.put('/api/tareas/:id/activos/:equipoId', { schema: { body: esquemaRegistro } }, async (req) => {
     const u = req.usuario;
-    if (!P.ejecutarTareas(u.rol)) throw prohibido();
+    if (!P.ejecutarTareas(u)) throw prohibido();
     const t = await cargarTarea(req, req.params.id);
     if (!['programada', 'en_ejecucion'].includes(t.estado)) throw invalido('La tarea ya se terminó.');
     const equipoId = Number(req.params.equipoId) || 0;
@@ -545,7 +555,7 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
     categoriaId: { type: 'integer' }, fotos: { type: 'array', items: { type: 'integer' }, minItems: 1, maxItems: 3 }, fueraDeServicio: { type: 'boolean' },
     nombre: { type: ['string', 'null'], maxLength: 80 } } } } }, async (req) => {
     const u = req.usuario;
-    if (!P.ejecutarTareas(u.rol)) throw prohibido();
+    if (!P.ejecutarTareas(u)) throw prohibido();
     const t = await cargarTarea(req, req.params.id);
     const b = req.body;
     const { rows: [e] } = await db.query('select e.*, ub.clase as ubicacion_clase from equipos e left join ubicaciones ub on ub.id = e.ubicacion_id where e.id = $1 and e.unidad_id = $2',
@@ -574,10 +584,10 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
   app.post('/api/tareas/:id/terminar', { schema: { body: { type: 'object', additionalProperties: false, properties: {
     nota: { type: ['string', 'null'], maxLength: 1000 }, nombre: { type: ['string', 'null'], maxLength: 80 }, fechaReprogramacion: { type: ['string', 'null'], maxLength: 10 } } } } }, async (req) => {
     const u = req.usuario;
-    if (!P.ejecutarTareas(u.rol)) throw prohibido();
+    if (!P.ejecutarTareas(u)) throw prohibido();
     const t = await cargarTarea(req, req.params.id);
     if (!['programada', 'en_ejecucion'].includes(t.estado)) throw invalido('La tarea ya se terminó.');
-    if (u.rol === 'operador' && t.responsable_tipo === 'interno' && t.responsable_id && t.responsable_id !== u.id) throw prohibido('Esta tarea está asignada a otra persona.');
+    if (!P.planes(u) && t.responsable_tipo === 'interno' && t.responsable_id && t.responsable_id !== u.id) throw prohibido('Esta tarea está asignada a otra persona.');
     const hoy = hoyBogota();
     const fechaRep = esFechaValida(req.body?.fechaReprogramacion) && req.body.fechaReprogramacion >= hoy ? req.body.fechaReprogramacion : sumarDias(hoy, 1);
     const r = await tx(db, async (c) => {
@@ -613,7 +623,7 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
   });
 
   app.post('/api/tareas/:id/verificar', async (req) => {
-    if (!P.verificarTareas(req.usuario.rol)) throw prohibido();
+    if (!P.verificarTareas(req.usuario)) throw prohibido();
     const t = await cargarTarea(req, req.params.id);
     if (t.estado !== 'terminada') throw invalido('Solo se verifica una tarea terminada.');
     await db.query(`update tareas_programadas set estado = 'verificada', verificada_en = now(), verificada_por = $2, actualizado = now() where id = $1`, [t.id, req.usuario.id]);
@@ -623,7 +633,7 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
   });
 
   app.post('/api/tareas/:id/reabrir', { schema: { body: { type: 'object', required: ['motivo'], additionalProperties: false, properties: { motivo: { type: 'string', minLength: 3, maxLength: 300 } } } } }, async (req) => {
-    if (!P.verificarTareas(req.usuario.rol)) throw prohibido();
+    if (!P.verificarTareas(req.usuario)) throw prohibido();
     const t = await cargarTarea(req, req.params.id);
     if (!['terminada', 'verificada'].includes(t.estado)) throw invalido('La tarea no está terminada.');
     await db.query(`update tareas_programadas set estado = 'en_ejecucion', terminada_en = null, terminada_por = null, verificada_en = null, verificada_por = null,
@@ -636,7 +646,7 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
   // Informe o certificado del proveedor (PDF o foto)
   const dirDocs = path.join(dirFotos, 'tareas');
   app.post('/api/tareas/:id/documentos', async (req) => {
-    if (!P.ejecutarTareas(req.usuario.rol)) throw prohibido();
+    if (!P.ejecutarTareas(req.usuario)) throw prohibido();
     const t = await cargarTarea(req, req.params.id);
     if (!req.isMultipart()) throw invalido('Envíe el archivo.');
     let buf = null, nombre = null;

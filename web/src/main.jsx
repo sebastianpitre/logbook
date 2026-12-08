@@ -11,6 +11,7 @@ import Tablero from './paginas/Tablero.jsx';
 import Reportar from './paginas/Reportar.jsx';
 import Detalle from './paginas/Detalle.jsx';
 import { registrarServicio } from './pwa.js';
+import { anotarVersionApk } from './ui/apk.jsx';
 
 const MisTareas = lazy(() => import('./paginas/MisTareas.jsx'));
 const Ubicacion = lazy(() => import('./paginas/Ubicacion.jsx'));
@@ -23,16 +24,18 @@ const ImprimirInforme = lazy(() => import('./paginas/ImprimirInforme.jsx'));
 const ImprimirLista = lazy(() => import('./paginas/ImprimirLista.jsx'));
 const Auditoria = lazy(() => import('./paginas/Auditoria.jsx'));
 const CodigosQR = lazy(() => import('./paginas/CodigosQR.jsx'));
-const Preventivo = lazy(() => import('./paginas/Preventivo.jsx'));
 const Activos = lazy(() => import('./paginas/Activos.jsx'));
 const Activo = lazy(() => import('./paginas/Activo.jsx'));
 const Chequeo = lazy(() => import('./paginas/Chequeo.jsx'));
 const Verificar = lazy(() => import('./paginas/Verificar.jsx'));
 const Cronograma = lazy(() => import('./paginas/Cronograma.jsx'));
 const Tarea = lazy(() => import('./paginas/Tarea.jsx'));
+const Cuenta = lazy(() => import('./paginas/Cuenta.jsx'));
+const Catalogo = lazy(() => import('./paginas/Catalogo.jsx'));
 
 document.documentElement.dataset.tema = temaInicial();
 registrarServicio();
+anotarVersionApk();
 
 function Protegida({ children }) {
   const { usuario } = useApp();
@@ -42,6 +45,13 @@ function Protegida({ children }) {
   if (!usuario) return <Navigate to="/ingresar" replace state={{ volver: loc.pathname + loc.search }} />;
   if (usuario.debeCambiar) return <CambiarClave obligatorio />;
   return children;
+}
+
+/** Quien no ve el tablero (contratista externo) entra a sus tareas. */
+function Inicio() {
+  const { puede } = useApp();
+  if (!puede('tablero')) return <Navigate to={puede('misTareas') ? '/mis-tareas' : '/cuenta'} replace />;
+  return <Tablero />;
 }
 
 function RedirigirEquipo() {
@@ -59,7 +69,11 @@ function App() {
         <Route path="/qr" element={<Protegida><CodigosQR /></Protegida>} />
         <Route path="/verificar/:tipo/:id/:firma" element={<Verificar />} />
         <Route element={<Protegida><Marco /></Protegida>}>
-          <Route index element={<Tablero />} />
+          <Route index element={<Inicio />} />
+          <Route path="cuenta" element={<Cuenta />} />
+          <Route path="proveedores" element={<Catalogo cual="proveedores" />} />
+          <Route path="repuestos" element={<Catalogo cual="repuestos" />} />
+          <Route path="formatos" element={<Catalogo cual="formatos" />} />
           <Route path="reportar" element={<Reportar />} />
           <Route path="pendiente/:id" element={<Detalle />} />
           <Route path="mis-tareas" element={<MisTareas />} />
@@ -68,7 +82,7 @@ function App() {
           <Route path="notificaciones" element={<Notificaciones />} />
           <Route path="informes" element={<Informes />} />
           <Route path="auditoria" element={<Auditoria />} />
-          <Route path="preventivo" element={<Preventivo />} />
+          <Route path="preventivo" element={<Navigate to="/cronograma?vista=preventivos" replace />} />
           <Route path="activos" element={<Activos />} />
           <Route path="activos/:id" element={<Activo />} />
           <Route path="activo/:codigo" element={<Activo />} />

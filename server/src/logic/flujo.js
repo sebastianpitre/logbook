@@ -1,21 +1,20 @@
 // Flujo de estados de un pendiente: qué acción se puede hacer, desde qué estado, quién y con qué datos.
 // El servidor rechaza todo lo que no esté aquí; la web lo usa para mostrar solo los botones válidos.
 import { ABIERTOS, PENDIENTES, PRIORIDAD_FUERA_DE_SERVICIO } from './constantes.js';
-
-const TODOS = ['gerencia', 'jefe', 'operador', 'admin', 'recepcion'];
+import { tiene } from './permisos.js';
 
 export const ACCIONES = {
-  asignar: { nombre: 'Asignar', de: PENDIENTES, roles: ['gerencia', 'jefe'] },
-  tomar: { nombre: 'Tomar', de: ['reportado'], roles: ['operador', 'jefe'] },
-  iniciar: { nombre: 'Iniciar', de: ['reportado', 'asignado'], roles: ['operador', 'jefe', 'gerencia'] },
-  esperar: { nombre: 'En espera', de: ['asignado', 'en_proceso', 'reabierto'], roles: ['operador', 'jefe', 'gerencia'] },
-  reanudar: { nombre: 'Reanudar', de: ['en_espera'], roles: ['operador', 'jefe', 'gerencia'] },
-  terminar: { nombre: 'Terminar', de: ['asignado', 'en_proceso', 'reabierto'], roles: ['operador', 'jefe', 'gerencia'] },
-  verificar: { nombre: 'Verificar', de: ['terminado'], roles: ['admin', 'recepcion', 'jefe', 'gerencia'] },
-  reabrir: { nombre: 'Reabrir', de: ['terminado', 'verificado'], roles: ['jefe', 'admin', 'gerencia', 'recepcion'] },
-  anular: { nombre: 'Anular', de: ABIERTOS, roles: ['jefe', 'admin', 'gerencia'] },
-  prioridad: { nombre: 'Cambiar prioridad', de: PENDIENTES, roles: ['jefe', 'gerencia'] },
-  comentar: { nombre: 'Comentar', de: null, roles: TODOS },
+  asignar: { nombre: 'Asignar', de: PENDIENTES, permiso: 'pendientes.asignar' },
+  tomar: { nombre: 'Tomar', de: ['reportado'], permiso: 'pendientes.tomar' },
+  iniciar: { nombre: 'Iniciar', de: ['reportado', 'asignado'], permiso: 'pendientes.trabajar' },
+  esperar: { nombre: 'En espera', de: ['asignado', 'en_proceso', 'reabierto'], permiso: 'pendientes.trabajar' },
+  reanudar: { nombre: 'Reanudar', de: ['en_espera'], permiso: 'pendientes.trabajar' },
+  terminar: { nombre: 'Terminar', de: ['asignado', 'en_proceso', 'reabierto'], permiso: 'pendientes.trabajar' },
+  verificar: { nombre: 'Verificar', de: ['terminado'], permiso: 'pendientes.verificar' },
+  reabrir: { nombre: 'Reabrir', de: ['terminado', 'verificado'], permiso: 'pendientes.reabrir' },
+  anular: { nombre: 'Anular', de: ABIERTOS, permiso: 'pendientes.anular' },
+  prioridad: { nombre: 'Cambiar prioridad', de: PENDIENTES, permiso: 'pendientes.prioridad' },
+  comentar: { nombre: 'Comentar', de: null, permiso: 'pendientes.comentar' },
 };
 
 /** Acciones que un operador solo puede hacer si el pendiente es suyo. */
@@ -28,15 +27,16 @@ const SOLO_RESPONSABLE = ['esperar', 'reanudar', 'terminar'];
 export function motivoNoPuede(accion, reporte, usuario) {
   const a = ACCIONES[accion];
   if (!a) return 'Acción desconocida.';
-  if (!usuario || !a.roles.includes(usuario.rol)) return 'Su rol no permite esta acción.';
+  if (!usuario || !tiene(usuario, a.permiso)) return 'No tiene permiso para esta acción.';
   if (a.de && !a.de.includes(reporte.estado)) return `No se puede «${a.nombre.toLowerCase()}» un pendiente en estado ${reporte.estado.replace('_', ' ')}.`;
-  if (usuario.rol === 'operador') {
+  // Quien no asigna (técnico) solo trabaja lo suyo o lo que nadie tiene
+  if (!tiene(usuario, 'pendientes.asignar')) {
     const esSuyo = reporte.responsableId === usuario.id;
     if (SOLO_RESPONSABLE.includes(accion) && !esSuyo) return 'Este pendiente está asignado a otra persona.';
     if (accion === 'iniciar' && reporte.estado === 'asignado' && !esSuyo) return 'Este pendiente está asignado a otra persona.';
   }
   // Recepción solo reabre lo que acaba de terminarse (cuando al verificar ve que no quedó bien)
-  if (accion === 'reabrir' && usuario.rol === 'recepcion' && reporte.estado !== 'terminado') return 'Recepción solo puede reabrir un pendiente terminado que aún no se ha verificado.';
+  if (accion === 'reabrir' && !tiene(usuario, 'pendientes.asignar') && !tiene(usuario, 'pendientes.anular') && reporte.estado !== 'terminado') return 'Recepción solo puede reabrir un pendiente terminado que aún no se ha verificado.';
   return null;
 }
 

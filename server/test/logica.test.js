@@ -7,7 +7,7 @@ import { leerTabla, rolDesdeTexto, validarImportacion } from '../src/logic/impor
 import { quitarMetadatos, tieneExif, esJpeg } from '../src/logic/jpeg.js';
 import { cedulaValida, codigoReporte, ESTADOS, PRIORIDADES_INICIALES, siglaValida, usuarioValido, limpiarUsuario } from '../src/logic/constantes.js';
 import { plural, dispositivo } from '../src/logic/texto.js';
-import { rolesQuePuedeCrear, veUnidad } from '../src/logic/permisos.js';
+import { veUnidad, P, permisosEfectivos, permisosPorDefecto, CLAVES } from '../src/logic/permisos.js';
 
 const H = 3600e3;
 const op = { id: 5, rol: 'operador' };
@@ -48,8 +48,8 @@ describe('flujo de estados', () => {
   });
 
   it('solo jefe y gerencia asignan; el operador no', () => {
-    expect(motivoNoPuede('asignar', { estado: 'reportado' }, op)).toMatch(/rol/);
-    expect(motivoNoPuede('asignar', { estado: 'reportado' }, adm)).toMatch(/rol/);
+    expect(motivoNoPuede('asignar', { estado: 'reportado' }, op)).toMatch(/permiso/);
+    expect(motivoNoPuede('asignar', { estado: 'reportado' }, adm)).toMatch(/permiso/);
     expect(validarAccion('asignar', { estado: 'reportado' }, jefe, {})).toEqual({ error: 'Elija a quién se asigna.' });
     expect(validarAccion('asignar', { estado: 'reportado' }, jefe, { responsableId: 9 })).toEqual({ estado: 'asignado', responsableId: 9 });
   });
@@ -57,7 +57,7 @@ describe('flujo de estados', () => {
   it('verificar: administrador, recepción, jefe o gerencia; nunca el operador', () => {
     const t = { estado: 'terminado', responsableId: 5 };
     for (const u of [adm, rec, jefe, ger]) expect(motivoNoPuede('verificar', t, u)).toBeNull();
-    expect(motivoNoPuede('verificar', t, op)).toMatch(/rol/);
+    expect(motivoNoPuede('verificar', t, op)).toMatch(/permiso/);
     expect(motivoNoPuede('verificar', { estado: 'en_proceso' }, adm)).toMatch(/No se puede/);
   });
 
@@ -73,12 +73,13 @@ describe('flujo de estados', () => {
     expect(validarAccion('esperar', { estado: 'en_proceso', responsableId: 5 }, op, {}).error).toMatch(/motivo/);
     expect(validarAccion('reabrir', { estado: 'terminado' }, adm, { comentario: '  ' }).error).toMatch(/por qué/);
     expect(validarAccion('reabrir', { estado: 'terminado', responsableId: 5 }, adm, { comentario: 'Sigue goteando' })).toEqual({ estado: 'reabierto', responsableId: 5 });
-    expect(validarAccion('anular', { estado: 'reportado' }, jefe, {}).error).toMatch(/motivo/);
+    expect(validarAccion('anular', { estado: 'reportado' }, adm, {}).error).toMatch(/motivo/);
   });
 
-  it('anular: solo jefe, administrador o gerencia, y nunca algo ya cerrado', () => {
-    expect(motivoNoPuede('anular', { estado: 'reportado' }, rec)).toMatch(/rol/);
-    expect(motivoNoPuede('anular', { estado: 'reportado' }, op)).toMatch(/rol/);
+  it('anular: solo administrador o gerencia (tabla 9.3), y nunca algo ya cerrado', () => {
+    expect(motivoNoPuede('anular', { estado: 'reportado' }, jefe)).toMatch(/permiso/);
+    expect(motivoNoPuede('anular', { estado: 'reportado' }, rec)).toMatch(/permiso/);
+    expect(motivoNoPuede('anular', { estado: 'reportado' }, op)).toMatch(/permiso/);
     expect(motivoNoPuede('anular', { estado: 'verificado' }, ger)).toMatch(/No se puede/);
     expect(motivoNoPuede('anular', { estado: 'anulado' }, ger)).toMatch(/No se puede/);
   });
@@ -98,7 +99,7 @@ describe('flujo de estados', () => {
   });
 
   it('cambiar prioridad: jefe y gerencia, y debe ser distinta', () => {
-    expect(motivoNoPuede('prioridad', { estado: 'asignado' }, op)).toMatch(/rol/);
+    expect(motivoNoPuede('prioridad', { estado: 'asignado' }, op)).toMatch(/permiso/);
     expect(validarAccion('prioridad', { estado: 'asignado', prioridad: 'normal' }, jefe, { prioridad: 'normal' }).error).toMatch(/ya tiene/);
     expect(validarAccion('prioridad', { estado: 'asignado', prioridad: 'normal' }, jefe, { prioridad: 'urgente' }).estado).toBe('asignado');
   });
@@ -311,10 +312,20 @@ describe('constantes y permisos', () => {
     expect(cedulaValida('1.065.000.111')).toBe(true);
     expect(cedulaValida('12a45')).toBe(false);
   });
-  it('quién crea usuarios y quién ve cada unidad', () => {
-    expect(rolesQuePuedeCrear('admin')).toEqual([]);
-    expect(rolesQuePuedeCrear('jefe')).toEqual([]);
-    expect(rolesQuePuedeCrear('jefe', { jefeGestionaUsuarios: true })).toEqual(['operador', 'admin', 'recepcion']);
+  it('permisos por defecto (tabla 9.3), excepciones por usuario y quién ve cada unidad', () => {
+    expect(P.usuarios('gerencia')).toBe(false);
+    expect(P.usuarios({ rol: 'superadmin' })).toBe(true);
+    expect(P.editarActivos('jefe')).toBe(false);
+    expect(P.mantenimientoActivo('jefe')).toBe(true);
+    expect(P.crearActivos('admin')).toBe(true);
+    expect(P.plantillas('hseq')).toBe(true);
+    expect(P.plantillas('gerencia')).toBe(false);
+    expect(P.costos('contabilidad')).toBe(true);
+    expect(P.tablero('contratista')).toBe(false);
+    const ef = permisosEfectivos({ rol: 'operador', permisosRol: permisosPorDefecto('operador'), mas: ['activos.etiquetas'], menos: ['chequeo.hacer'] });
+    expect(ef).toContain('activos.etiquetas');
+    expect(ef).not.toContain('chequeo.hacer');
+    expect(permisosEfectivos({ rol: 'superadmin' })).toEqual(CLAVES);
     expect(veUnidad({ todas: true }, 9)).toBe(true);
     expect(veUnidad({ todas: false, unidades: [1] }, '1')).toBe(true);
     expect(veUnidad({ todas: false, unidades: [1] }, 2)).toBe(false);

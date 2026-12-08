@@ -112,7 +112,7 @@ describe('costos, repuestos y venta perdida', () => {
     expect((await c.pedir(J, 'POST', `/api/repuestos/${filtro.id}/movimientos`, { tipo: 'entrada', cantidad: 10, valorUnitario: 9000 })).json()).toMatchObject({ existencia: 15, valorUnitario: 9000 });
     expect((await c.pedir(J, 'POST', `/api/repuestos/${filtro.id}/movimientos`, { tipo: 'ajuste', cantidad: 14 })).json().existencia).toBe(14);
   });
-  it('tarifas solo para gerencia; el informe calcula la venta perdida y compara moteles', async () => {
+  it('tarifas solo para la administración; el informe calcula la venta perdida y compara moteles', async () => {
     expect((await c.pedir(J, 'GET', '/api/tarifas')).statusCode).toBe(403);
     expect((await c.pedir(G, 'PUT', '/api/tarifas', { unidades: [{ id: ald.id, tarifaHora: 10000 }], ubicaciones: [{ id: hab.id, tarifaHora: 30000 }] })).statusCode).toBe(200);
     expect((await c.pedir(G, 'GET', '/api/tarifas')).json().ubicaciones).toEqual([{ id: hab.id, tarifaHora: 30000 }]);
@@ -122,9 +122,13 @@ describe('costos, repuestos y venta perdida', () => {
     expect(i.fueraServicio.ventaPerdida).toBeLessThanOrEqual(61000);
     expect(i.comparativo.map((x) => x.unidad)).toEqual(['Motel Dos', 'Motel Uno']);
     expect(i.costos.porActivo).toEqual([]);
-    const ij = (await c.pedir(J, 'GET', '/api/informes')).json();
+    expect((await c.pedir(J, 'GET', '/api/informes')).json().fueraServicio.ventaPerdida).toBeGreaterThan(0); // el jefe la ve (9.3: V)
+    // HSEQ ve informes operativos pero no plata
+    const H = await c.crearUsuario(G, { usuario: 'hseq.m', nombre: 'HSEQ M', rol: 'hseq' });
+    const ij = (await c.pedir(H, 'GET', '/api/informes')).json();
     expect(ij.fueraServicio.ventaPerdida).toBeNull();
-    expect(ij.comparativo.every((x) => x.ventaPerdida === null)).toBe(true);
+    expect(ij.costos).toBeNull();
+    expect(ij.comparativo.every((x) => x.ventaPerdida === null && x.costo === null)).toBe(true);
   });
 });
 

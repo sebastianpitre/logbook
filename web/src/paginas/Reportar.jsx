@@ -75,7 +75,7 @@ export default function Reportar() {
   }, [ubicacionId, activoQr]);
   useEffect(() => { if (ubicacion?.clase !== 'habitacion') setFuera(false); }, [ubicacion]);
 
-  const elegirUnidad = unidades.length > 1 && (P.elegirUnidad(usuario.rol) || usuario.unidades?.length > 1 || usuario.todas);
+  const elegirUnidad = unidades.length > 1 && P.elegirUnidad(usuario);
   const faltan = [];
   if (!ubicacion) faltan.push('la ubicación');
   if (!fotos.length) faltan.push('una foto');
@@ -196,7 +196,7 @@ export default function Reportar() {
               </button>
             ))}
           </div>
-          {ubicacion?.clase === 'habitacion' && (
+          {ubicacion?.clase === 'habitacion' && P.fueraServicio(usuario) && (
             <label className="interruptor" style={{ marginTop: '.75rem' }}>
               <span><strong>¿Habitación fuera de servicio?</strong><span className="tenue peq" style={{ display: 'block' }}>Queda bloqueada hasta que se verifique el arreglo.</span></span>
               <input type="checkbox" checked={fuera} onChange={(e) => { setFuera(e.target.checked); if (e.target.checked) setPrio(PRIORIDAD_FUERA_DE_SERVICIO); }} />

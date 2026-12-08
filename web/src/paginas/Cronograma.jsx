@@ -1,6 +1,6 @@
 // Cronograma anual de mantenimientos por unidad: vista anual (Gantt por meses o semanas), lista por fechas y
 // calendario mensual; planes, cumplimiento, exportación a Excel y PDF (por unidad o consolidado).
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, qs } from '../api.js';
 import { useApp, useEvento } from '../estado.jsx';
@@ -12,7 +12,11 @@ import { NOMBRE_ESTADO_TAREA, semanaDelAnio } from '@logica/cronograma.js';
 import { formatoFecha, hoyBogota, MESES, DIAS, sumarDias } from '@logica/fechas.js';
 import { plural } from '@logica/texto.js';
 
-const VISTAS = [{ k: 'anual', t: 'Anual', i: 'gantt' }, { k: 'lista', t: 'Lista', i: 'lista' }, { k: 'calendario', t: 'Calendario', i: 'calendario' }, { k: 'planes', t: 'Planes', i: 'repetir' }];
+const VISTAS = [{ k: 'anual', t: 'Anual', i: 'gantt' }, { k: 'lista', t: 'Lista', i: 'lista' }, { k: 'calendario', t: 'Calendario', i: 'calendario' }, { k: 'planes', t: 'Planes', i: 'repetir' },
+  // 10.2.1 Preventivo ya no es un menú aparte: es una vista más del Cronograma
+  { k: 'preventivos', t: 'Repetitivos', i: 'herramienta', permiso: 'preventivo' }];
+const SIN_FILTROS = ['planes', 'preventivos'];
+const Preventivo = lazy(() => import('./Preventivo.jsx'));
 const mesCorto = (k) => MESES[k][0].toUpperCase() + MESES[k].slice(1, 3);
 
 export default function Cronograma() {
@@ -20,7 +24,7 @@ export default function Cronograma() {
   const avisar = useAvisos();
   const [p, setP] = useSearchParams();
   const hoy = hoyBogota();
-  const vista = VISTAS.find((v) => v.k === p.get('vista'))?.k || 'anual';
+  const vista = VISTAS.find((v) => v.k === p.get('vista') && (!v.permiso || puede(v.permiso)))?.k || 'anual';
   const anio = Number(p.get('anio')) || Number(hoy.slice(0, 4));
   const unidad = unidadSel || (unidadesActivas.length === 1 ? unidadesActivas[0].id : null);
   const [f, setF] = useState({ clase: '', responsable: '', estado: '', desde: '', hasta: '' });
@@ -79,14 +83,14 @@ export default function Cronograma() {
           <button aria-pressed="true" style={{ pointerEvents: 'none' }}>{anio}</button>
           <button onClick={() => cambiar({ anio: anio + 1 })} aria-label="Año siguiente"><Icon n="der" t={15} /></button>
         </div>
-        <button className="btn btn-icono" onClick={() => setDialogo('exportar')} title="Exportar" aria-label="Exportar a Excel o PDF"><Icon n="descargar" /></button>
-        {puede('planes') && <button className="btn btn-primario" onClick={() => setPlan({ unidadId: unidad })}><Icon n="mas" /><span className="solo-escritorio">Nuevo plan</span></button>}
+        {(puede('exportarCronograma') || puede('formatosPdf')) && <button className="btn btn-icono" onClick={() => setDialogo('exportar')} title="Exportar" aria-label="Exportar a Excel o PDF"><Icon n="descargar" /></button>}
+        {puede('crearPlanes') && <button className="btn btn-primario" onClick={() => setPlan({ unidadId: unidad })}><Icon n="mas" /><span className="solo-escritorio">Nuevo plan</span></button>}
       </Cabecera>
       <div className="contenido">
         <nav className="pestanas" aria-label="Vistas">
-          {VISTAS.map((v) => <a key={v.k} href={`?vista=${v.k}&anio=${anio}`} className={v.k === vista ? 'activo' : ''} onClick={(e) => { e.preventDefault(); cambiar({ vista: v.k === 'anual' ? '' : v.k }); }}><Icon n={v.i} t={15} /> {v.t}</a>)}
+          {VISTAS.filter((v) => !v.permiso || puede(v.permiso)).map((v) => <a key={v.k} href={`?vista=${v.k}&anio=${anio}`} className={v.k === vista ? 'activo' : ''} onClick={(e) => { e.preventDefault(); cambiar({ vista: v.k === 'anual' ? '' : v.k }); }}><Icon n={v.i} t={15} /> {v.t}</a>)}
         </nav>
-        {vista !== 'planes' && (
+        {!SIN_FILTROS.includes(vista) && (
           <div className="fila envolver">
             <select className="entrada" style={{ width: 'auto' }} value={f.clase} onChange={(e) => setF({ ...f, clase: e.target.value })} aria-label="Tipo de activo">
               <option value="">Todos los tipos de activo</option>{catalogo.clasesActivo.filter((c) => (d?.planes || []).some((x) => x.claseId === c.id) || String(c.id) === f.clase).map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}</select>
@@ -101,7 +105,7 @@ export default function Cronograma() {
         )}
         {!d ? <Cargando /> : (
           <>
-            {vista !== 'planes' && (
+            {!SIN_FILTROS.includes(vista) && (
               <div className="indicadores">
                 <Indicador etiqueta="Cumplimiento del año" valor={d.cumplimiento.pct == null ? '—' : `${String(d.cumplimiento.pct).replace('.', ',')} %`}
                   nota={d.cumplimiento.total ? `${d.cumplimiento.aTiempo} de ${d.cumplimiento.total} a tiempo` : 'Aún no hay tareas por vencer'} estado={d.cumplimiento.pct != null && d.cumplimiento.pct < 80 ? 'malo' : ''} />
@@ -110,10 +114,11 @@ export default function Cronograma() {
                 <Indicador etiqueta="Próximos 30 días" valor={d.tareas.filter((t) => ['programada', 'en_ejecucion'].includes(t.estadoVisible) && t.fecha <= sumarDias(hoy, 30)).length} />
               </div>
             )}
-            {vista === 'anual' && <VistaAnual d={d} anio={anio} semanas={semanas} setSemanas={setSemanas} tareasPlan={tareasPlan} hoy={hoy} onPlan={puede('planes') ? setPlan : null} />}
+            {vista === 'anual' && <VistaAnual d={d} anio={anio} semanas={semanas} setSemanas={setSemanas} tareasPlan={tareasPlan} hoy={hoy} onPlan={puede('editarPlanes') ? setPlan : null} />}
             {vista === 'lista' && <VistaLista tareas={d.tareas} hoy={hoy} />}
             {vista === 'calendario' && <VistaCalendario tareas={d.tareas} anio={anio} hoy={hoy} />}
-            {vista === 'planes' && <VistaPlanes d={d} anio={anio} tareasPlan={tareasPlan} onPlan={puede('planes') ? setPlan : null} onCopiar={() => setDialogo('copiar')} onGenerar={() => setDialogo('generar')} />}
+            {vista === 'preventivos' && <Suspense fallback={<Cargando />}><Preventivo embebido /></Suspense>}
+            {vista === 'planes' && <VistaPlanes d={d} anio={anio} tareasPlan={tareasPlan} onPlan={puede('editarPlanes') ? setPlan : null} onCopiar={() => setDialogo('copiar')} onGenerar={() => setDialogo('generar')} />}
           </>
         )}
       </div>
@@ -122,16 +127,20 @@ export default function Cronograma() {
         <Modal titulo="Exportar cronograma" descripcion={textoFiltros ? `Con los filtros: ${textoFiltros}` : `${unidadObj?.nombre} · ${anio}`} onCerrar={() => setDialogo(null)}
           pie={<button className="btn" onClick={() => setDialogo(null)}>Cerrar</button>}>
           <div className="pila-chica">
+            {puede('exportarCronograma') && <>
             <button className="btn btn-grande" onClick={() => excel(false)}><Icon n="tabla" />Excel de {unidadObj?.sigla} (cuadro anual y detalle)</button>
             <a className="btn btn-grande" href={urlPdf(false)} target="_blank" rel="noreferrer"><Icon n="imprimir" />PDF horizontal de {unidadObj?.sigla}, listo para firmar</a>
-            {unidadesActivas.length > 1 && <>
+            </>}
+            {puede('exportarCronograma') && unidadesActivas.length > 1 && <>
               <button className="btn" onClick={() => excel(true)}><Icon n="tabla" />Excel consolidado (todas las unidades)</button>
               <a className="btn" href={urlPdf(true)} target="_blank" rel="noreferrer"><Icon n="imprimir" />PDF consolidado (una página por motel)</a>
             </>}
-            <hr style={{ border: 0, borderTop: "1px solid var(--linea)", margin: ".5rem 0" }} />
+            {puede('formatosPdf') && <>
+            <hr style={{ border: 0, borderTop: '1px solid var(--linea)', margin: '.5rem 0' }} />
             <p className="peq tenue">Registros ejecutados de {unidadObj?.sigla} para entes de control, {f.desde || f.hasta ? 'en el rango del filtro' : `del año ${anio}`}{f.clase ? ', solo la clase filtrada' : ''}:</p>
             <a className="btn" href={`/api/formatos/pdf?${qs({ unidad, clase: f.clase, desde: f.desde || `${anio}-01-01`, hasta: f.hasta || `${anio}-12-31` })}`} target="_blank" rel="noreferrer"><Icon n="documento" />Registros consolidados del periodo</a>
             <a className="btn" href={`/api/formatos/pdf?${qs({ unidad, clase: f.clase, desde: f.desde || `${anio}-01-01`, hasta: f.hasta || `${anio}-12-31`, tipo: 'activos' })}`} target="_blank" rel="noreferrer"><Icon n="documento" />Un registro por activo, del periodo</a>
+            </>}
           </div>
         </Modal>
       )}

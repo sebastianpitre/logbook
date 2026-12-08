@@ -4,26 +4,32 @@ import { useApp, cuentasDelDispositivo } from './estado.jsx';
 import { api } from './api.js';
 import Icon from './ui/Icon.jsx';
 import { Modal, useAvisos } from './ui/componentes.jsx';
+import { AvisoActualizarApp } from './ui/apk.jsx';
 import { enviarCola, iniciarEnvioAutomatico, listarCola, quitarDeCola } from './ui/cola.js';
 
-// Menú por rol. `permiso` usa las reglas de @logica/permisos.js
+// Menú según los permisos del usuario (@logica/permisos.js). Solo se ve lo que cada quien puede hacer (9.4.7).
 const ENLACES = [
-  { a: '/', n: 'tablero', t: 'Tablero', fin: true },
+  { a: '/', n: 'tablero', t: 'Tablero', fin: true, permiso: 'tablero' },
   { a: '/mis-tareas', n: 'tareas', t: 'Mis tareas', permiso: 'misTareas' },
-  { a: '/reportar', n: 'camara', t: 'Reportar daño' },
-  { a: '/fuera-de-servicio', n: 'bloqueo', t: 'Fuera de servicio' },
+  { a: '/reportar', n: 'camara', t: 'Reportar daño', permiso: 'reportar' },
+  { a: '/fuera-de-servicio', n: 'bloqueo', t: 'Fuera de servicio', permiso: 'tablero' },
   { a: '/informes', n: 'informes', t: 'Informes', permiso: 'informes' },
-  { a: '/chequeo', n: 'lista', t: 'Lista de chequeo', permiso: 'chequeo' },
+  { a: '/chequeo', n: 'lista', t: 'Lista de chequeo', permiso: (p) => p('chequeo') || p('resultadosChequeo') },
   { a: '/cronograma', n: 'gantt', t: 'Cronograma', permiso: 'cronograma' },
-  { a: '/preventivo', n: 'repetir', t: 'Preventivo', permiso: 'preventivo' },
   { a: '/activos', n: 'activo', t: 'Activos', permiso: 'activos' },
+  { a: '/proveedores', n: 'personas', t: 'Proveedores', permiso: (p) => p('verProveedores') || p('proveedores') },
+  { a: '/repuestos', n: 'caja', t: 'Repuestos', permiso: (p) => p('verRepuestos') || p('repuestos') },
+  { a: '/formatos', n: 'documento', t: 'Formatos', permiso: 'plantillas' },
   { a: '/qr', n: 'qr', t: 'Códigos QR', permiso: 'qr' },
   { a: '/notificaciones', n: 'campana', t: 'Avisos' },
   { sep: true },
-  { a: '/configuracion', n: 'ajustes', t: 'Configuración' },
+  // Configuración: la administración del sistema, o quien tenga algún catálogo delegado
+  { a: '/configuracion', n: 'ajustes', t: 'Configuración', permiso: (p) => p('sistema') || p('ubicaciones') || p('editarChequeo') || p('clasesActivo') || p('tarifas') },
   { a: '/auditoria', n: 'escudo', t: 'Auditoría', permiso: 'auditoria' },
+  { a: '/cuenta', n: 'persona', t: 'Mi cuenta' },
   { a: '/ayuda', n: 'ayuda', t: 'Ayuda' },
 ];
+const permitido = (e, puede) => e.sep || !e.permiso || (typeof e.permiso === 'function' ? e.permiso(puede) : puede(e.permiso));
 
 export function Logo({ t = 36 }) {
   return <img src="/logbook.svg" width={t} height={t} alt="" />;
@@ -44,7 +50,7 @@ function Menu({ alNavegar }) {
         <span><strong>Logbook</strong><small>Mantenimiento · Ocloudev</small></span>
       </NavLink>
       <nav className="nav" aria-label="Menú principal">
-        {ENLACES.filter((e) => e.sep || !e.permiso || puede(e.permiso)).map((e, i) => (e.sep ? <div key={i} className="nav-sep" /> : (
+        {ENLACES.filter((e) => permitido(e, puede)).map((e, i) => (e.sep ? <div key={i} className="nav-sep" /> : (
           <NavLink key={e.a} to={e.a} end={e.fin} onClick={alNavegar} className={({ isActive }) => (isActive ? 'activo' : '')}>
             <Icon n={e.n} />{e.t}
             {e.a === '/notificaciones' && noLeidas > 0 && <span className="cuenta">{noLeidas}</span>}
@@ -74,20 +80,23 @@ export default function Marco() {
   const [cajon, setCajon] = useState(false);
   const loc = useLocation();
   useEffect(() => { setCajon(false); window.scrollTo?.(0, 0); }, [loc.pathname]);
-  const segundo = puede('misTareas') ? { a: '/mis-tareas', n: 'tareas', t: 'Mis tareas' } : { a: '/fuera-de-servicio', n: 'bloqueo', t: 'F. de servicio' };
+  const segundo = puede('misTareas') ? { a: '/mis-tareas', n: 'tareas', t: 'Mis tareas' } : puede('tablero') ? { a: '/fuera-de-servicio', n: 'bloqueo', t: 'F. de servicio' } : { a: '/ayuda', n: 'ayuda', t: 'Ayuda' };
 
   return (
     <div className="marco">
       <aside className="barra"><Menu /></aside>
       <main className="principal">
         {!enLinea && <div className="sin-senal" role="status"><Icon n="sinsenal" t={16} />Sin señal: lo que reporte se guarda en el celular</div>}
+        <AvisoActualizarApp />
         <ColaSinSenal />
         <Outlet context={{ abrirMenu: () => setCajon(true) }} />
       </main>
       <nav className="abajo" aria-label="Navegación">
-        <NavLink to="/" end className={({ isActive }) => (isActive ? 'activo' : '')}><Icon n="tablero" t={22} />Tablero</NavLink>
+        {puede('tablero') ? <NavLink to="/" end className={({ isActive }) => (isActive ? 'activo' : '')}><Icon n="tablero" t={22} />Tablero</NavLink>
+          : <NavLink to="/ayuda" className={({ isActive }) => (isActive ? 'activo' : '')}><Icon n="ayuda" t={22} />Ayuda</NavLink>}
         <NavLink to={segundo.a} className={({ isActive }) => (isActive ? 'activo' : '')}><Icon n={segundo.n} t={22} />{segundo.t}</NavLink>
-        <NavLink to="/reportar" className="reportar" aria-label="Reportar daño"><span className="circulo"><Icon n="camara" t={28} /></span><span className="texto">Reportar daño</span></NavLink>
+        {puede('reportar') ? <NavLink to="/reportar" className="reportar" aria-label="Reportar daño"><span className="circulo"><Icon n="camara" t={28} /></span><span className="texto">Reportar daño</span></NavLink>
+          : <NavLink to="/cuenta" className={({ isActive }) => (isActive ? 'activo' : '')}><Icon n="persona" t={22} />Mi cuenta</NavLink>}
         <NavLink to="/notificaciones" className={({ isActive }) => (isActive ? 'activo' : '')}>
           <Icon n="campana" t={22} />Avisos{noLeidas > 0 && <span className="burbuja">{noLeidas > 99 ? '99+' : noLeidas}</span>}
         </NavLink>

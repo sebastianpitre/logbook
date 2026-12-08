@@ -1,12 +1,12 @@
 // Estructura de la empresa: unidades, habitaciones y áreas, categorías, prioridades, ajustes, usuarios e importación.
 // Nada se borra: se desactiva para conservar el historial.
 import { tx } from './db.js';
-import { invalido, noEncontrado, prohibido, exigirRol, exigirUnidad, hashClave, claveInicial } from './auth.js';
+import { invalido, noEncontrado, prohibido, exigirSuper, exigirUnidad, hashClave, claveInicial } from './auth.js';
 import { auditar } from './auditoria.js';
-import { leerAjustes } from './comun.js';
-import { AREAS_INICIALES, ICONOS_CATEGORIA, ROLES, siglaValida, cedulaValida, limpiarCedula, limpiarUsuario, usuarioValido, MOTIVOS_ESPERA, TIPOS_HABITACION, TIPOS_EQUIPO } from './logic/constantes.js';
+import { leerAjustes, PERMISO_SQL, UNIDAD_SQL, TODAS_SQL } from './comun.js';
+import { AREAS_INICIALES, ICONOS_CATEGORIA, siglaValida, MOTIVOS_ESPERA, TIPOS_HABITACION, TIPOS_EQUIPO } from './logic/constantes.js';
 import { leerTabla, validarImportacion, normalizar } from './logic/importar.js';
-import { rolesQuePuedeCrear, P } from './logic/permisos.js';
+import { P } from './logic/permisos.js';
 
 const ORDEN_NATURAL = `nullif(substring(nombre from '^[0-9]+'), '')::numeric nulls last, lower(nombre)`;
 
@@ -29,17 +29,6 @@ export async function leerUbicaciones(db, u, { soloActivas = false, unidadId = n
 }
 
 const errorUnico = (e, mensaje) => { if (e.code === '23505') throw invalido(typeof mensaje === 'function' ? mensaje(e.constraint) : mensaje); throw e; };
-const mensajeUsuarioRepetido = (usuario) => (restriccion) => (restriccion === 'usuarios_cedula_key' ? 'Ya existe un usuario con esa cédula.' : `Ya existe el usuario «${usuario}».`);
-
-function validarAccesoUsuario(rol, todas, unidades) {
-  if (rol === 'gerencia') return { todas: true, unidades: [] };
-  if (todas && rol !== 'jefe') throw invalido('Solo gerencia y el jefe de mantenimiento pueden ver todas las unidades.');
-  if (todas) return { todas: true, unidades: [] };
-  if (!unidades.length) throw invalido('Asigne al menos una unidad.');
-  if (rol === 'recepcion' && unidades.length !== 1) throw invalido('Recepción tiene una sola unidad.');
-  return { todas: false, unidades };
-}
-
 export function rutasCatalogo(app, { db, eventos, alfil = null }) {
   const avisarCambio = () => eventos.emitir({ tipo: 'catalogo' });
 
@@ -67,7 +56,7 @@ export function rutasCatalogo(app, { db, eventos, alfil = null }) {
     nombre: { type: 'string', minLength: 2, maxLength: 80 }, sigla: { type: 'string', minLength: 2, maxLength: 5 }, activa: { type: 'boolean' } } };
 
   app.post('/api/unidades', { schema: { body: { ...esquemaUnidad, required: ['nombre', 'sigla'] } } }, async (req) => {
-    exigirRol(req, 'gerencia');
+    exigirSuper(req);
     const sigla = req.body.sigla.trim().toUpperCase();
     if (!siglaValida(sigla)) throw invalido('La sigla debe tener de 2 a 5 letras o números, sin espacios (ej. ALD).');
     const unidad = await tx(db, async (c) => {
@@ -81,7 +70,7 @@ export function rutasCatalogo(app, { db, eventos, alfil = null }) {
   });
 
   app.put('/api/unidades/:id', { schema: { body: esquemaUnidad } }, async (req) => {
-    exigirRol(req, 'gerencia');
+    exigirSuper(req);
     const b = req.body;
     const sigla = b.sigla != null ? b.sigla.trim().toUpperCase() : null;
     if (sigla && !siglaValida(sigla)) throw invalido('La sigla debe tener de 2 a 5 letras o números, sin espacios.');
@@ -105,7 +94,7 @@ export function rutasCatalogo(app, { db, eventos, alfil = null }) {
     tipo: { type: ['string', 'null'], maxLength: 40 }, activa: { type: 'boolean' }, orden: { type: 'integer' } } };
 
   app.post('/api/ubicaciones', { schema: { body: { ...esquemaUbicacion, required: ['unidadId', 'clase', 'nombre'] } } }, async (req) => {
-    if (!P.ubicaciones(req.usuario.rol)) throw prohibido();
+    if (!P.ubicaciones(req.usuario)) throw prohibido();
     exigirUnidad(req, req.body.unidadId);
     const b = req.body;
     const { rows } = await db.query('insert into ubicaciones (unidad_id, clase, nombre, tipo) values ($1, $2, $3, $4) returning *',
@@ -120,7 +109,7 @@ export function rutasCatalogo(app, { db, eventos, alfil = null }) {
   app.post('/api/ubicaciones/lote', { schema: { body: { type: 'object', required: ['unidadId', 'clase', 'nombres'], additionalProperties: false, properties: {
     unidadId: { type: 'integer' }, clase: { enum: ['habitacion', 'area'] }, tipo: { type: ['string', 'null'], maxLength: 40 },
     nombres: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'string', minLength: 1, maxLength: 60 } } } } } }, async (req) => {
-    if (!P.ubicaciones(req.usuario.rol)) throw prohibido();
+    if (!P.ubicaciones(req.usuario)) throw prohibido();
     exigirUnidad(req, req.body.unidadId);
     const { unidadId, clase, tipo } = req.body;
     let creadas = 0;
@@ -137,7 +126,7 @@ export function rutasCatalogo(app, { db, eventos, alfil = null }) {
   });
 
   app.put('/api/ubicaciones/:id', { schema: { body: esquemaUbicacion } }, async (req) => {
-    if (!P.ubicaciones(req.usuario.rol)) throw prohibido();
+    if (!P.ubicaciones(req.usuario)) throw prohibido();
     const { rows: [ub] } = await db.query('select * from ubicaciones where id = $1', [req.params.id]);
     if (!ub) throw noEncontrado();
     exigirUnidad(req, ub.unidad_id);
@@ -155,7 +144,7 @@ export function rutasCatalogo(app, { db, eventos, alfil = null }) {
   const esquemaCategoria = { type: 'object', additionalProperties: false, properties: {
     nombre: { type: 'string', minLength: 2, maxLength: 50 }, icono: { enum: ICONOS_CATEGORIA }, activa: { type: 'boolean' }, orden: { type: 'integer' } } };
   app.post('/api/categorias', { schema: { body: { ...esquemaCategoria, required: ['nombre'] } } }, async (req) => {
-    exigirRol(req, 'gerencia');
+    exigirSuper(req);
     const { rows } = await db.query('insert into categorias (nombre, icono, orden) values ($1, $2, (select coalesce(max(orden), 0) + 1 from categorias)) returning *',
       [req.body.nombre.trim(), req.body.icono || 'mas']).catch((e) => errorUnico(e, 'Ya existe una categoría con ese nombre.'));
     await auditar(db, req, 'categoria_creada', { id: rows[0].id, nombre: rows[0].nombre });
@@ -163,7 +152,7 @@ export function rutasCatalogo(app, { db, eventos, alfil = null }) {
     return mapCategoria(rows[0]);
   });
   app.put('/api/categorias/:id', { schema: { body: esquemaCategoria } }, async (req) => {
-    exigirRol(req, 'gerencia');
+    exigirSuper(req);
     const b = req.body;
     const { rows } = await db.query('update categorias set nombre = coalesce($2, nombre), icono = coalesce($3, icono), activa = coalesce($4, activa), orden = coalesce($5, orden) where id = $1 returning *',
       [req.params.id, b.nombre?.trim() ?? null, b.icono ?? null, b.activa ?? null, b.orden ?? null]).catch((e) => errorUnico(e, 'Ya existe una categoría con ese nombre.'));
@@ -177,7 +166,7 @@ export function rutasCatalogo(app, { db, eventos, alfil = null }) {
   app.put('/api/prioridades/:codigo', { schema: { body: { type: 'object', additionalProperties: false, properties: {
     horasObjetivo: { type: 'number', minimum: 0.5, maximum: 8760 }, nombre: { type: 'string', minLength: 2, maxLength: 30 },
     color: { type: 'string', pattern: '^#[0-9A-Fa-f]{6}$' } } } } }, async (req) => {
-    exigirRol(req, 'gerencia');
+    exigirSuper(req);
     const b = req.body;
     const { rows } = await db.query('update prioridades set horas_objetivo = coalesce($2, horas_objetivo), nombre = coalesce($3, nombre), color = coalesce($4, color) where codigo = $1 returning *',
       [req.params.codigo, b.horasObjetivo ?? null, b.nombre ?? null, b.color ?? null]);
@@ -189,8 +178,8 @@ export function rutasCatalogo(app, { db, eventos, alfil = null }) {
 
   // ---------- Ajustes generales
   app.put('/api/ajustes', { schema: { body: { type: 'object', additionalProperties: false, properties: {
-    horasVerificacionAuto: { type: 'number', minimum: 1, maximum: 720 }, jefeGestionaUsuarios: { type: 'boolean' }, chequeoCadaDias: { type: 'integer', minimum: 0, maximum: 365 } } } } }, async (req) => {
-    exigirRol(req, 'gerencia');
+    horasVerificacionAuto: { type: 'number', minimum: 1, maximum: 720 }, chequeoCadaDias: { type: 'integer', minimum: 0, maximum: 365 } } } } }, async (req) => {
+    exigirSuper(req);
     const actual = await leerAjustes(db);
     const nuevo = { ...actual, ...req.body };
     await db.query(`insert into ajustes (clave, valor) values ('general', $1) on conflict (clave) do update set valor = excluded.valor`, [JSON.stringify(nuevo)]);
@@ -199,41 +188,16 @@ export function rutasCatalogo(app, { db, eventos, alfil = null }) {
     return nuevo;
   });
 
-  // ---------- Usuarios: solo gerencia (y el jefe de mantenimiento, si gerencia lo habilita). Sin auto-registro.
-  const leerUsuarios = async (where = 'true', valores = []) => {
-    const { rows } = await db.query(
-      `select u.id, u.usuario, u.cedula, u.nombre, u.cargo, u.rol, u.activo, u.compartido, u.debe_cambiar_clave, u.todas_unidades, u.ultimo_ingreso, u.creado,
-              u.nombres_frecuentes, case when u.bloqueado_hasta > now() then u.bloqueado_hasta end as bloqueado_hasta,
-              coalesce(array_agg(x.unidad_id order by x.unidad_id) filter (where x.unidad_id is not null), '{}') as unidades
-         from usuarios u left join usuario_unidades x on x.usuario_id = u.id
-        where ${where} group by u.id order by u.activo desc, u.nombre`, valores);
-    return rows.map((r) => ({ id: r.id, usuario: r.usuario, cedula: r.cedula, nombre: r.nombre, cargo: r.cargo, rol: r.rol, activo: r.activo, compartido: r.compartido,
-      debeCambiar: r.debe_cambiar_clave, todas: r.rol === 'gerencia' || r.todas_unidades, unidades: r.unidades, ultimoIngreso: r.ultimo_ingreso, creado: r.creado,
-      nombresFrecuentes: r.nombres_frecuentes || [], bloqueadoHasta: r.bloqueado_hasta }));
-  };
-
-  /** Roles que este usuario administra (vacío: no administra usuarios). */
-  const administra = async (yo) => rolesQuePuedeCrear(yo.rol, await leerAjustes(db));
-  /** ¿Puede `yo` editar al usuario `otro`? El jefe solo los roles que crea y dentro de sus unidades. */
-  const puedeEditar = (yo, roles, otro) => roles.includes(otro.rol) && (yo.rol === 'gerencia' || yo.todas || (!otro.todas && otro.unidades.every((x) => yo.unidades.includes(x))));
-
-  app.get('/api/usuarios', async (req) => {
-    const yo = req.usuario;
-    const roles = await administra(yo);
-    if (!roles.length) throw prohibido();
-    const todos = await leerUsuarios();
-    return yo.rol === 'gerencia' ? todos : todos.filter((x) => x.id === yo.id || puedeEditar(yo, roles, x));
-  });
-
   // Personas a las que se les puede asignar trabajo en una unidad (operadores y jefes)
   app.get('/api/responsables', async (req) => {
     const unidadId = req.query.unidad ? Number(req.query.unidad) : null;
     if (unidadId) exigirUnidad(req, unidadId);
     const { rows } = await db.query(
-      `select u.id, u.nombre, u.rol from usuarios u where u.activo and u.rol in ('operador','jefe')
-         and ($1::int is null or u.todas_unidades or exists (select 1 from usuario_unidades x where x.usuario_id = u.id and x.unidad_id = $1))
-         and ($2::boolean or u.todas_unidades or exists (select 1 from usuario_unidades x where x.usuario_id = u.id and x.unidad_id = any($3)))
-       order by u.rol desc, u.nombre`, [unidadId, req.usuario.todas, req.usuario.unidades]);
+      `select u.id, u.nombre, u.rol, coalesce(r.nombre, u.rol) as nombre_rol from usuarios u left join roles r on r.codigo = u.rol
+        where u.activo and ${PERMISO_SQL(req.query.para === 'cronograma' ? 'cronograma.ejecutar' : 'pendientes.trabajar')} and u.rol <> 'contratista'
+         and ($1::int is null or ${UNIDAD_SQL(1)})
+         and ($2::boolean or ${TODAS_SQL()} or exists (select 1 from usuario_unidades x where x.usuario_id = u.id and x.unidad_id = any($3)))
+       order by r.orden nulls last, u.nombre`, [unidadId, req.usuario.todas, req.usuario.unidades]);
     // 7.6 Con Alfil conectado: quién está de turno hoy va primero
     const turnos = alfil ? await alfil.turnos() : null;
     if (!turnos) return rows;
@@ -243,115 +207,12 @@ export function rutasCatalogo(app, { db, eventos, alfil = null }) {
     return ordenarPorTurno(rows.map((r) => ({ ...r, enTurno: cruce.has(r.id), turno: textoTurno(cruce.get(r.id)) })));
   });
 
-  const esquemaUsuario = { type: 'object', additionalProperties: false, properties: {
-    usuario: { type: 'string', minLength: 3, maxLength: 40 }, cedula: { type: ['string', 'null'], maxLength: 20 },
-    nombre: { type: 'string', minLength: 3, maxLength: 80 }, cargo: { type: ['string', 'null'], maxLength: 80 }, rol: { enum: ROLES },
-    unidades: { type: 'array', items: { type: 'integer' }, maxItems: 50 }, todas: { type: 'boolean' }, compartido: { type: 'boolean' }, activo: { type: 'boolean' },
-    nombresFrecuentes: { type: 'array', maxItems: 30, items: { type: 'string', maxLength: 80 } } } };
-
-  /** Revisa usuario y cédula. La cédula es opcional y solo para cuentas personales. */
-  function datosIdentidad(b, compartido) {
-    const out = {};
-    if (b.usuario != null) {
-      out.usuario = limpiarUsuario(b.usuario);
-      if (!usuarioValido(out.usuario)) throw invalido('El usuario debe tener de 3 a 40 letras minúsculas, números, punto, guion o guion bajo, sin espacios (ej. recepcion.aladdin).');
-    }
-    if (b.cedula !== undefined) {
-      const c = limpiarCedula(b.cedula);
-      if (c && compartido) throw invalido('Una cuenta compartida no lleva cédula.');
-      if (c && !cedulaValida(c)) throw invalido('La cédula debe tener solo números (5 a 12 dígitos).');
-      out.cedula = c || null;
-    } else if (compartido) out.cedula = null;
-    return out;
-  }
-  const limpiarNombres = (l) => [...new Set((l || []).map((x) => String(x).trim().replace(/\s+/g, ' ')).filter((x) => x.length >= 2))].slice(0, 30);
-
-  app.post('/api/usuarios', { schema: { body: { ...esquemaUsuario, required: ['usuario', 'nombre', 'rol'] } } }, async (req) => {
-    const yo = req.usuario;
-    const b = req.body;
-    const roles = await administra(yo);
-    if (!roles.includes(b.rol)) throw prohibido('Su rol no puede crear usuarios de ese tipo.');
-    const id0 = datosIdentidad(b, !!b.compartido);
-    const acceso = validarAccesoUsuario(b.rol, !!b.todas, [...new Set(b.unidades || [])]);
-    if (yo.rol !== 'gerencia' && !yo.todas && (acceso.todas || !acceso.unidades.every((x) => yo.unidades.includes(x)))) throw prohibido('Solo puede crear usuarios de sus unidades.');
-    const clave = claveInicial();
-    const id = await tx(db, async (c) => {
-      const { rows } = await c.query(`insert into usuarios (usuario, cedula, nombre, cargo, rol, clave_hash, compartido, todas_unidades, debe_cambiar_clave, nombres_frecuentes)
-        values ($1, $2, $3, $4, $5, $6, $7, $8, true, $9) returning id`,
-      [id0.usuario, id0.cedula ?? null, b.nombre.trim(), b.cargo?.trim() || null, b.rol, await hashClave(clave), !!b.compartido, acceso.todas, b.compartido ? limpiarNombres(b.nombresFrecuentes) : []])
-        .catch((e) => errorUnico(e, mensajeUsuarioRepetido(id0.usuario)));
-      for (const un of acceso.unidades) await c.query('insert into usuario_unidades (usuario_id, unidad_id) values ($1, $2)', [rows[0].id, un]);
-      return rows[0].id;
-    });
-    await auditar(db, req, 'usuario_creado', { id, usuario: id0.usuario, nombre: b.nombre, rol: b.rol, compartido: !!b.compartido, unidades: acceso.unidades, todas: acceso.todas });
-    return { id, usuario: id0.usuario, clave };
-  });
-
-  app.put('/api/usuarios/:id', { schema: { body: esquemaUsuario } }, async (req) => {
-    const yo = req.usuario;
-    const [actual] = await leerUsuarios('u.id = $1', [Number(req.params.id)]);
-    if (!actual) throw noEncontrado();
-    const b = req.body;
-    const roles = await administra(yo);
-    if (!puedeEditar(yo, roles, actual)) throw prohibido('No puede editar este usuario.');
-    if (b.rol && !roles.includes(b.rol)) throw prohibido('Su rol no puede asignar ese tipo de usuario.');
-    if (actual.id === yo.id && ((b.rol && b.rol !== actual.rol) || b.activo === false)) throw invalido('No puede cambiar su propio rol ni desactivarse.');
-    const rol = b.rol ?? actual.rol;
-    const compartido = b.compartido ?? actual.compartido;
-    const acceso = validarAccesoUsuario(rol, b.todas ?? actual.todas, [...new Set(b.unidades ?? actual.unidades)]);
-    if (yo.rol !== 'gerencia' && !yo.todas && (acceso.todas || !acceso.unidades.every((x) => yo.unidades.includes(x)))) throw prohibido('Solo puede asignar sus unidades.');
-    const id0 = datosIdentidad(b, compartido);
-    await tx(db, async (c) => {
-      if (actual.rol === 'gerencia' && (rol !== 'gerencia' || b.activo === false)) {
-        const { rows: [g] } = await c.query(`select count(*)::int as n from usuarios where rol = 'gerencia' and activo and id <> $1`, [actual.id]);
-        if (!g.n) throw invalido('Debe quedar al menos un usuario de gerencia activo.');
-      }
-      await c.query(`update usuarios set nombre = coalesce($2, nombre), rol = $3, activo = coalesce($4, activo), compartido = $5,
-        todas_unidades = $6, usuario = coalesce($7, usuario), cedula = case when $8::boolean then $9 else cedula end,
-        cargo = case when $10::boolean then $11 else cargo end, nombres_frecuentes = case when $12::boolean then $13 else nombres_frecuentes end where id = $1`,
-      [actual.id, b.nombre?.trim() ?? null, rol, b.activo ?? null, compartido, acceso.todas, id0.usuario ?? null,
-        'cedula' in id0, id0.cedula ?? null, b.cargo !== undefined, b.cargo?.trim() || null,
-        b.nombresFrecuentes !== undefined || !compartido, compartido ? limpiarNombres(b.nombresFrecuentes ?? actual.nombresFrecuentes) : []])
-        .catch((e) => errorUnico(e, mensajeUsuarioRepetido(id0.usuario)));
-      await c.query('delete from usuario_unidades where usuario_id = $1', [actual.id]);
-      for (const un of acceso.unidades) await c.query('insert into usuario_unidades (usuario_id, unidad_id) values ($1, $2)', [actual.id, un]);
-      if (b.activo === false) {
-        await c.query('delete from sesiones where usuario_id = $1', [actual.id]);
-        await c.query('delete from suscripciones_push where usuario_id = $1', [actual.id]);
-      }
-    });
-    await auditar(db, req, 'usuario_editado', { id: actual.id, usuario: actual.usuario, nombre: actual.nombre, cambios: b });
-    const [u] = await leerUsuarios('u.id = $1', [actual.id]);
-    return u;
-  });
-
-  // Restablecer contraseña: nueva clave inicial (se cambia al primer ingreso); también quita el bloqueo por intentos
-  app.post('/api/usuarios/:id/clave', async (req) => {
-    const yo = req.usuario;
-    const [actual] = await leerUsuarios('u.id = $1', [Number(req.params.id)]);
-    if (!actual) throw noEncontrado();
-    if (!puedeEditar(yo, await administra(yo), actual)) throw prohibido();
-    const clave = claveInicial();
-    await db.query('update usuarios set clave_hash = $2, debe_cambiar_clave = true, intentos_fallidos = 0, bloqueado_hasta = null where id = $1', [actual.id, await hashClave(clave)]);
-    await db.query('delete from sesiones where usuario_id = $1', [actual.id]);
-    await auditar(db, req, 'clave_restablecida', { id: actual.id, usuario: actual.usuario, nombre: actual.nombre });
-    return { usuario: actual.usuario, clave };
-  });
-
-  app.post('/api/usuarios/:id/desbloquear', async (req) => {
-    const yo = req.usuario;
-    const [actual] = await leerUsuarios('u.id = $1', [Number(req.params.id)]);
-    if (!actual) throw noEncontrado();
-    if (!puedeEditar(yo, await administra(yo), actual)) throw prohibido();
-    await db.query('update usuarios set intentos_fallidos = 0, bloqueado_hasta = null where id = $1', [actual.id]);
-    await auditar(db, req, 'usuario_desbloqueado', { id: actual.id, usuario: actual.usuario, nombre: actual.nombre });
-    return { ok: true };
-  });
-
   // ---------- Proveedores y técnicos externos (directorio)
   const mapProveedor = (r) => ({ id: r.id, nombre: r.nombre, especialidad: r.especialidad, contacto: r.contacto, telefono: r.telefono, correo: r.correo,
     documento: r.documento, certificacion: r.certificacion, certificacionVence: r.certificacion_vence, notas: r.notas, activo: r.activo });
-  app.get('/api/proveedores', async () => {
+  app.get('/api/proveedores', async (req) => {
+    // Lo ven quienes los consultan, los editan o los eligen (al poner en espera o en un plan del cronograma)
+    if (!P.verProveedores(req.usuario) && !P.proveedores(req.usuario) && !P.planes(req.usuario) && !P.misTareas(req.usuario) && !P.reportar(req.usuario)) throw prohibido();
     const { rows } = await db.query('select * from proveedores order by activo desc, lower(nombre)');
     return rows.map(mapProveedor);
   });
@@ -366,14 +227,14 @@ export function rutasCatalogo(app, { db, eventos, alfil = null }) {
     return [t(b.nombre), t(b.especialidad), t(b.contacto), t(b.telefono), t(b.correo), t(b.documento), t(b.certificacion), b.certificacionVence || null, t(b.notas)];
   };
   app.post('/api/proveedores', { schema: { body: { ...esquemaProveedor, required: ['nombre'] } } }, async (req) => {
-    if (!P.proveedores(req.usuario.rol)) throw prohibido();
+    if (!P.proveedores(req.usuario)) throw prohibido();
     const { rows } = await db.query(`insert into proveedores (nombre, especialidad, contacto, telefono, correo, documento, certificacion, certificacion_vence, notas)
       values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning *`, valoresProveedor(req.body)).catch((e) => errorUnico(e, 'Ya existe un proveedor con ese nombre.'));
     await auditar(db, req, 'proveedor_creado', { id: rows[0].id, nombre: rows[0].nombre });
     return mapProveedor(rows[0]);
   });
   app.put('/api/proveedores/:id', { schema: { body: { ...esquemaProveedor, required: ['nombre'] } } }, async (req) => {
-    if (!P.proveedores(req.usuario.rol)) throw prohibido();
+    if (!P.proveedores(req.usuario)) throw prohibido();
     const { rows } = await db.query(`update proveedores set nombre = $2, especialidad = $3, contacto = $4, telefono = $5, correo = $6, documento = $7, certificacion = $8,
       certificacion_vence = $9, notas = $10, activo = coalesce($11, activo) where id = $1 returning *`, [Number(req.params.id) || 0, ...valoresProveedor(req.body), req.body.activo ?? null])
       .catch((e) => errorUnico(e, 'Ya existe un proveedor con ese nombre.'));
@@ -387,7 +248,7 @@ export function rutasCatalogo(app, { db, eventos, alfil = null }) {
     hojas: { type: 'object', additionalProperties: false, properties: {
       habitaciones: { type: 'array', maxItems: 5000 }, areas: { type: 'array', maxItems: 5000 }, usuarios: { type: 'array', maxItems: 2000 } } },
     confirmar: { type: 'boolean' } } } } }, async (req) => {
-    exigirRol(req, 'gerencia');
+    exigirSuper(req);
     const hojas = req.body.hojas || {};
     const leidas = {}, avisos = [];
     for (const tipo of ['habitaciones', 'areas', 'usuarios']) {
@@ -430,7 +291,7 @@ export function rutasCatalogo(app, { db, eventos, alfil = null }) {
       for (const x of nuevas.usuarios) {
         const clave = claveInicial();
         const { rows } = await c.query(`insert into usuarios (usuario, cedula, nombre, cargo, rol, clave_hash, compartido, todas_unidades) values ($1, $2, $3, $4, $5, $6, $7, $8) returning id`,
-          [x.usuario, x.compartido ? null : x.cedula, x.nombre, x.cargo || null, x.rol, await hashClave(clave), x.compartido, x.todas && x.rol !== 'gerencia']);
+          [x.usuario, x.compartido ? null : x.cedula, x.nombre, x.cargo || null, x.rol, await hashClave(clave), x.compartido, x.todas]);
         for (const un of x.unidades) await c.query('insert into usuario_unidades (usuario_id, unidad_id) values ($1, $2)', [rows[0].id, un]);
         claves.push({ usuario: x.usuario, nombre: x.nombre, rol: x.rol, clave });
       }

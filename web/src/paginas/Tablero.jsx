@@ -27,8 +27,8 @@ const CAMPOS = ['estado', 'prioridad', 'categoria', 'ubicacion', 'responsable', 
 
 export default function Tablero() {
   const { unidadSel, setUnidadSel, catalogo, ahora, ordenPrioridad, puede, usuario } = useApp();
-  // 7.7 Vista en tabla para escritorio (gerencia la abre por defecto; jefe y administración pueden elegirla)
-  const puedeTabla = ['gerencia', 'jefe', 'admin'].includes(usuario.rol);
+  // 7.7 Vista en tabla para escritorio (gerencia la abre por defecto; quien supervisa o ve informes puede elegirla)
+  const puedeTabla = puede('informes') || puede('tablero') && usuario.rol !== 'recepcion' && usuario.rol !== 'operador';
   const [modo, setModoRaw] = useState(() => leerLocal('logbook:tablero-modo', usuario.rol === 'gerencia' ? 'tabla' : 'tarjetas'));
   const setModo = (m) => { setModoRaw(m); guardarLocal('logbook:tablero-modo', m); };
   const enTabla = puedeTabla && modo === 'tabla';
