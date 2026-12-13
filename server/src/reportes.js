@@ -1,10 +1,11 @@
 // Pendientes: reportar, tablero con filtros, detalle, flujo de estados, comentarios, costos e historial por ubicación.
+import { resolverAvisos } from './notificaciones.js';
 import { tx } from './db.js';
 import { invalido, noEncontrado, prohibido, exigirUnidad, nombreActor } from './auth.js';
 import { SQL_REPORTE, mapReporte, usuariosDeUnidad, entero, PERMISO_SQL, UNIDAD_SQL } from './comun.js';
 import { adjuntarFotos } from './fotos.js';
 import { actualizarEstadoPorReportes } from './activos.js';
-import { moverInventario } from './mejoras.js';
+import { moverInventario, valorarMateriales, liberarReservas } from './inventario.js';
 import { ABIERTOS, PENDIENTES, ESTADOS, codigoReporte, PRIORIDAD_FUERA_DE_SERVICIO } from './logic/constantes.js';
 import { ACCIONES, accionesDisponibles, validarAccion } from './logic/flujo.js';
 import { esFechaValida, inicioDia, finDia, hoyBogota, formatoFecha } from './logic/fechas.js';
@@ -32,24 +33,23 @@ async function liberarBloqueos(c, reporteId) {
 
 const limpiarMateriales = (l) => (Array.isArray(l) ? l : [])
   .map((m) => ({ descripcion: String(m.descripcion || '').trim().slice(0, 120), cantidad: Number(m.cantidad) || 0, valorUnitario: Number(m.valorUnitario) || 0,
-    repuestoId: Number.isInteger(m.repuestoId) ? m.repuestoId : null }))
+    repuestoId: Number.isInteger(m.repuestoId) ? m.repuestoId : null, instalado: !!m.instalado }))
   .filter((m) => m.descripcion && m.cantidad > 0 && m.cantidad < 1e6 && m.valorUnitario >= 0 && m.valorUnitario < 1e10);
 
-async function guardarCostos(c, reporteId, usuarioId, { materiales, contratista, costoContratista, costoManoObra }) {
+async function guardarCostos(c, reporteId, usuarioId, { materiales, contratista, costoContratista, costoManoObra }, nombre = null) {
   if (materiales !== undefined) {
-    const { rows: antes } = await c.query('select repuesto_id, cantidad from materiales where reporte_id = $1', [reporteId]);
+    // 12.8.4 Los repuestos del inventario salen de la bodega de la unidad, ligados al pendiente y a su activo, a costo promedio;
+    // lo comprado aparte se registra con su descripción y valor
+    const { rows: [rp] } = await c.query('select unidad_id, equipo_id from reportes where id = $1', [reporteId]);
+    const { rows: antes } = await c.query('select repuesto_id, cantidad, valor_unitario from materiales where reporte_id = $1', [reporteId]);
     await c.query('delete from materiales where reporte_id = $1', [reporteId]);
-    const nuevos = limpiarMateriales(materiales);
-    if (nuevos.some((m) => m.repuestoId)) {
-      const { rows } = await c.query('select id from repuestos where id = any($1)', [nuevos.map((m) => m.repuestoId).filter(Boolean)]);
-      const validos = new Set(rows.map((r) => r.id));
-      for (const m of nuevos) if (m.repuestoId && !validos.has(m.repuestoId)) m.repuestoId = null;
-    }
+    const nuevos = await valorarMateriales(c, limpiarMateriales(materiales), antes.map((a) => ({ repuestoId: a.repuesto_id, valorUnitario: a.valor_unitario })));
     for (const m of nuevos) {
-      await c.query('insert into materiales (reporte_id, descripcion, cantidad, valor_unitario, usuario_id, repuesto_id) values ($1, $2, $3, $4, $5, $6)',
-        [reporteId, m.descripcion, m.cantidad, m.valorUnitario, usuarioId, m.repuestoId]);
+      await c.query('insert into materiales (reporte_id, descripcion, cantidad, valor_unitario, usuario_id, repuesto_id, instalado) values ($1, $2, $3, $4, $5, $6, $7)',
+        [reporteId, m.descripcion, m.cantidad, m.valorUnitario, usuarioId, m.repuestoId, !!(m.repuestoId && m.instalado)]);
     }
-    await moverInventario(c, { reporteId, usuarioId, antes: antes.map((a) => ({ repuestoId: a.repuesto_id, cantidad: a.cantidad })), despues: nuevos });
+    await moverInventario(c, { unidadId: rp.unidad_id, reporteId, equipoId: rp.equipo_id, usuarioId, nombre,
+      antes: antes.map((a) => ({ repuestoId: a.repuesto_id, cantidad: a.cantidad })), despues: nuevos });
   }
   if (contratista !== undefined || costoContratista !== undefined) {
     const valor = Number(costoContratista) || 0;
@@ -101,56 +101,59 @@ export async function avisarNuevo(db, notificar, rep, actorId) {
   }
 }
 
+/** Lista de pendientes con los filtros del tablero (pantalla, impresión y PDF). */
+export async function listarReportes(db, u, q) {
+  const cond = ['($1::boolean or r.unidad_id = any($2))'];
+  const val = [u.todas, u.unidades];
+  const add = (sql, v) => { val.push(v); cond.push(sql.replace('?', `$${val.length}`)); };
+
+  const estado = q.estado || 'abiertos';
+  const grupos = { abiertos: ABIERTOS, pendientes: PENDIENTES, cerrados: ['verificado'], anulados: ['anulado'] };
+  if (estado !== 'todos') {
+    const lista = grupos[estado] || String(estado).split(',').filter((e) => ESTADOS.includes(e));
+    if (!lista.length) throw invalido('Estado desconocido.');
+    add('r.estado = any(?)', lista);
+  }
+  if (entero(q.unidad)) add('r.unidad_id = ?', entero(q.unidad));
+  if (q.prioridad) add('r.prioridad = any(?)', String(q.prioridad).split(','));
+  if (entero(q.categoria)) add('r.categoria_id = ?', entero(q.categoria));
+  if (entero(q.ubicacion)) add('r.ubicacion_id = ?', entero(q.ubicacion));
+  if (q.responsable === 'yo') add('r.responsable_id = ?', u.id);
+  else if (q.responsable === 'sin') cond.push('r.responsable_id is null');
+  else if (entero(q.responsable)) add('r.responsable_id = ?', entero(q.responsable));
+  if (entero(q.reportadoPor)) add('r.reportado_por = ?', entero(q.reportadoPor));
+  if (entero(q.equipo)) add('r.equipo_id = ?', entero(q.equipo));
+  if (q.fuera === '1') cond.push('r.fuera_de_servicio');
+  if (esFechaValida(q.desde)) add('r.creado >= ?', new Date(inicioDia(q.desde)));
+  if (esFechaValida(q.hasta)) add('r.creado < ?', new Date(finDia(q.hasta)));
+  const texto = String(q.q || '').trim().slice(0, 80);
+  if (texto) {
+    const codigo = /^([A-Za-z0-9]{2,5})-0*(\d{1,9})$/.exec(texto);
+    if (codigo) {
+      add('u.sigla = ?', codigo[1].toUpperCase());
+      add('r.numero = ?', Number(codigo[2]));
+    } else {
+      val.push(`%${texto.replace(/[%_\\]/g, (m) => `\\${m}`)}%`);
+      const i = val.length;
+      const num = /^\d{1,9}$/.test(texto) ? ` or r.numero = ${Number(texto)}` : '';
+      cond.push(`(r.codigo ilike $${i} or r.titulo ilike $${i} or coalesce(r.descripcion, '') ilike $${i} or ub.nombre ilike $${i}${num})`);
+    }
+  }
+  const limite = Math.min(1000, Math.max(1, entero(q.limite) || 300));
+  const orden = q.orden === 'recientes' ? 'r.creado desc' : `${ORDEN_PRIORIDAD}, r.creado asc`;
+  val.push(limite);
+  const { rows } = await db.query(`${SQL_REPORTE} where ${cond.join(' and ')} order by ${orden} limit $${val.length}`, val);
+  const { rows: [t] } = await db.query(`select count(*)::int as n from reportes r join ubicaciones ub on ub.id = r.ubicacion_id join unidades u on u.id = r.unidad_id where ${cond.join(' and ')}`, val.slice(0, -1));
+  return { total: t.n, filas: rows.map(mapReporte) };
+}
+
 export function rutasReportes(app, { db, eventos, notificar }) {
   const emitir = (rep) => eventos.emitir({ tipo: 'reporte', unidadId: rep.unidadId, id: rep.id });
 
   // ---------- Tablero y búsquedas
   app.get('/api/reportes', async (req) => {
-    const u = req.usuario;
-    if (!P.tablero(u)) throw prohibido();
-    const q = req.query;
-    const cond = ['($1::boolean or r.unidad_id = any($2))'];
-    const val = [u.todas, u.unidades];
-    const add = (sql, v) => { val.push(v); cond.push(sql.replace('?', `$${val.length}`)); };
-
-    const estado = q.estado || 'abiertos';
-    const grupos = { abiertos: ABIERTOS, pendientes: PENDIENTES, cerrados: ['verificado'], anulados: ['anulado'] };
-    if (estado !== 'todos') {
-      const lista = grupos[estado] || String(estado).split(',').filter((e) => ESTADOS.includes(e));
-      if (!lista.length) throw invalido('Estado desconocido.');
-      add('r.estado = any(?)', lista);
-    }
-    if (entero(q.unidad)) add('r.unidad_id = ?', entero(q.unidad));
-    if (q.prioridad) add('r.prioridad = any(?)', String(q.prioridad).split(','));
-    if (entero(q.categoria)) add('r.categoria_id = ?', entero(q.categoria));
-    if (entero(q.ubicacion)) add('r.ubicacion_id = ?', entero(q.ubicacion));
-    if (q.responsable === 'yo') add('r.responsable_id = ?', u.id);
-    else if (q.responsable === 'sin') cond.push('r.responsable_id is null');
-    else if (entero(q.responsable)) add('r.responsable_id = ?', entero(q.responsable));
-    if (entero(q.reportadoPor)) add('r.reportado_por = ?', entero(q.reportadoPor));
-    if (entero(q.equipo)) add('r.equipo_id = ?', entero(q.equipo));
-    if (q.fuera === '1') cond.push('r.fuera_de_servicio');
-    if (esFechaValida(q.desde)) add('r.creado >= ?', new Date(inicioDia(q.desde)));
-    if (esFechaValida(q.hasta)) add('r.creado < ?', new Date(finDia(q.hasta)));
-    const texto = String(q.q || '').trim().slice(0, 80);
-    if (texto) {
-      const codigo = /^([A-Za-z0-9]{2,5})-0*(\d{1,9})$/.exec(texto);
-      if (codigo) {
-        add('u.sigla = ?', codigo[1].toUpperCase());
-        add('r.numero = ?', Number(codigo[2]));
-      } else {
-        val.push(`%${texto.replace(/[%_\\]/g, (m) => `\\${m}`)}%`);
-        const i = val.length;
-        const num = /^\d{1,9}$/.test(texto) ? ` or r.numero = ${Number(texto)}` : '';
-        cond.push(`(r.codigo ilike $${i} or r.titulo ilike $${i} or coalesce(r.descripcion, '') ilike $${i} or ub.nombre ilike $${i}${num})`);
-      }
-    }
-    const limite = Math.min(1000, Math.max(1, entero(q.limite) || 300));
-    const orden = q.orden === 'recientes' ? 'r.creado desc' : `${ORDEN_PRIORIDAD}, r.creado asc`;
-    val.push(limite);
-    const { rows } = await db.query(`${SQL_REPORTE} where ${cond.join(' and ')} order by ${orden} limit $${val.length}`, val);
-    const { rows: [t] } = await db.query(`select count(*)::int as n from reportes r join ubicaciones ub on ub.id = r.ubicacion_id join unidades u on u.id = r.unidad_id where ${cond.join(' and ')}`, val.slice(0, -1));
-    return { total: t.n, filas: rows.map(mapReporte) };
+    if (!P.tablero(req.usuario)) throw prohibido();
+    return listarReportes(db, req.usuario, req.query);
   });
 
   app.get('/api/mis-tareas', async (req) => {
@@ -172,7 +175,7 @@ export function rutasReportes(app, { db, eventos, notificar }) {
       db.query('select id, tipo, comentario_id, creado from reporte_fotos where reporte_id = $1 order by id', [rep.id]),
       db.query(`select h.*, u.nombre as usuario from reporte_historial h left join usuarios u on u.id = h.usuario_id where h.reporte_id = $1 order by h.id`, [rep.id]),
       db.query(`select k.*, u.nombre as usuario from comentarios k left join usuarios u on u.id = k.usuario_id where k.reporte_id = $1 order by k.id`, [rep.id]),
-      db.query('select id, descripcion, cantidad, valor_unitario, repuesto_id from materiales where reporte_id = $1 order by id', [rep.id]),
+      db.query('select id, descripcion, cantidad, valor_unitario, repuesto_id, instalado from materiales where reporte_id = $1 order by id', [rep.id]),
       rep.equipoId ? db.query('select id, codigo, tipo, nombre, marca, modelo, estado from equipos where id = $1', [rep.equipoId]) : { rows: [] },
       db.query(`select b.reporte_id, b.desde, b.hasta, r.codigo from bloqueos b join reportes r on r.id = b.reporte_id
         where (b.ubicacion_id = $1 and b.hasta is null) or b.reporte_id = $2 order by b.desde`, [rep.ubicacionId, rep.id]),
@@ -190,7 +193,7 @@ export function rutasReportes(app, { db, eventos, notificar }) {
         creado: h.creado, usuario: h.nombre_actor ? (h.usuario ? `${h.nombre_actor} (${h.usuario})` : h.nombre_actor) : h.usuario || null })),
       comentarios: coms.rows.map((k) => ({ id: k.id, texto: k.texto, creado: k.creado, usuarioId: k.usuario_id,
         usuario: k.nombre_actor ? `${k.nombre_actor} (${k.usuario})` : k.usuario, fotos: fotosPorComentario.get(k.id) || [] })),
-      materiales: mats.rows.map((m) => ({ id: m.id, descripcion: m.descripcion, cantidad: Number(m.cantidad), valorUnitario: Number(m.valor_unitario), repuestoId: m.repuesto_id })),
+      materiales: mats.rows.map((m) => ({ id: m.id, descripcion: m.descripcion, cantidad: Number(m.cantidad), valorUnitario: Number(m.valor_unitario), repuestoId: m.repuesto_id, instalado: m.instalado })),
       equipo: equipo.rows[0] || null,
       habitacionBloqueadaDesde: abiertoPropio?.desde || null,
       segundosBloqueo: propios.filter((b) => b.hasta).reduce((t, b) => t + (new Date(b.hasta) - new Date(b.desde)) / 1000, 0),
@@ -310,11 +313,11 @@ export function rutasReportes(app, { db, eventos, notificar }) {
           set('nota_cierre = ?', b.nota.trim()); comentario = b.nota.trim();
           await adjuntarFotos(c, { ids: b.fotos, usuarioId: u.id, reporteId: r.id, tipo: 'despues' });
           if (b.materiales !== undefined || b.contratista !== undefined || b.costoContratista !== undefined || b.costoManoObra !== undefined) {
-            await guardarCostos(c, r.id, u.id, b);
+            await guardarCostos(c, r.id, u.id, b, nombre);
             datos.materiales = limpiarMateriales(b.materiales).length;
           }
           break;
-        case 'verificar': sets.push('verificado_en = now()', 'verificacion_auto = false'); set('verificado_por = ?', u.id); await liberarBloqueos(c, r.id); break;
+        case 'verificar': sets.push('verificado_en = now()', 'verificacion_auto = false'); set('verificado_por = ?', u.id); await liberarBloqueos(c, r.id); await liberarReservas(c, r.id, 'pendiente verificado'); break;
         case 'reabrir':
           sets.push('veces_reabierto = veces_reabierto + 1', 'terminado_en = null', 'verificado_en = null', 'verificado_por = null', 'verificacion_auto = false', 'aviso_vencido_en = null');
           comentario = b.comentario.trim();
@@ -341,7 +344,8 @@ export function rutasReportes(app, { db, eventos, notificar }) {
     const rep = await leerReporte(db, resultado.id);
     if (['verificar', 'anular', 'reabrir'].includes(accion)) await actualizarEstadoPorReportes(db, rep.equipoId);
     emitir(rep);
-    // Avisos
+    // Avisos: los que ya no aplican (se cerró, ya tiene responsable…) quedan resueltos
+    await resolverAvisos(db, rep.id);
     const sitio = `${rep.titulo} · ${lugar(rep)} (${rep.sigla})`;
     if (['asignar', 'tomar'].includes(accion) || (accion === 'iniciar' && !resultado.anterior.responsable_id)) {
       if (rep.responsableId !== resultado.anterior.responsable_id) {
@@ -396,7 +400,7 @@ export function rutasReportes(app, { db, eventos, notificar }) {
     if (!P.materiales(u) || (!tiene(u, 'pendientes.asignar') && rep.responsableId !== u.id)) throw prohibido();
     if (rep.estado === 'anulado') throw invalido('El pendiente está anulado.');
     await tx(db, async (c) => {
-      await guardarCostos(c, rep.id, u.id, req.body);
+      await guardarCostos(c, rep.id, u.id, req.body, nombreActor(u));
       await historial(c, { reporteId: rep.id, usuarioId: u.id, accion: 'costos', de: rep.estado, a: rep.estado,
         datos: { materiales: limpiarMateriales(req.body.materiales).length, contratista: req.body.contratista || null, costoContratista: req.body.costoContratista ?? null, costoManoObra: req.body.costoManoObra ?? null } });
     });

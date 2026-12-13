@@ -74,11 +74,13 @@ describe('Superadministrador', () => {
     expect(lista.map((u) => u.usuario)).not.toContain('admin.sistema');
     const resp = (await c.pedir(J, 'GET', `/api/responsables?unidad=${ald.id}`)).json();
     expect(resp.map((x) => x.nombre).sort()).toEqual(['Jefe S', 'Técnico S']);
-    // Sus acciones aparecen como «Administración del sistema»
-    const f = await c.foto(G);
-    const rep = (await c.pedir(G, 'POST', '/api/reportes', { ubicacionId: hab.id, categoriaId: cat.categorias[0].id, titulo: 'Prueba del sistema', prioridad: 'normal', fotos: [f] })).json();
-    const d = (await c.pedir(Ge, 'GET', `/api/reportes/${rep.id}`)).json();
-    expect(d.reportadoPor).toBe('Administración del sistema');
+    // 12.11.2 No hace acciones operativas (reportar, tomar, iniciar…): no puede quedar como responsable
+    const f = await c.foto(J);
+    expect((await c.pedir(G, 'POST', '/api/reportes', { ubicacionId: hab.id, categoriaId: cat.categorias[0].id, titulo: 'Prueba del sistema', prioridad: 'normal', fotos: [f] })).statusCode).toBe(403);
+    const rep = (await c.pedir(J, 'POST', '/api/reportes', { ubicacionId: hab.id, categoriaId: cat.categorias[0].id, titulo: 'Prueba del sistema', prioridad: 'normal', fotos: [f] })).json();
+    for (const accion of ['tomar', 'iniciar']) expect((await c.pedir(G, 'POST', `/api/reportes/${rep.id}/${accion}`, {})).statusCode).not.toBe(200);
+    const d = (await c.pedir(G, 'GET', `/api/reportes/${rep.id}`)).json();
+    expect(d.acciones).toEqual([]);
     expect(JSON.stringify(d)).not.toMatch(/admin\.sistema/);
   });
   it('gerencia ya no administra: sin usuarios, roles, auditoría, empresa ni catálogos (9.5)', async () => {
@@ -175,9 +177,9 @@ describe('sesiones: un computador y un celular, sin vencimiento (9.6)', () => {
     expect((await pedir(pc, 'GET', '/api/auth/yo')).statusCode).toBe(200); // el computador sigue
     const a = (await c.pedir(G, 'GET', '/api/auditoria?accion=sesion_cerrada_otro_dispositivo')).json().filas;
     expect(a[0].detalle).toMatchObject({ tipo: 'celular', cerradas: 1 });
-    // Alerta de ingreso desde un dispositivo nuevo, con «No fui yo»
-    const n = (await pedir(pc, 'GET', '/api/notificaciones')).json().filas.find((x) => x.tipo === 'ingreso_nuevo');
-    expect(n.enlace).toMatch(/^\/cuenta\?nofui=/);
+    // Alerta de ingreso desde un dispositivo nuevo: ya no va a Avisos (12.9.1), queda en el panel del Superadministrador
+    expect((await pedir(pc, 'GET', '/api/notificaciones')).json().filas.some((x) => x.tipo === 'ingreso_nuevo')).toBe(false);
+    expect((await c.pedir(G, 'GET', '/api/usuarios/ingresos-nuevos')).json().some((x) => x.usuario === 'jefe.s')).toBe(true);
     // Volver a entrar desde el mismo celular no cuenta como dispositivo nuevo
     const otra = await ingresar('jefe.s', CLAVE, { ua: CELULAR2, equipo: cel2.equipo });
     expect(otra.r.json().nuevo).toBe(false);
@@ -202,13 +204,11 @@ describe('sesiones: un computador y un celular, sin vencimiento (9.6)', () => {
   it('«No fui yo» cierra esa sesión, bloquea la cuenta y avisa a la administración', async () => {
     const mia = await ingresar('tecnico.s', CLAVE, { ua: PC });
     const intruso = await ingresar('tecnico.s', CLAVE, { ua: CELULAR });
-    const n = (await pedir(mia, 'GET', '/api/notificaciones')).json().filas.find((x) => x.tipo === 'ingreso_nuevo');
-    const ref = n.enlace.split('nofui=')[1];
+    const ref = (await pedir(mia, 'GET', '/api/auth/sesiones')).json().find((x) => !x.actual).ref;
     expect((await pedir(mia, 'POST', '/api/auth/no-fui-yo', { ref })).statusCode).toBe(200);
     expect((await pedir(intruso, 'GET', '/api/auth/yo')).statusCode).toBe(401);
     expect((await app.inject({ method: 'POST', url: '/api/auth/login', headers: H, payload: { usuario: 'tecnico.s', clave: CLAVE } })).statusCode).toBe(423);
-    const avisos = (await c.pedir(G, 'GET', '/api/notificaciones')).json().filas;
-    expect(avisos.some((x) => x.tipo === 'no_fui_yo')).toBe(true);
+    expect((await c.pedir(G, 'GET', '/api/usuarios/ingresos-nuevos')).json().some((x) => x.noFuiYo && x.usuario === 'tecnico.s')).toBe(true);
     expect((await c.pedir(G, 'GET', '/api/auditoria?accion=no_fui_yo')).json().filas).toHaveLength(1);
     await c.pedir(G, 'POST', `/api/usuarios/${O.id}/bloqueo`, { bloqueado: false });
   });
@@ -259,7 +259,44 @@ describe('escalamiento de pendientes sin responsable (10.2.2)', () => {
     const { rows } = await app.db.query(`select u.usuario from notificaciones n join usuarios u on u.id = n.usuario_id where n.reporte_id = $1 and n.tipo = 'sin_asignar' order by 1`, [rep.id]);
     expect(rows.map((x) => x.usuario)).toEqual(['gerente.s', 'jefe.s']);
     // Al día siguiente, si sigue sin responsable, vuelve a avisar
-    await app.db.query(`update reportes set escalado_en = escalado_en - 1 where id = $1`, [rep.id]);
+    await app.db.query(`update reportes set escalado_en = escalado_en - 1, creado = now() - interval '50 hours' where id = $1`, [rep.id]);
     expect((await app.tareas.ejecutar()).escalados).toBe(1);
+    // 12.9.2 Un solo aviso por pendiente: se actualiza («hace 2 días») y vuelve a quedar sin leer
+    const avisos = (await c.pedir(Ge, 'GET', '/api/notificaciones?grupo=pendientes')).json();
+    const mios = avisos.filas.filter((x) => x.reporteId === rep.id && x.tipo === 'sin_asignar');
+    expect(mios).toHaveLength(1);
+    expect(mios[0]).toMatchObject({ veces: 2, leida: false, resuelta: false, unidad: 'ALD' });
+    expect(mios[0].titulo).toMatch(/hace 2 días/);
+    expect((await c.pedir(Ge, 'GET', '/api/notificaciones?grupo=cronograma')).json().filas).toHaveLength(0);
+    // Marcar uno como leído
+    await c.pedir(Ge, 'POST', '/api/notificaciones/leer', { ids: [mios[0].id] });
+    expect((await c.pedir(Ge, 'GET', '/api/notificaciones?noLeidas=1')).json().filas.some((x) => x.id === mios[0].id)).toBe(false);
+    // 12.9.4 Al asignarlo, el aviso queda resuelto
+    const J2 = await ingresar('jefe.s', CLAVE, { ua: PC }); // la sesión anterior del jefe se cerró en otra prueba
+    expect((await pedir(J2, 'POST', `/api/reportes/${rep.id}/tomar`, {})).statusCode).toBe(200);
+    const despues = (await c.pedir(Ge, 'GET', '/api/notificaciones')).json().filas.find((x) => x.id === mios[0].id);
+    expect(despues).toMatchObject({ resuelta: true, leida: true });
+  });
+});
+
+describe('limpieza de datos de prueba (12.10)', () => {
+  it('borra los pendientes pedidos con sus fotos e historial, reinicia la numeración y queda en auditoría', async () => {
+    const { eliminarReportes, normalizarCodigo } = await import('../src/limpieza.js');
+    expect(normalizarCodigo('ald-3')).toBe('ALD-0003');
+    const { rows } = await app.db.query(`select codigo from reportes r join unidades u on u.id = r.unidad_id where u.sigla = 'ALD' order by numero`);
+    const codigos = rows.map((x) => x.codigo);
+    expect(codigos.length).toBeGreaterThan(0);
+    const r = await eliminarReportes(app.db, [...codigos, 'ALD-9999']);
+    expect(r.borrados.sort()).toEqual(codigos.sort());
+    expect(r.noEncontrados).toEqual(['ALD-9999']);
+    expect(r.consecutivos).toEqual([{ sigla: 'ALD', siguiente: 'ALD-0001' }]);
+    const { rows: [n] } = await app.db.query(`select (select count(*) from reportes)::int as r, (select count(*) from reporte_fotos where reporte_id is not null)::int as f`);
+    expect(n).toEqual({ r: 0, f: 0 });
+    const J2 = await ingresar('jefe.s', CLAVE, { ua: PC });
+    const nuevo = (await pedir(J2, 'POST', '/api/reportes', { ubicacionId: hab.id, categoriaId: cat.categorias[0].id, titulo: 'Real', prioridad: 'normal', fotos: [await c.foto(J2)] })).json();
+    expect(nuevo.codigo).toBe('ALD-0001');
+    const { rows: au } = await app.db.query(`select detalle from auditoria where accion = 'datos_prueba_eliminados'`);
+    expect(au).toHaveLength(1);
+    expect(au[0].detalle.pendientes.sort()).toEqual(codigos.sort());
   });
 });

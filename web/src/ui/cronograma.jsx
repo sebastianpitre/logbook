@@ -5,7 +5,7 @@ import { api } from '../api.js';
 import { useApp } from '../estado.jsx';
 import Icon from './Icon.jsx';
 import { Modal, pesos, useAvisos } from './componentes.jsx';
-import { crearXlsx, descargar } from './xlsx.js';
+import { excelEstandar } from './exportar.js';
 import { FRECUENCIAS, NOMBRE_FRECUENCIA, NOMBRE_ESTADO_TAREA, fechasDelAnio, diasHasta } from '@logica/cronograma.js';
 import { formatoFecha, hoyBogota, MESES } from '@logica/fechas.js';
 import { GRUPOS_ACTIVO, NOMBRE_GRUPO } from '@logica/activos.js';
@@ -208,14 +208,13 @@ export function FormPlan({ d0, onCerrar, onListo }) {
 }
 
 /** Excel del cronograma: hoja con el cuadro anual (P = programado, E = ejecutado) y hoja con el detalle de cada tarea. Una pareja por unidad. */
-export function exportarCronogramaExcel({ anio, planes, tareas, unidades }) {
+export async function exportarCronogramaExcel({ anio, planes, tareas, unidades }) {
   const hojas = [];
   for (const u of unidades) {
     const ps = planes.filter((p) => p.unidadId === u.id);
     const ts = tareas.filter((t) => t.unidadId === u.id);
     const sufijo = unidades.length > 1 ? ` ${u.sigla}` : '';
-    const cuadro = [[`Cronograma anual de mantenimiento ${anio} · ${u.nombre}`], ['P = programado (día), E = ejecutado (día en que se terminó)'], [],
-      ['N.º', 'Mantenimiento', 'Tipo de activo', 'Activos', 'Frecuencia', 'Responsable', '', ...MESES.map((m) => m[0].toUpperCase() + m.slice(1, 3))]];
+    const cuadro = [['N.º', 'Mantenimiento', 'Tipo de activo', 'Activos', 'Frecuencia', 'Responsable', '', ...MESES.map((m) => m[0].toUpperCase() + m.slice(1, 3))]];
     ps.forEach((p, i) => {
       const delPlan = ts.filter((t) => t.planId === p.id);
       const porMes = (k, f) => delPlan.filter((t) => Number(t.fecha.slice(5, 7)) === k + 1).map(f).filter(Boolean).join(', ');
@@ -227,5 +226,6 @@ export function exportarCronogramaExcel({ anio, planes, tareas, unidades }) {
       t.responsable || '', t.marcados, t.total, t.noRealizados, t.costo, t.fecha !== t.fechaOriginal ? `${t.fechaOriginal} → ${t.fecha}: ${t.motivoCambio || ''}` : '']);
     hojas.push({ nombre: `Cronograma${sufijo}`.slice(0, 31), filas: cuadro }, { nombre: `Detalle${sufijo}`.slice(0, 31), filas: detalle });
   }
-  descargar(crearXlsx(hojas), `cronograma-${unidades.length === 1 ? unidades[0].sigla : 'consolidado'}-${anio}.xlsx`);
+  await excelEstandar(hojas, { titulo: `Cronograma anual de mantenimiento ${anio}`, unidad: unidades.map((u) => u.nombre).join(', '),
+    rango: 'P = programado (día del mes) · E = ejecutado (día en que se terminó)', archivo: `Cronograma ${unidades.length === 1 ? unidades[0].sigla : 'consolidado'} ${anio}` });
 }

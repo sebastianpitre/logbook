@@ -6,6 +6,7 @@ import { auditar } from './auditoria.js';
 import { leerAjustes, PERMISO_SQL, UNIDAD_SQL, TODAS_SQL } from './comun.js';
 import { AREAS_INICIALES, ICONOS_CATEGORIA, siglaValida, MOTIVOS_ESPERA, TIPOS_HABITACION, TIPOS_EQUIPO } from './logic/constantes.js';
 import { leerTabla, validarImportacion, normalizar } from './logic/importar.js';
+import { formatoNit } from './logic/texto.js';
 import { P } from './logic/permisos.js';
 
 const ORDEN_NATURAL = `nullif(substring(nombre from '^[0-9]+'), '')::numeric nulls last, lower(nombre)`;
@@ -35,19 +36,23 @@ export function rutasCatalogo(app, { db, eventos, alfil = null }) {
   // Todo lo que la app necesita para trabajar (también se guarda en el celular para el modo sin señal)
   app.get('/api/catalogo', async (req) => {
     const u = req.usuario;
-    const [unidades, categorias, prioridades, ubicaciones, ajustes, clases] = await Promise.all([
+    const [unidades, categorias, prioridades, ubicaciones, ajustes, clases, emp] = await Promise.all([
       db.query('select * from unidades where ($1::boolean or id = any($2)) order by nombre', [u.todas, u.unidades]),
       db.query('select * from categorias order by orden, nombre'),
       db.query('select * from prioridades order by orden'),
       leerUbicaciones(db, u),
       leerAjustes(db),
       db.query('select id, nombre, sigla, grupo, campos, obligatorios, vida_util_anos, activa, orden from clases_activo order by orden, nombre'),
+      db.query(`select valor from ajustes where clave = 'empresa'`),
     ]);
+    const e = emp.rows[0]?.valor || {};
     return {
       unidades: unidades.rows.map(mapUnidad), categorias: categorias.rows.map(mapCategoria), prioridades: prioridades.rows.map(mapPrioridad),
       ubicaciones, ajustes, motivosEspera: MOTIVOS_ESPERA,
       clasesActivo: clases.rows.map((c) => ({ id: c.id, nombre: c.nombre, sigla: c.sigla, grupo: c.grupo, campos: c.campos || [], obligatorios: c.obligatorios || [],
         vidaUtilAnos: c.vida_util_anos == null ? null : Number(c.vida_util_anos), activa: c.activa })), tiposHabitacion: TIPOS_HABITACION, tiposEquipo: TIPOS_EQUIPO, iconos: ICONOS_CATEGORIA,
+      // Para el encabezado de los Excel (12.6)
+      empresa: { razonSocial: e.razonSocial || '', nit: formatoNit(e.nit), nombreCorto: e.nombreCorto || e.razonSocial || 'Logbook' },
     };
   });
 
@@ -178,7 +183,8 @@ export function rutasCatalogo(app, { db, eventos, alfil = null }) {
 
   // ---------- Ajustes generales
   app.put('/api/ajustes', { schema: { body: { type: 'object', additionalProperties: false, properties: {
-    horasVerificacionAuto: { type: 'number', minimum: 1, maximum: 720 }, chequeoCadaDias: { type: 'integer', minimum: 0, maximum: 365 } } } } }, async (req) => {
+    horasVerificacionAuto: { type: 'number', minimum: 1, maximum: 720 }, chequeoCadaDias: { type: 'integer', minimum: 0, maximum: 365 },
+    herramientasDiasAviso: { type: 'integer', minimum: 1, maximum: 365 }, calibracionDiasAviso: { type: 'integer', minimum: 1, maximum: 120 } } } } }, async (req) => {
     exigirSuper(req);
     const actual = await leerAjustes(db);
     const nuevo = { ...actual, ...req.body };

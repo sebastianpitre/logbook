@@ -227,11 +227,16 @@ function Tiempos() {
   const [horas, setHoras] = useState(() => Object.fromEntries(catalogo.prioridades.map((p) => [p.codigo, p.horasObjetivo])));
   const [auto, setAuto] = useState(catalogo.ajustes.horasVerificacionAuto ?? 48);
   const [chequeoDias, setChequeoDias] = useState(catalogo.ajustes.chequeoCadaDias ?? 0);
+  const [diasHerr, setDiasHerr] = useState(catalogo.ajustes.herramientasDiasAviso ?? 7);
+  const [diasCal, setDiasCal] = useState(catalogo.ajustes.calibracionDiasAviso ?? 15);
   const guardar = async () => {
     try {
       for (const p of catalogo.prioridades) if (Number(horas[p.codigo]) !== p.horasObjetivo) await api.put(`/api/prioridades/${p.codigo}`, { horasObjetivo: Number(horas[p.codigo]) });
       if (Number(auto) !== catalogo.ajustes.horasVerificacionAuto) await api.put('/api/ajustes', { horasVerificacionAuto: Number(auto) });
       if (Number(chequeoDias) !== (catalogo.ajustes.chequeoCadaDias ?? 0)) await api.put('/api/ajustes', { chequeoCadaDias: Math.max(0, Math.round(Number(chequeoDias) || 0)) });
+      if (Number(diasHerr) !== (catalogo.ajustes.herramientasDiasAviso ?? 7) || Number(diasCal) !== (catalogo.ajustes.calibracionDiasAviso ?? 15)) {
+        await api.put('/api/ajustes', { herramientasDiasAviso: Math.max(1, Math.round(Number(diasHerr) || 7)), calibracionDiasAviso: Math.max(1, Math.round(Number(diasCal) || 15)) });
+      }
       await cargarCatalogo(); avisar('Ajustes guardados. Los tiempos aplican a los pendientes que se reporten desde ahora.');
     } catch (e) { avisar(e.message, 'error'); }
   };
@@ -252,6 +257,14 @@ function Tiempos() {
         <label className="fila-entre" style={{ borderTop: '1px solid var(--linea)', paddingTop: '.9rem' }}>
           <span><strong>Chequeo programado de habitaciones</strong><span className="tenue peq" style={{ display: 'block' }}>Cada cuántos días debe revisarse cada habitación con la lista de chequeo. Cada mañana el jefe y el administrador reciben las que se pasaron. 0 = sin programa.</span></span>
           <span className="fila"><input className="entrada" type="number" min="0" max="365" style={{ width: 96 }} value={chequeoDias} onChange={(e) => setChequeoDias(e.target.value)} />días</span>
+        </label>
+        <label className="fila-entre" style={{ borderTop: '1px solid var(--linea)', paddingTop: '.9rem' }}>
+          <span><strong>Herramientas sin devolver</strong><span className="tenue peq" style={{ display: 'block' }}>Después de cuántos días con una herramienta prestada se avisa al jefe y a quien la tiene.</span></span>
+          <span className="fila"><input className="entrada" type="number" min="1" max="365" style={{ width: 96 }} value={diasHerr} onChange={(e) => setDiasHerr(e.target.value)} />días</span>
+        </label>
+        <label className="fila-entre" style={{ borderTop: '1px solid var(--linea)', paddingTop: '.9rem' }}>
+          <span><strong>Aviso de calibración</strong><span className="tenue peq" style={{ display: 'block' }}>Con cuántos días de anticipación se avisa la próxima calibración o revisión de un equipo de medición.</span></span>
+          <span className="fila"><input className="entrada" type="number" min="1" max="120" style={{ width: 96 }} value={diasCal} onChange={(e) => setDiasCal(e.target.value)} />días</span>
         </label>
         <div><button className="btn btn-primario" onClick={guardar}>Guardar ajustes</button></div>
       </div>

@@ -6,6 +6,7 @@ import { PENDIENTES } from './logic/constantes.js';
 import { hoyBogota } from './logic/fechas.js';
 import { limpiarFotosSueltas } from './fotos.js';
 import { leerReporte, lugar } from './reportes.js';
+import { resolverAvisos } from './notificaciones.js';
 
 export function crearTareas({ db, eventos, notificar, log, dirFotos, extras = [] }) {
   let corriendo = false;
@@ -65,8 +66,10 @@ export function crearTareas({ db, eventos, notificar, log, dirFotos, extras = []
     for (const { id } of rows) {
       const rep = await leerReporte(db, id);
       const vencido = rep.estado !== 'en_espera' && new Date(rep.creado).getTime() + (rep.horasObjetivo * 3600 + (rep.segundosEspera || 0)) * 1000 < Date.now();
+      const horas = Math.max(1, Math.floor((Date.now() - new Date(rep.creado).getTime()) / 3600e3));
+      const hace = horas < 24 ? `hace ${horas} ${horas === 1 ? 'hora' : 'horas'}` : `hace ${Math.floor(horas / 24)} ${Math.floor(horas / 24) === 1 ? 'día' : 'días'}`;
       await notificar({ usuarios: await usuariosDeUnidad(db, rep.unidadId, ['jefe', 'gerencia']), reporte: rep, tipo: 'sin_asignar',
-        titulo: `Sin responsable: ${rep.codigo}`,
+        titulo: `Sin responsable ${hace}: ${rep.codigo}`,
         texto: `${rep.prioridad === 'muy_urgente' ? 'Muy urgente' : 'Pendiente'}${vencido ? ', vencido' : ''} · ${rep.titulo} · ${lugar(rep)} (${rep.sigla}). Nadie lo ha tomado: asígnelo.` });
     }
     return rows.length;
@@ -106,6 +109,7 @@ export function crearTareas({ db, eventos, notificar, log, dirFotos, extras = []
       r.vencidos = await avisarVencidos();
       r.compromisos = await avisarCompromisos();
       r.escalados = await escalarSinAsignar();
+      r.avisosResueltos = await resolverAvisos(db);
       for (const t of extras) Object.assign(r, await t());
       await limpiar();
     } catch (e) {

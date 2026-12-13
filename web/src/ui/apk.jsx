@@ -31,19 +31,48 @@ function useInfoApk() {
 }
 
 const PASOS = [
-  { i: 'descargar', t: 'Descargue', d: 'Toque «Descargar app para Android». Chrome guarda el archivo logbook.apk.' },
+  { i: 'descargar', t: 'Descargue', d: 'Toque «Descargar app Android». Chrome guarda el archivo logbook.apk.' },
   { i: 'escudo', t: 'Permita la instalación', d: 'Solo la primera vez: Chrome pide permiso para «instalar apps de origen desconocido». Toque Configuración, active el permiso y vuelva.' },
   { i: 'check', t: 'Instale y abra', d: 'Toque Instalar. Logbook queda en el celular con su ícono y abre a pantalla completa. Entre con su usuario.' },
+  { i: 'info', t: 'Si sale una advertencia, es normal', d: 'Android avisa siempre que una app no viene de Play Store. Toque «Instalar de todas formas» o «Más detalles › Instalar».' },
 ];
 
-/** Botón «Descargar app para Android»: solo en Android y si el servidor ya tiene el APK publicado. */
+const esIphone = () => /iPhone|iPad|iPod/i.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const instalada = () => window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true;
+
+/** 11.2.7 En iPhone no hay APK: cómo agregar Logbook a la pantalla de inicio (abre a pantalla completa y recibe avisos). */
+export function GuiaIphone({ siempre = false }) {
+  const [abierta, setAbierta] = useState(false);
+  if (!siempre && (!esIphone() || instalada())) return null;
+  return (
+    <div className="pila-chica apk-caja">
+      <button type="button" className="btn btn-grande" onClick={() => setAbierta(true)}><Icon n="celular" />Instalar en el iPhone</button>
+      <span className="tenue mini">Queda como una app, a pantalla completa y con avisos.</span>
+      {abierta && (
+        <Modal titulo="Instalar Logbook en el iPhone" onCerrar={() => setAbierta(false)} pie={<button className="btn btn-primario" onClick={() => setAbierta(false)}>Entendido</button>}>
+          <ol className="guia-apk">
+            {[{ i: 'info', t: 'Abra Logbook en Safari', d: 'Debe ser Safari (en Chrome del iPhone no aparece la opción).' },
+              { i: 'subir', t: 'Toque Compartir', d: 'El cuadro con la flecha hacia arriba, abajo en la pantalla.' },
+              { i: 'mas', t: 'Elija «Agregar a inicio»', d: 'Baje en la lista si no lo ve. Luego toque «Agregar».' },
+              { i: 'campana', t: 'Abra Logbook desde el ícono', d: 'Entre con su usuario y, en Avisos, toque «Activar avisos en este celular».' }].map((p, n) => (
+              <li key={p.t}><span className="num-paso">{n + 1}</span><Icon n={p.i} t={22} /><span><strong>{p.t}</strong><span className="tenue peq" style={{ display: 'block' }}>{p.d}</span></span></li>
+            ))}
+          </ol>
+          <p className="peq tenue">En iPhone los avisos solo llegan cuando Logbook está agregado a la pantalla de inicio.</p>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+/** Botón «Descargar app Android»: solo en Android y si el servidor ya tiene el APK publicado. */
 export function BotonApk({ siempre = false }) {
   const info = useInfoApk();
   const [guia, setGuia] = useState(false);
   if (!info || enApp() || (!siempre && !esAndroid())) return null;
   return (
     <div className="pila-chica apk-caja">
-      <a className="btn btn-grande" href={info.archivo || '/descargas/logbook.apk'} download onClick={() => setGuia(true)}><Icon n="descargar" />Descargar app para Android</a>
+      <a className="btn btn-grande" href={info.archivo || '/descargas/logbook.apk'} download onClick={() => setGuia(true)}><Icon n="descargar" />Descargar app Android</a>
       <span className="tenue mini">Versión {info.version} · {formatoFecha(info.fecha)} · {info.tamano || ''}{' '}
         <button type="button" className="enlace mini" onClick={() => setGuia(true)}>Cómo instalarla</button></span>
       {guia && (
@@ -53,7 +82,7 @@ export function BotonApk({ siempre = false }) {
               <li key={p.t}><span className="num-paso">{n + 1}</span><Icon n={p.i} t={22} /><span><strong>{p.t}</strong><span className="tenue peq" style={{ display: 'block' }}>{p.d}</span></span></li>
             ))}
           </ol>
-          <p className="peq tenue">En iPhone no hay app: en Safari toque Compartir → «Agregar a inicio».</p>
+          <p className="peq tenue">En iPhone no hay APK: en Safari toque Compartir › «Agregar a inicio».</p>
         </Modal>
       )}
     </div>

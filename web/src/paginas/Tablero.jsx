@@ -5,6 +5,7 @@ import { api, qs } from '../api.js';
 import { useApp, useEvento } from '../estado.jsx';
 import { Cabecera, SelectorUnidad } from '../Marco.jsx';
 import Icon from '../ui/Icon.jsx';
+import { BotonDocumento } from '../ui/documentos.jsx';
 import { TareasProximas } from '../ui/cronograma.jsx';
 import { Cargando, Modal, PillEstado, PillPrioridad, Semaforo, TarjetaReporte, Vacio, fechaHora, pesos, useAvisos } from '../ui/componentes.jsx';
 import { estadoPush, activarPush } from '../pwa.js';
@@ -98,7 +99,7 @@ export default function Tablero() {
     <>
       <Cabecera titulo="Pendientes" sub={datos ? `${filas.length}${datos.total > filas.length && !vista.filtro ? ` de ${datos.total}` : ''} ${vista.t.toLowerCase()}` : ' '}>
         <SelectorUnidad valor={unidadSel} onCambio={setUnidadSel} compacto />
-        <Link to="/reportar" className="btn btn-primario solo-escritorio"><Icon n="camara" />Reportar daño</Link>
+        <Link to="/reportar" className="btn btn-accion solo-escritorio"><Icon n="camara" />Reportar daño</Link>
       </Cabecera>
       <div className="contenido">
         <TareasProximas unidad={unidadSel} />
@@ -119,7 +120,7 @@ export default function Tablero() {
               </div>
             )}
             <button className="btn btn-icono" onClick={exportar} disabled={!filas.length} title="Descargar Excel" aria-label="Descargar Excel"><Icon n="descargar" /></button>
-            <a className="btn btn-icono" href={`/imprimir/lista?${qs(consulta)}`} target="_blank" rel="noreferrer" title="Imprimir o guardar PDF" aria-label="Imprimir o guardar PDF"><Icon n="imprimir" /></a>
+            <BotonDocumento className="btn btn-icono" ruta={`/api/reportes/pdf?${qs(consulta)}`} modo="descargar" icono="imprimir" texto="Lista en PDF" soloIcono />
           </div>
         </div>
         <BannerAvisos />
@@ -141,7 +142,7 @@ export default function Tablero() {
         {!datos && !error ? <Cargando /> : filas.length === 0 ? (
           <div className="panel"><Vacio titulo={nFiltros || params.get('q') ? 'Nada coincide con la búsqueda' : vista.k === 'abiertos' ? 'Todo al día' : 'No hay pendientes aquí'}
             texto={vista.k === 'abiertos' && !nFiltros ? 'No hay daños pendientes. Cuando alguien reporte uno, aparecerá aquí al instante.' : null}
-            accion={vista.k === 'abiertos' ? <Link to="/reportar" className="btn btn-primario"><Icon n="camara" />Reportar daño</Link> : null} /></div>
+            accion={vista.k === 'abiertos' ? <Link to="/reportar" className="btn btn-accion"><Icon n="camara" />Reportar daño</Link> : null} /></div>
         ) : (
           <>
             {enTabla && <div className="solo-escritorio-bloque"><TablaPendientes filas={filas} nuevos={nuevos} variasUnidades={!unidadSel && catalogo.unidades.length > 1} /></div>}

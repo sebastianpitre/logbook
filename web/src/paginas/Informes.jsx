@@ -63,7 +63,7 @@ export default function Informes() {
 
   const exportar = async () => {
     const { exportarInforme } = await import('../ui/exportar.js');
-    try { exportarInforme(i, textoFiltros(f, catalogo, i.operadoresFiltro)); } catch (e) { avisar(e.message, 'error'); }
+    try { await exportarInforme(i, textoFiltros(f, catalogo, i.operadoresFiltro)); } catch (e) { avisar(e.message, 'error'); }
   };
   const estadoCumple = (p) => (p == null ? '' : p >= 85 ? 'bueno' : p >= 65 ? 'regular' : 'malo');
 

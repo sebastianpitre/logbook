@@ -1,6 +1,44 @@
 // Notificaciones: campanita dentro de la app + push de la PWA (Web Push con claves VAPID).
 import webpush from 'web-push';
 import { invalido } from './auth.js';
+import { entero } from './comun.js';
+
+/** 12.9 Tipos que se ven en la lista de Avisos (lo operativo). Los demás llegan solo al celular. */
+export const TIPOS_LISTA = new Set(['muy_urgente', 'asignado', 'vencido', 'sin_asignar', 'terminado', 'reabierto', 'compromiso',
+  'tarea_proxima', 'tarea_vencida', 'tarea_terminada', 'repuesto_bajo', 'herramienta_sin_devolver', 'calibracion']);
+/** Grupos del filtro por tipo. */
+export const GRUPOS_AVISO = {
+  pendientes: ['muy_urgente', 'asignado', 'vencido', 'sin_asignar', 'terminado', 'reabierto', 'compromiso'],
+  cronograma: ['tarea_proxima', 'tarea_vencida', 'tarea_terminada'],
+  inventario: ['repuesto_bajo', 'herramienta_sin_devolver', 'calibracion'],
+};
+
+/** Quita el punto doble que quedaba al cerrar una frase con «p. m.» («p. m..»). */
+export const limpiarTexto = (t) => (t == null ? t : String(t).replace(/\b([ap])\. m\.\./g, '$1. m.').replace(/\.{2}(?=\s|$)/g, '.'));
+
+/**
+ * 12.9.4 Marca como resueltos (y leídos) los avisos cuyo motivo ya pasó: el pendiente se cerró, ya tiene responsable,
+ * salió de la espera, ya se verificó… Sin `reporteId` revisa todos (lo corren las tareas programadas).
+ */
+export async function resolverAvisos(db, reporteId = null) {
+  const { rowCount } = await db.query(`update notificaciones n set resuelta = true, leida = true, actualizado = now()
+    from reportes r where r.id = n.reporte_id and not n.resuelta and ($1::int is null or r.id = $1)
+      and (
+        (n.tipo in ('muy_urgente', 'asignado', 'vencido', 'reabierto', 'sin_asignar', 'compromiso') and r.estado in ('terminado', 'verificado', 'anulado'))
+        or (n.tipo = 'sin_asignar' and r.responsable_id is not null)
+        or (n.tipo = 'compromiso' and r.estado <> 'en_espera')
+        or (n.tipo = 'terminado' and r.estado <> 'terminado')
+      )`, [reporteId]);
+  let n2 = 0;
+  if (reporteId == null) {
+    // Mantenimientos del cronograma: el aviso de próximo o vencido se resuelve cuando la tarea se termina
+    ({ rowCount: n2 } = await db.query(`update notificaciones n set resuelta = true, leida = true, actualizado = now()
+      from tareas_programadas t where not n.resuelta and n.reporte_id is null and n.tipo in ('tarea_proxima', 'tarea_vencida', 'tarea_terminada')
+        and n.enlace = '/cronograma/tarea/' || t.id
+        and (t.estado in ('terminada', 'verificada', 'cancelada') and (n.tipo <> 'tarea_terminada' or t.estado <> 'terminada'))`));
+  }
+  return rowCount + n2;
+}
 
 /** Claves VAPID: las del .env (las crea logbook.sh instalar); si faltan, se generan una vez y se guardan en la base. */
 export async function prepararVapid(db, { publica, privada, contacto }) {
@@ -35,16 +73,32 @@ export function crearNotificador({ db, eventos, log, vapid, push = true }) {
   }
 
   /**
-   * Crea la notificación para cada usuario (sin repetir y sin avisarle a quien hizo la acción),
-   * la envía en vivo a la campanita y como push al celular.
+   * Crea el aviso para cada usuario (sin repetir y sin avisarle a quien hizo la acción), lo envía en vivo a la campanita
+   * y como push al celular. 12.9: en la lista de Avisos solo queda lo operativo (TIPOS_LISTA); lo demás va solo al
+   * celular (push y WhatsApp). Un aviso por pendiente y tipo: si ya existe, se actualiza y vuelve a quedar sin leer.
    */
-  async function notificar({ usuarios, excepto = null, reporte, tipo, titulo, texto, enlace = null }) {
+  async function notificar({ usuarios, excepto = null, reporte, tipo, titulo, texto, enlace = null, unidadId = null }) {
     const ids = [...new Set(usuarios.map((u) => (typeof u === 'object' ? u.id : u)))].filter((id) => id && id !== excepto);
     const url = reporte ? `/pendiente/${reporte.id}` : enlace || '/';
+    titulo = limpiarTexto(titulo);
+    texto = limpiarTexto(texto);
+    const enLista = TIPOS_LISTA.has(tipo);
     for (const id of ids) {
-      const { rows } = await db.query('insert into notificaciones (usuario_id, reporte_id, tipo, titulo, texto, enlace) values ($1, $2, $3, $4, $5, $6) returning id',
-        [id, reporte?.id ?? null, tipo, titulo, texto, reporte ? null : enlace]);
-      eventos.emitir({ tipo: 'notificacion', usuarioId: id, id: rows[0].id });
+      if (enLista) {
+        let fila = null;
+        if (reporte) {
+          ({ rows: [fila] } = await db.query(`update notificaciones set titulo = $4, texto = $5, leida = false, resuelta = false, actualizado = now(), veces = veces + 1
+            where id = (select id from notificaciones where usuario_id = $1 and reporte_id = $2 and tipo = $3 order by id desc limit 1) returning id`, [id, reporte.id, tipo, titulo, texto]));
+        } else if (enlace) {
+          ({ rows: [fila] } = await db.query(`update notificaciones set titulo = $4, texto = $5, leida = false, resuelta = false, actualizado = now(), veces = veces + 1
+            where id = (select id from notificaciones where usuario_id = $1 and reporte_id is null and enlace = $2 and tipo = $3 and not resuelta order by id desc limit 1) returning id`, [id, enlace, tipo, titulo, texto]));
+        }
+        if (!fila) {
+          ({ rows: [fila] } = await db.query('insert into notificaciones (usuario_id, reporte_id, tipo, titulo, texto, enlace, unidad_id) values ($1, $2, $3, $4, $5, $6, $7) returning id',
+            [id, reporte?.id ?? null, tipo, titulo, texto, reporte ? null : enlace, reporte?.unidadId ?? unidadId ?? null]));
+        }
+        eventos.emitir({ tipo: 'notificacion', usuarioId: id, id: fila.id });
+      }
       enviarPush(id, { titulo, texto, url, etiqueta: reporte ? `r${reporte.id}-${tipo}` : `${tipo}-${enlace || ''}` })
         .catch((e) => log?.warn?.(e));
       for (const extra of extras) extra({ usuarioId: id, tipo, titulo, texto, url, reporte }).catch((e) => log?.warn?.(e));
@@ -60,11 +114,17 @@ export function crearNotificador({ db, eventos, log, vapid, push = true }) {
 
 export function rutasNotificaciones(app, { db, vapid }) {
   app.get('/api/notificaciones', async (req) => {
+    const tipos = GRUPOS_AVISO[req.query.grupo] || [...TIPOS_LISTA];
+    const unidad = entero(req.query.unidad);
     const { rows } = await db.query(
-      `select n.id, n.reporte_id, n.enlace, n.tipo, n.titulo, n.texto, n.leida, n.creado from notificaciones n
-        where n.usuario_id = $1 order by n.id desc limit 60`, [req.usuario.id]);
-    const { rows: [c] } = await db.query('select count(*)::int as n from notificaciones where usuario_id = $1 and not leida', [req.usuario.id]);
-    return { noLeidas: c.n, filas: rows.map((r) => ({ id: r.id, reporteId: r.reporte_id, enlace: r.enlace, tipo: r.tipo, titulo: r.titulo, texto: r.texto, leida: r.leida, creado: r.creado })) };
+      `select n.id, n.reporte_id, n.enlace, n.tipo, n.titulo, n.texto, n.leida, n.resuelta, n.creado, coalesce(n.actualizado, n.creado) as actualizado, n.veces,
+          un.sigla as unidad from notificaciones n left join unidades un on un.id = n.unidad_id
+        where n.usuario_id = $1 and n.tipo = any($2) and ($3::int is null or n.unidad_id = $3) and ($4::boolean is false or not n.leida)
+        order by n.leida, coalesce(n.actualizado, n.creado) desc limit 80`, [req.usuario.id, tipos, unidad, req.query.noLeidas === '1']);
+    const { rows: [c] } = await db.query('select count(*)::int as n from notificaciones where usuario_id = $1 and not leida and tipo = any($2)', [req.usuario.id, [...TIPOS_LISTA]]);
+    const { rows: unidades } = await db.query(`select distinct un.id, un.sigla, un.nombre from notificaciones n join unidades un on un.id = n.unidad_id where n.usuario_id = $1 order by un.nombre`, [req.usuario.id]);
+    return { noLeidas: c.n, unidades, filas: rows.map((r) => ({ id: r.id, reporteId: r.reporte_id, enlace: r.enlace, tipo: r.tipo, titulo: r.titulo, texto: limpiarTexto(r.texto),
+      leida: r.leida, resuelta: r.resuelta, creado: r.creado, actualizado: r.actualizado, veces: r.veces, unidad: r.unidad })) };
   });
 
   app.post('/api/notificaciones/leer', {

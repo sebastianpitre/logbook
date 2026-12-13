@@ -73,6 +73,10 @@ export const AJUSTES_POR_DEFECTO = {
   horasVerificacionAuto: 48,
   /** Chequeo programado: cada cuántos días debe revisarse cada habitación (0 = sin programa). */
   chequeoCadaDias: 0,
+  /** 12.7.3 Días con una herramienta prestada antes de avisar que no se ha devuelto. */
+  herramientasDiasAviso: 7,
+  /** 12.7.4 Días de anticipación para avisar la calibración de los equipos de medición. */
+  calibracionDiasAviso: 15,
 };
 
 /** Prioridad que corresponde a una habitación fuera de servicio (6.1 del documento de mejoras). */

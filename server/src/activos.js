@@ -19,6 +19,7 @@ import {
   limpiarDatosClase, siglaClaseValida, validarCampos, leerTablaActivos, validarActivos, CAMPOS_BASE,
 } from './logic/activos.js';
 import { pdfEtiquetas } from './pdf.js';
+import { repuestosDeActivo } from './inventario.js';
 
 const PEND = `(${PENDIENTES.map((e) => `'${e}'`).join(',')})`;
 
@@ -55,7 +56,7 @@ export function mapActivo(r, { basico = false } = {}) {
     id: r.id, codigo: r.codigo, nombre: r.nombre, claseId: r.clase_id, clase: r.clase_nombre || r.tipo, claseSigla: r.clase_sigla, grupo: r.clase_grupo,
     tipo: r.clase_nombre || r.tipo, unidadId: r.unidad_id, unidad: r.unidad_nombre, sigla: r.unidad_sigla, ubicacionId: r.ubicacion_id, ubicacion: r.ubicacion,
     ubicacionClase: r.ubicacion_clase, estado: r.estado, activo: r.activo, marca: r.marca, modelo: r.modelo, serie: r.serie, capacidad: r.capacidad,
-    voltaje: r.voltaje, refrigerante: r.refrigerante, dimensiones: r.dimensiones, material: r.material, datos: r.datos || {},
+    voltaje: r.voltaje, refrigerante: r.refrigerante, dimensiones: r.dimensiones, material: r.material, accesorios: r.accesorios || null, datos: r.datos || {},
     fallas: r.fallas ?? 0, abiertos: r.abiertos ?? 0, fotoId: r.foto_id ?? null, camposClase: clase.campos,
   };
   if (basico) return a;
@@ -133,6 +134,64 @@ export async function actualizarEstadoPorReportes(db, equipoId) {
   });
 }
 
+/** Hoja de vida completa del activo (pantalla y PDF), según los permisos de `u`. `r`: fila de SQL_ACTIVO. */
+export async function hojaDeVida(db, r, u) {
+  const basico = !completo(u);
+  const { rows: reps } = await db.query(`${SQL_REPORTE} where r.equipo_id = $1 order by r.creado desc`, [r.id]);
+  const reportes = reps.map(mapReporte);
+  const acciones = {
+    reportar: r.estado !== 'dado_de_baja',
+    editar: P.editarActivos(u),
+    operar: P.operarActivos(u) && r.estado !== 'dado_de_baja',
+    estado: P.editarActivos(u) && r.estado !== 'dado_de_baja',
+    trasladar: P.trasladarActivos(u) && r.estado !== 'dado_de_baja',
+    mantenimiento: P.mantenimientoActivo(u) && r.estado !== 'dado_de_baja',
+    documentos: P.documentosActivo(u) && r.estado !== 'dado_de_baja',
+    baja: P.bajaActivos(u) && r.estado !== 'dado_de_baja',
+    reactivar: P.bajaActivos(u) && r.estado === 'dado_de_baja',
+    pdf: P.hojaActivo(u),
+  };
+  if (basico) return { ...mapActivo(r, { basico: true }), reportes: reportes.filter((x) => PENDIENTES.includes(x.estado) || x.estado === 'terminado'), acciones, basico: true };
+  const hoy = hoyBogota();
+  const [hist, docs, prevs, crono, proximas] = await Promise.all([
+    db.query(`select h.*, us.nombre as usuario from activo_historial h left join usuarios us on us.id = h.usuario_id where h.equipo_id = $1 order by h.creado desc, h.id desc`, [r.id]),
+    db.query(`select d.id, d.tipo, d.nombre, d.mime, d.bytes, d.creado, us.nombre as usuario from activo_documentos d left join usuarios us on us.id = d.subido_por
+      where d.equipo_id = $1 and d.activo order by d.tipo, d.id`, [r.id]),
+    db.query(`select p.id, p.titulo, p.proxima, p.cada, p.unidad_tiempo, p.activo from preventivos p where p.equipo_id = $1 and p.activo order by p.proxima`, [r.id]),
+    db.query(`select x.*, t.nombre as tarea, t.codigo as tarea_codigo, t.id as tarea_id, us.nombre as usuario, pl.codigo as formato
+      from tarea_activos x join tareas_programadas t on t.id = x.tarea_id join planes p on p.id = t.plan_id left join plantillas pl on pl.id = p.plantilla_id
+      left join usuarios us on us.id = x.usuario_id where x.equipo_id = $1 order by x.registrado_en desc`, [r.id]),
+    // Tareas del cronograma que incluyen este activo (próximas o en curso)
+    db.query(`select t.id, t.nombre, t.fecha, t.estado, p.dias_aviso from tareas_programadas t join planes p on p.id = t.plan_id
+      where t.unidad_id = $1 and t.estado in ('programada', 'en_ejecucion') and p.activo
+        and (case when t.activos is not null then $2 = any(t.activos) when p.alcance = 'seleccion' then $2 = any(p.activos) else p.clase_id = $3 end)
+        and not exists (select 1 from tarea_activos x where x.tarea_id = t.id and x.equipo_id = $2)
+      order by t.fecha limit 5`, [r.unidad_id, r.id, r.clase_id]),
+  ]);
+  const historial = [
+    ...hist.rows.map((h) => ({ id: h.id, tipo: h.tipo, descripcion: h.descripcion, datos: h.datos, costo: Number(h.costo), creado: h.creado,
+      usuario: h.nombre_actor ? (h.usuario ? `${h.nombre_actor} (${h.usuario})` : h.nombre_actor) : h.usuario })),
+    // Mantenimientos del cronograma: quedan en la hoja de vida de cada activo atendido
+    ...crono.rows.map((x) => ({ id: `t${x.id}`, tipo: 'cronograma', descripcion: x.tarea, costo: Number(x.costo), creado: x.registrado_en,
+      datos: { tareaId: x.tarea_id, codigo: x.tarea_codigo, resultado: x.resultado, motivo: x.motivo, observaciones: x.observaciones, reporteId: x.reporte_id, formato: x.formato },
+      usuario: x.nombre_actor ? `${x.nombre_actor} (${x.usuario})` : x.usuario })),
+  ].sort((a, b) => new Date(b.creado) - new Date(a.creado));
+  const indicadores = indicadoresActivo({
+    reportes, mantenimientos: historial.filter((h) => h.tipo === 'mantenimiento' || h.tipo === 'cronograma'), valor: r.valor,
+    estados: historial.filter((h) => h.tipo === 'estado' || h.tipo === 'baja').map((h) => ({ creado: h.creado, a: h.datos?.a || (h.tipo === 'baja' ? 'dado_de_baja' : null) })),
+  });
+  const candidatos = [
+    ...prevs.rows.map((p) => ({ tipo: 'preventivo', id: p.id, titulo: p.titulo, fecha: p.proxima })),
+    ...proximas.rows.filter((t) => t.fecha >= hoy || t.estado === 'en_ejecucion').map((t) => ({ tipo: 'cronograma', id: t.id, titulo: t.nombre, fecha: t.fecha })),
+  ].sort((a, b) => (a.fecha < b.fecha ? -1 : 1));
+  const proximo = candidatos[0] || null;
+  // Para marcarlo desde el QR: tareas ya visibles en el tablero que lo incluyen y aún no lo tienen marcado
+  const tareasEnCurso = proximas.rows.filter((t) => t.estado === 'en_ejecucion' || sumarDias(t.fecha, -t.dias_aviso) <= hoy).map((t) => ({ id: t.id, nombre: t.nombre, fecha: t.fecha }));
+  const repuestos = await repuestosDeActivo(db, r.id);
+  const hoja = { ...mapActivo(r), reportes, historial, repuestos, documentos: docs.rows, preventivos: prevs.rows, indicadores, proximo, tareasEnCurso, acciones, basico: false };
+  return P.valoresActivo(u) ? hoja : sinValores(hoja);
+}
+
 export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
   const avisoCambio = (unidadId) => eventos.emitir({ tipo: 'activo', unidadId });
   const dirDocs = path.join(dirFotos, 'documentos');
@@ -195,6 +254,9 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
     const add = (sql, v) => { val.push(v); cond.push(sql.replace('?', `$${val.length}`)); };
     if (entero(q.unidad)) add('e.unidad_id = ?', entero(q.unidad));
     if (entero(q.ubicacion)) add('e.ubicacion_id = ?', entero(q.ubicacion));
+    // 12.5.1 Varias ubicaciones a la vez: ?ubicaciones=1,2,3
+    const varias = String(q.ubicaciones || '').split(',').map(Number).filter((x) => x > 0);
+    if (varias.length) add('e.ubicacion_id = any(?)', varias.slice(0, 500));
     if (entero(q.clase)) add('e.clase_id = ?', entero(q.clase));
     if (q.grupo && GRUPOS_ACTIVO.includes(q.grupo)) add('ca.grupo = ?', q.grupo);
     if (ESTADOS_ACTIVO.includes(q.estado)) add('e.estado = ?', q.estado);
@@ -235,60 +297,7 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
   // ---------- Hoja de vida (por id o por código: el QR lleva el código)
   app.get('/api/activos/:ref', async (req) => {
     const r = await cargar(req, req.params.ref);
-    const u = req.usuario;
-    const basico = !completo(u);
-    const { rows: reps } = await db.query(`${SQL_REPORTE} where r.equipo_id = $1 order by r.creado desc`, [r.id]);
-    const reportes = reps.map(mapReporte);
-    const acciones = {
-      reportar: r.estado !== 'dado_de_baja',
-      editar: P.editarActivos(u),
-      operar: P.operarActivos(u) && r.estado !== 'dado_de_baja',
-      estado: P.editarActivos(u) && r.estado !== 'dado_de_baja',
-      trasladar: P.trasladarActivos(u) && r.estado !== 'dado_de_baja',
-      mantenimiento: P.mantenimientoActivo(u) && r.estado !== 'dado_de_baja',
-      documentos: P.documentosActivo(u) && r.estado !== 'dado_de_baja',
-      baja: P.bajaActivos(u) && r.estado !== 'dado_de_baja',
-      reactivar: P.bajaActivos(u) && r.estado === 'dado_de_baja',
-      pdf: P.formatosPdf(u),
-    };
-    if (basico) return { ...mapActivo(r, { basico: true }), reportes: reportes.filter((x) => PENDIENTES.includes(x.estado) || x.estado === 'terminado'), acciones, basico: true };
-    const hoy = hoyBogota();
-    const [hist, docs, prevs, crono, proximas] = await Promise.all([
-      db.query(`select h.*, us.nombre as usuario from activo_historial h left join usuarios us on us.id = h.usuario_id where h.equipo_id = $1 order by h.creado desc, h.id desc`, [r.id]),
-      db.query(`select d.id, d.tipo, d.nombre, d.mime, d.bytes, d.creado, us.nombre as usuario from activo_documentos d left join usuarios us on us.id = d.subido_por
-        where d.equipo_id = $1 and d.activo order by d.tipo, d.id`, [r.id]),
-      db.query(`select p.id, p.titulo, p.proxima, p.cada, p.unidad_tiempo, p.activo from preventivos p where p.equipo_id = $1 and p.activo order by p.proxima`, [r.id]),
-      db.query(`select x.*, t.nombre as tarea, t.codigo as tarea_codigo, t.id as tarea_id, us.nombre as usuario, pl.codigo as formato
-        from tarea_activos x join tareas_programadas t on t.id = x.tarea_id join planes p on p.id = t.plan_id left join plantillas pl on pl.id = p.plantilla_id
-        left join usuarios us on us.id = x.usuario_id where x.equipo_id = $1 order by x.registrado_en desc`, [r.id]),
-      // Tareas del cronograma que incluyen este activo (próximas o en curso)
-      db.query(`select t.id, t.nombre, t.fecha, t.estado, p.dias_aviso from tareas_programadas t join planes p on p.id = t.plan_id
-        where t.unidad_id = $1 and t.estado in ('programada', 'en_ejecucion') and p.activo
-          and (case when t.activos is not null then $2 = any(t.activos) when p.alcance = 'seleccion' then $2 = any(p.activos) else p.clase_id = $3 end)
-          and not exists (select 1 from tarea_activos x where x.tarea_id = t.id and x.equipo_id = $2)
-        order by t.fecha limit 5`, [r.unidad_id, r.id, r.clase_id]),
-    ]);
-    const historial = [
-      ...hist.rows.map((h) => ({ id: h.id, tipo: h.tipo, descripcion: h.descripcion, datos: h.datos, costo: Number(h.costo), creado: h.creado,
-        usuario: h.nombre_actor ? (h.usuario ? `${h.nombre_actor} (${h.usuario})` : h.nombre_actor) : h.usuario })),
-      // Mantenimientos del cronograma: quedan en la hoja de vida de cada activo atendido
-      ...crono.rows.map((x) => ({ id: `t${x.id}`, tipo: 'cronograma', descripcion: x.tarea, costo: Number(x.costo), creado: x.registrado_en,
-        datos: { tareaId: x.tarea_id, codigo: x.tarea_codigo, resultado: x.resultado, motivo: x.motivo, observaciones: x.observaciones, reporteId: x.reporte_id, formato: x.formato },
-        usuario: x.nombre_actor ? `${x.nombre_actor} (${x.usuario})` : x.usuario })),
-    ].sort((a, b) => new Date(b.creado) - new Date(a.creado));
-    const indicadores = indicadoresActivo({
-      reportes, mantenimientos: historial.filter((h) => h.tipo === 'mantenimiento' || h.tipo === 'cronograma'), valor: r.valor,
-      estados: historial.filter((h) => h.tipo === 'estado' || h.tipo === 'baja').map((h) => ({ creado: h.creado, a: h.datos?.a || (h.tipo === 'baja' ? 'dado_de_baja' : null) })),
-    });
-    const candidatos = [
-      ...prevs.rows.map((p) => ({ tipo: 'preventivo', id: p.id, titulo: p.titulo, fecha: p.proxima })),
-      ...proximas.rows.filter((t) => t.fecha >= hoy || t.estado === 'en_ejecucion').map((t) => ({ tipo: 'cronograma', id: t.id, titulo: t.nombre, fecha: t.fecha })),
-    ].sort((a, b) => (a.fecha < b.fecha ? -1 : 1));
-    const proximo = candidatos[0] || null;
-    // Para marcarlo desde el QR: tareas ya visibles en el tablero que lo incluyen y aún no lo tienen marcado
-    const tareasEnCurso = proximas.rows.filter((t) => t.estado === 'en_ejecucion' || sumarDias(t.fecha, -t.dias_aviso) <= hoy).map((t) => ({ id: t.id, nombre: t.nombre, fecha: t.fecha }));
-    const hoja = { ...mapActivo(r), reportes, historial, documentos: docs.rows, preventivos: prevs.rows, indicadores, proximo, tareasEnCurso, acciones, basico: false };
-    return P.valoresActivo(u) ? hoja : sinValores(hoja);
+    return hojaDeVida(db, r, req.usuario);
   });
 
   // ---------- Crear y editar
@@ -297,7 +306,7 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
     unidadId: { type: 'integer' }, claseId: { type: 'integer' }, ubicacionId: { type: ['integer', 'null'] }, nombre: { type: 'string', minLength: 2, maxLength: 80 },
     marca: { type: ['string', 'null'], maxLength: 60 }, modelo: { type: ['string', 'null'], maxLength: 60 }, serie: { type: ['string', 'null'], maxLength: 60 },
     capacidad: { type: ['string', 'null'], maxLength: 60 }, voltaje: { type: ['string', 'null'], maxLength: 40 }, refrigerante: { type: ['string', 'null'], maxLength: 40 },
-    dimensiones: { type: ['string', 'null'], maxLength: 60 }, material: { type: ['string', 'null'], maxLength: 60 }, datos: { type: 'object' },
+    dimensiones: { type: ['string', 'null'], maxLength: 60 }, material: { type: ['string', 'null'], maxLength: 60 }, accesorios: { type: ['string', 'null'], maxLength: 300 }, datos: { type: 'object' },
     proveedorId: { type: ['integer', 'null'] }, fechaCompra: { type: ['string', 'null'], maxLength: 10 }, factura: { type: ['string', 'null'], maxLength: 60 },
     valor: { type: ['number', 'null'], minimum: 0, maximum: 1e11 }, garantiaHasta: { type: ['string', 'null'], maxLength: 10 },
     vidaUtilAnos: { type: ['number', 'null'], minimum: 0, maximum: 100 }, notas: { type: ['string', 'null'], maxLength: 1000 } } };
@@ -331,11 +340,11 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
       await revisarSerie(c, serie);
       const codigo = await nuevoCodigo(c, b.unidadId, clase.sigla);
       const { rows: [e] } = await c.query(`insert into equipos (unidad_id, ubicacion_id, clase_id, tipo, codigo, nombre, marca, modelo, serie, capacidad, voltaje, refrigerante,
-          dimensiones, material, datos, proveedor_id, fecha_compra, factura, valor, garantia_hasta, vida_util_anos, notas)
-        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) returning id`,
+          dimensiones, material, datos, proveedor_id, fecha_compra, factura, valor, garantia_hasta, vida_util_anos, notas, accesorios)
+        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23) returning id`,
       [b.unidadId, b.ubicacionId || null, clase.id, clase.nombre, codigo, b.nombre.trim(), txt(b.marca), txt(b.modelo), serie, txt(b.capacidad), txt(b.voltaje), txt(b.refrigerante),
         txt(b.dimensiones), txt(b.material), JSON.stringify(d.datos), b.proveedorId || null, fecha(b.fechaCompra, 'Fecha de compra'), txt(b.factura), b.valor ?? null,
-        fecha(b.garantiaHasta, 'Fin de la garantía'), b.vidaUtilAnos ?? (clase.vida_util_anos == null ? null : Number(clase.vida_util_anos)), txt(b.notas, 1000)]);
+        fecha(b.garantiaHasta, 'Fin de la garantía'), b.vidaUtilAnos ?? (clase.vida_util_anos == null ? null : Number(clase.vida_util_anos)), txt(b.notas, 1000), txt(b.accesorios, 300)]);
       await registrarHistorial(c, { equipoId: e.id, tipo: 'creado', descripcion: `Registrado como ${codigo}`, usuarioId: u.id, nombre: nombreActor(u) });
       return { id: e.id, codigo };
     });
@@ -364,13 +373,13 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
       const v = (k, col, fn = txt) => (has(k) ? fn(b[k]) : r[col]);
       await c.query(`update equipos set unidad_id = $2, ubicacion_id = $3, clase_id = $4, tipo = $5, nombre = $6, marca = $7, modelo = $8, serie = $9, capacidad = $10,
           voltaje = $11, refrigerante = $12, dimensiones = $13, material = $14, datos = $15, proveedor_id = $16, fecha_compra = $17, factura = $18, valor = $19,
-          garantia_hasta = $20, vida_util_anos = $21, notas = $22, actualizado = now(),
+          garantia_hasta = $20, vida_util_anos = $21, notas = $22, accesorios = $23, actualizado = now(),
           aviso_garantia_en = case when $20::date is distinct from garantia_hasta then null else aviso_garantia_en end where id = $1`,
       [r.id, unidadId, ubicacionId || null, clase.id, clase.nombre, has('nombre') ? b.nombre.trim() : r.nombre, v('marca', 'marca'), v('modelo', 'modelo'),
         has('serie') ? txt(b.serie, 60) : r.serie, v('capacidad', 'capacidad'), v('voltaje', 'voltaje'), v('refrigerante', 'refrigerante'), v('dimensiones', 'dimensiones'),
         v('material', 'material'), JSON.stringify(d.datos), has('proveedorId') ? b.proveedorId || null : r.proveedor_id,
         has('fechaCompra') ? fecha(b.fechaCompra, 'Fecha de compra') : r.fecha_compra, v('factura', 'factura'), has('valor') ? b.valor : r.valor,
-        has('garantiaHasta') ? fecha(b.garantiaHasta, 'Fin de la garantía') : r.garantia_hasta, has('vidaUtilAnos') ? b.vidaUtilAnos : r.vida_util_anos, v('notas', 'notas', (x) => txt(x, 1000))]);
+        has('garantiaHasta') ? fecha(b.garantiaHasta, 'Fin de la garantía') : r.garantia_hasta, has('vidaUtilAnos') ? b.vidaUtilAnos : r.vida_util_anos, v('notas', 'notas', (x) => txt(x, 1000)), v('accesorios', 'accesorios', (x) => txt(x, 300))]);
       if ((ubicacionId || null) !== (r.ubicacion_id || null)) {
         await registrarHistorial(c, { equipoId: r.id, tipo: 'traslado', descripcion: `De ${etiquetaUb(r.ubicacion_id ? { nombre: r.ubicacion, clase: r.ubicacion_clase } : null)} a ${etiquetaUb(ub)}`,
           datos: { de: r.ubicacion_id, a: ubicacionId || null }, usuarioId: u.id, nombre: nombreActor(u) });
@@ -573,7 +582,7 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
       activos: lista.map((a) => ({ codigo: a.codigo, nombre: a.nombre, clase: a.clase, unidad: a.sigla, ubicacion: [a.sigla, a.ubicacion ? (a.ubicacionClase === 'habitacion' ? `Hab. ${a.ubicacion}` : a.ubicacion) : ''].filter(Boolean).join(' · ') })),
       url: (codigo) => `${base}/activo/${encodeURIComponent(codigo)}`, ancho, alto, logo: empresa.logo, empresa: empresa.nombreCorto,
     });
-    reply.header('Content-Disposition', `inline; filename="etiquetas-activos-${hoyBogota()}.pdf"`).type('application/pdf');
+    reply.header('Content-Disposition', `${req.query.descargar === '1' ? 'attachment' : 'inline'}; filename="Etiquetas de activos ${hoyBogota()}.pdf"`).type('application/pdf');
     return reply.send(pdf);
   });
 

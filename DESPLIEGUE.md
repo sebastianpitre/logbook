@@ -88,6 +88,15 @@ Solo hay que volver a compilar si cambia el ícono, el nombre o el empaquetado: 
 3. Deje por escrito quién es el titular de la cuenta y de la llave, y cómo se entregan si el ingeniero deja de prestar el servicio.
 4. Pruebe la instalación en un celular Android sin modo desarrollador.
 
+## Letra Inter en los computadores de la oficina (para los Excel)
+
+Los PDF y la página ya traen la letra Inter. Los Excel la piden por nombre: si el computador no la tiene, Excel la cambia por otra y todo sigue funcionando, solo se ve distinto. Para verlos igual:
+
+1. Descargue Inter desde https://rsms.me/inter/ (botón «Download») o desde Google Fonts (buscar «Inter»).
+2. Abra el ZIP, entre a la carpeta de fuentes y seleccione los archivos `Inter-Regular`, `Inter-Medium`, `Inter-SemiBold` e `Inter-Bold` (y los `InterDisplay-…` si quiere).
+3. Windows: clic derecho › «Instalar para todos los usuarios». Mac: doble clic › «Instalar tipo de letra».
+4. Cierre y vuelva a abrir Excel.
+
 ## Otros comandos
 
 | Comando | Qué hace |
@@ -99,6 +108,7 @@ Solo hay que volver a compilar si cambia el ícono, el nombre o el empaquetado: 
 | `sudo ./logbook.sh clave 1065000111` | Nueva clave aleatoria para un usuario (deberá cambiarla al entrar) |
 | `sudo ./logbook.sh consola` | Consola de PostgreSQL |
 | `sudo ./logbook.sh puertos` | Igual que `sudo puertos` (mapa y control de puertos del servidor) |
+| `sudo ./logbook.sh limpiar-prueba` | Saca un respaldo y borra los pendientes de prueba ALD-0001 a ALD-0004 (o los códigos que se le den), con fotos e historial, y reinicia la numeración. `--activo=ALD-AA-0001` borra además ese activo de ejemplo |
 | `sudo ./logbook.sh superadmin` | Crea o recupera la cuenta oculta del Superadministrador: clave nueva y verificación en dos pasos desde cero |
 | `sudo ./logbook.sh apk` | Compila la app de Android firmada y la publica en `/descargas/logbook.apk` (ver abajo) |
 | `sudo ./logbook.sh demo` | BORRA todo y carga datos ficticios (pide escribir BORRAR y respalda antes) |

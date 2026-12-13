@@ -173,7 +173,7 @@ export async function cargarDemo({ databaseUrl, dirFotos, admin = {}, log = cons
   const db = crearPool(databaseUrl);
   try {
     await migrar(db);
-    await db.query(`truncate table repuesto_movimientos, repuestos, chequeos, listas_chequeo, materiales, notificaciones, suscripciones_push, bloqueos, reporte_historial, reporte_fotos, comentarios,
+    await db.query(`truncate table herramienta_movimientos, herramientas, repuesto_reservas, repuesto_existencias, repuesto_movimientos, repuestos, documentos_generados, chequeos, listas_chequeo, materiales, notificaciones, suscripciones_push, bloqueos, reporte_historial, reporte_fotos, comentarios,
       tarea_documentos, tarea_activos, tareas_programadas, cronogramas, planes, plantillas, reportes, preventivos, activo_historial, activo_documentos, consecutivos_activo, equipos, clases_activo, proveedores, auditoria, sesiones, usuario_unidades, usuarios, ubicaciones, unidades, categorias, prioridades, ajustes restart identity cascade`);
     fs.rmSync(path.join(dirFotos, 'demo'), { recursive: true, force: true });
     await sembrar(db, { warn: (m) => log.log(m) }, admin);
@@ -444,12 +444,32 @@ async function cargarMejorasDemo(db) {
   await db.query(`update ubicaciones set tarifa_hora = 35000 where clase = 'habitacion' and nombre in ('102', '202')`);
   // Mano de obra propia en parte de lo verificado (para que el informe de costos la muestre)
   await db.query(`update reportes set costo_mano_obra = 15000 + (id % 4) * 5000 where estado = 'verificado' and id % 3 = 0`);
-  for (const [nombre, um, existencia, minimo, valor] of [
-    ['Filtro de aire 12x24', 'und', 14, 6, 9000], ['Bombillo LED 9 W', 'und', 3, 10, 8000], ['Empaque de sanitario', 'und', 9, 4, 6500],
-    ['Silicona transparente', 'tubo', 5, 2, 14000], ['Cable 12 AWG', 'm', 60, 20, 2500],
+  // 12.8 Repuestos con existencia por motel (bodega) y 12.7 herramientas. Todo inventado.
+  const { rows: un } = await db.query(`select id, sigla from unidades order by id`);
+  const { registrarMovimiento } = await import('./inventario.js');
+  for (const [nombre, categoria, um, existencias, minimo, valor] of [
+    ['Filtro de aire 12x24', 'Aires', 'und', [14, 6], 6, 9000], ['Bombillo LED 9 W', 'Eléctrico', 'und', [3, 12], 10, 8000], ['Empaque de sanitario', 'Plomería', 'und', [9, 4], 4, 6500],
+    ['Silicona transparente', 'Plomería', 'und', [5, 1], 2, 14000], ['Cable 12 AWG', 'Eléctrico', 'm', [60, 30], 20, 2500], ['Cilindro de chapa', 'Cerrajería', 'und', [2, 3], 2, 38000],
   ]) {
-    const { rows: [r] } = await db.query('insert into repuestos (nombre, unidad_medida, existencia, minimo, valor_unitario) values ($1,$2,$3,$4,$5) returning id', [nombre, um, existencia, minimo, valor]);
-    await db.query(`insert into repuesto_movimientos (repuesto_id, cantidad, motivo, creado) values ($1, $2, 'inicial', now() - interval '20 days')`, [r.id, existencia]);
+    const { rows: [r] } = await db.query(`insert into repuestos (nombre, categoria, unidad_medida, minimo, valor_unitario) values ($1,$2,$3,$4,$5) returning id`, [nombre, categoria, um, minimo, valor]);
+    await db.query(`update repuestos set codigo = 'REP-' || lpad(id::text, 4, '0') where id = $1`, [r.id]);
+    for (const [i, u] of un.entries()) if (existencias[i]) await registrarMovimiento(db, { repuestoId: r.id, unidadId: u.id, tipo: 'inicial', cantidad: existencias[i], costoUnitario: valor, motivo: 'existencia inicial', nombre: 'Demo' });
+  }
+  const { rows: [tec] } = await db.query(`select id from usuarios where rol = 'operador' order by id limit 1`);
+  let n = 0;
+  for (const [nombre, tipo, marca, iu, extra] of [
+    ['Taladro percutor', 'electrica', 'Demo Tools', 0, {}], ['Multímetro digital', 'medicion', 'Medix Demo', 0, { proxima: 10 }], ['Pinza amperimétrica', 'medicion', 'Medix Demo', 1, { proxima: 200 }],
+    ['Escalera de tijera 6 pasos', 'manual', 'Altura Demo', 0, { prestada: 9 }], ['Arnés de seguridad', 'seguridad', 'Segura Demo', 0, {}], ['Juego de llaves', 'manual', 'Demo Tools', 1, { prestada: 2 }],
+  ]) {
+    n += 1;
+    const u = un[iu] || un[0];
+    if (!u) break;
+    const { rows: [h] } = await db.query(`insert into herramientas (codigo, nombre, tipo, marca, unidad_id, bodega, valor, proxima_calibracion, ultima_calibracion, estado, prestada_a, prestada_desde)
+      values ($1,$2,$3,$4,$5,'Taller',$6,$7,$8,$9,$10, case when $11::int is null then null else now() - make_interval(days => $11::int) end) returning id`,
+    [`HER-${String(n).padStart(4, '0')}`, nombre, tipo, marca, u.id, 100000 + n * 50000, extra.proxima ? sumarDias(hoyBogota(), extra.proxima) : null,
+      extra.proxima ? sumarDias(hoyBogota(), extra.proxima - 365) : null, extra.prestada && tec ? 'prestada' : 'disponible', extra.prestada && tec ? tec.id : null, extra.prestada && tec ? extra.prestada : null]);
+    await db.query(`insert into herramienta_movimientos (herramienta_id, tipo, nota, nombre_actor) values ($1, 'creada', 'Registrada (demo)', 'Demo')`, [h.id]);
+    if (extra.prestada && tec) await db.query(`insert into herramienta_movimientos (herramienta_id, tipo, tecnico_id, nombre_actor, creado) values ($1, 'entrega', $2, 'Demo', now() - make_interval(days => $3::int))`, [h.id, tec.id, extra.prestada]);
   }
   // Chequeos recientes en la mayoría de habitaciones: algunas quedan atrasadas para el aviso del chequeo programado
   await db.query(`insert into chequeos (ubicacion_id, nombre_actor, resultados, creado)

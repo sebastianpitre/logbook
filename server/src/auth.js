@@ -64,6 +64,7 @@ export function mensajeSesionCerrada(motivo, detalle = {}) {
     case 'cerrada_usuario': return 'Usted cerró esta sesión desde otro dispositivo.';
     case 'no_fui_yo': return 'Esta sesión se cerró porque se reportó un ingreso no reconocido.';
     case 'inactividad': return 'Su sesión se cerró por inactividad.';
+    case 'enlace_vencido': return 'El enlace del documento venció. Vuelva a descargarlo desde Logbook.';
     case 'rol_bloqueado': return 'Su acceso está bloqueado temporalmente. Consulte con la administración.';
     case 'suspendido': return detalle.hasta ? `Su usuario está bloqueado hasta el ${formatoFecha(detalle.hasta)} a las ${formatoHora(detalle.hasta)}`.replace(/\.?$/, '.') : 'Su usuario está bloqueado. Consulte con la administración.';
     default: return 'Inicie sesión para continuar.';
@@ -126,12 +127,41 @@ export function rutasAuth(app, { db, seguro, intentosIngreso = 8, notificar = nu
     }
   }
 
+  // 12.4 Enlaces firmados para descargar documentos (PDF) sin depender de la cookie: la app instalada en iPhone abre
+  // los archivos en Safari, que no comparte la sesión, y el APK los abre en Chrome. Valen 10 minutos y solo para esa
+  // dirección exacta (con sus filtros), y solo en rutas de documentos.
+  const claveEnlaces = crypto.randomBytes(32);
+  const RUTA_DOCUMENTO = /^\/api\/[a-z0-9/._-]*(pdf|etiquetas|qr)[a-z0-9/._-]*(\?|$)/i;
+  const sinDl = (url) => { const [ruta, q = ''] = url.split('?'); const p = new URLSearchParams(q); p.delete('dl'); const t = p.toString(); return t ? `${ruta}?${t}` : ruta; };
+  const firmaEnlace = (txt) => crypto.createHmac('sha256', claveEnlaces).update(txt).digest('base64url').slice(0, 32);
+  app.post('/api/descargas/enlace', async (req) => {
+    const ruta = String(req.body?.ruta || '');
+    if (!req.usuario || !RUTA_DOCUMENTO.test(ruta) || ruta.length > 1500) throw invalido('Ese documento no se puede descargar así.');
+    const base = sinDl(ruta);
+    const datos = Buffer.from(JSON.stringify({ u: req.usuario.id, e: Date.now() + 10 * 60000 })).toString('base64url');
+    return { url: `${base}${base.includes('?') ? '&' : '?'}dl=${datos}.${firmaEnlace(`${datos}|${base}`)}` };
+  });
+
   // Sesión en cada petición a /api
   app.addHook('onRequest', async (req) => {
     req.usuario = null;
     req.sesionCerrada = null;
     if (!req.url.startsWith('/api/')) return;
     const t = req.cookies?.[COOKIE];
+    if (!t && req.method === 'GET' && req.url.includes('dl=')) {
+      const dl = new URLSearchParams(req.url.split('?')[1] || '').get('dl') || '';
+      const [datos, firma] = dl.split('.');
+      const base = sinDl(req.url);
+      if (!datos || !firma || !RUTA_DOCUMENTO.test(base)) return;
+      const esperada = firmaEnlace(`${datos}|${base}`);
+      if (firma.length !== esperada.length || !crypto.timingSafeEqual(Buffer.from(firma), Buffer.from(esperada))) return;
+      let x;
+      try { x = JSON.parse(Buffer.from(datos, 'base64url').toString()); } catch { return; }
+      if (!(x.e > Date.now())) { req.sesionCerrada = { motivo: 'enlace_vencido' }; return; }
+      const u = await cargarUsuario(db, 'u.activo and u.id = $1', x.u);
+      if (u && !u._rolBloqueado && !u._suspendido) { u.porEnlace = true; req.usuario = u; }
+      return;
+    }
     if (!t) return;
     const id = sha(t);
     const { rows: [ses] } = await db.query(`select usuario_id, persona, ref, ultima_actividad, ultima_actividad < now() - interval '1 minute' as viejo
@@ -241,7 +271,7 @@ export function rutasAuth(app, { db, seguro, intentosIngreso = 8, notificar = nu
     // Bloqueo temporal: no se revisa la clave hasta que pase el tiempo (o la administración restablezca la clave)
     if (u?.activo && u.bloqueado_hasta && new Date(u.bloqueado_hasta) > new Date()) {
       await fallo('usuario bloqueado');
-      throw new ErrorHttp(423, `Usuario bloqueado por intentos fallidos hasta las ${formatoHora(u.bloqueado_hasta)}. Espere o pida a la administración que restablezca la contraseña.`);
+      throw new ErrorHttp(423, `Usuario bloqueado por intentos fallidos hasta las ${formatoHora(u.bloqueado_hasta).replace(/\.$/, "")}. Espere o pida a la administración que restablezca la contraseña.`);
     }
     // Se compara siempre para no revelar por el tiempo de respuesta si el usuario existe
     const ok = await bcrypt.compare(req.body.clave, u?.clave_hash || HASH_FALSO);

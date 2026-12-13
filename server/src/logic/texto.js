@@ -21,3 +21,20 @@ export function dispositivo(ua) {
   const partes = [so, nav].filter(Boolean);
   return partes.length ? partes.join(' · ') : t.slice(0, 60);
 }
+
+/** NIT con puntos y dígito de verificación de la DIAN: 901071539 → 901.071.539-1 (si ya trae el dígito, lo respeta). */
+export function formatoNit(nit) {
+  const t = String(nit || '').trim();
+  if (!t) return '';
+  const m = /^([\d.\s]+?)(?:\s*-\s*(\d))?$/.exec(t);
+  if (!m) return t;
+  const base = m[1].replace(/\D/g, '');
+  if (!base || base.length > 15) return t;
+  let dv = m[2];
+  if (dv == null) {
+    const pesosDian = [3, 7, 13, 17, 19, 23, 29, 37, 41, 43, 47, 53, 59, 67, 71];
+    const suma = [...base].reverse().reduce((s, d, i) => s + Number(d) * pesosDian[i], 0) % 11;
+    dv = String(suma > 1 ? 11 - suma : suma);
+  }
+  return `${base.replace(/\B(?=(\d{3})+(?!\d))/g, '.')}-${dv}`;
+}

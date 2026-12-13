@@ -2,8 +2,9 @@
 import { useEffect, useState } from 'react';
 import { api, qs } from '../api.js';
 import { useApp } from '../estado.jsx';
+import { EncabezadoImpreso } from '../ui/encabezadoImpreso.jsx';
 import { useFiltrosInforme, textoFiltros } from './Informes.jsx';
-import { formatoFecha, formatoFechaHora } from '@logica/fechas.js';
+import { formatoFecha } from '@logica/fechas.js';
 import { horas, numero, pesos } from '../ui/componentes.jsx';
 import { plural } from '@logica/texto.js';
 
@@ -39,10 +40,8 @@ export default function ImprimirInforme() {
         <button className="btn" onClick={() => window.close()}>Cerrar</button>
         <span style={{ color: '#555' }}>Hoja carta. Para PDF elija «Guardar como PDF» y active «Gráficos de fondo».</span>
       </div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', borderBottom: '2px solid #14222C', paddingBottom: 8 }}>
-        <div><h1>Informe de mantenimiento</h1><div>{formatoFecha(i.rango.desde)} a {formatoFecha(i.rango.hasta)}{filtros ? ` · ${filtros}` : ' · Todas las unidades'}</div></div>
-        <div style={{ textAlign: 'right' }}><strong>Logbook · Ocloudev</strong><div style={{ color: '#666' }}>Generado {formatoFechaHora(Date.now())}</div></div>
-      </div>
+      <EncabezadoImpreso titulo="Informe de gestión de mantenimiento" codigo="FMT-MTO-INF-01"
+        unidad={`${filtros || 'Todas las unidades'} · ${formatoFecha(i.rango.desde)} a ${formatoFecha(i.rango.hasta)}`} />
       <div className="bloque cifras">
         <div>Abiertos<strong>{i.resumen.abiertos}</strong>{i.resumen.porVerificar} por verificar</div>
         <div>Vencidos<strong>{i.resumen.vencidos}</strong>hoy</div>

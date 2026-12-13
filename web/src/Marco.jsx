@@ -18,7 +18,8 @@ const ENLACES = [
   { a: '/cronograma', n: 'gantt', t: 'Cronograma', permiso: 'cronograma' },
   { a: '/activos', n: 'activo', t: 'Activos', permiso: 'activos' },
   { a: '/proveedores', n: 'personas', t: 'Proveedores', permiso: (p) => p('verProveedores') || p('proveedores') },
-  { a: '/repuestos', n: 'caja', t: 'Repuestos', permiso: (p) => p('verRepuestos') || p('repuestos') },
+  { a: '/repuestos', n: 'caja', t: 'Repuestos', permiso: (p) => p('verRepuestos') || p('repuestos') || p('movimientosRepuestos') },
+  { a: '/herramientas', n: 'martillo', t: 'Herramientas', permiso: 'verHerramientas' },
   { a: '/formatos', n: 'documento', t: 'Formatos', permiso: 'plantillas' },
   { a: '/qr', n: 'qr', t: 'Códigos QR', permiso: 'qr' },
   { a: '/notificaciones', n: 'campana', t: 'Avisos' },
@@ -31,8 +32,10 @@ const ENLACES = [
 ];
 const permitido = (e, puede) => e.sep || !e.permiso || (typeof e.permiso === 'function' ? e.permiso(puede) : puede(e.permiso));
 
-export function Logo({ t = 36 }) {
-  return <img src="/logbook.svg" width={t} height={t} alt="" />;
+/** Logo nuevo (12.1). `v`: icono | horizontal | horizontal-oscuro | vertical. `alto` en px. Nunca se deforma ni se recolorea. */
+const PROPORCION = { icono: 1, horizontal: 722 / 208, 'horizontal-oscuro': 722 / 208, vertical: 402 / 375 };
+export function Logo({ v = 'icono', alto = 36, alt = '' }) {
+  return <img className={`logo-${v}`} src={`/marca/${v === 'icono' ? 'icono' : `logo-${v}`}.svg`} height={alto} width={Math.round(alto * PROPORCION[v])} alt={alt} />;
 }
 
 function Menu({ alNavegar }) {
@@ -46,8 +49,7 @@ function Menu({ alNavegar }) {
   return (
     <>
       <NavLink to="/" className="marca" onClick={alNavegar}>
-        <Logo />
-        <span><strong>Logbook</strong><small>Mantenimiento · Ocloudev</small></span>
+        <Logo v="horizontal-oscuro" alto={44} alt="Logbook" />
       </NavLink>
       <nav className="nav" aria-label="Menú principal">
         {ENLACES.filter((e) => permitido(e, puede)).map((e, i) => (e.sep ? <div key={i} className="nav-sep" /> : (

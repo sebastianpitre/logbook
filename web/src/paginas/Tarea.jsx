@@ -6,6 +6,8 @@ import { api, esSinConexion } from '../api.js';
 import { useApp, useEvento, leerLocal, guardarLocal } from '../estado.jsx';
 import { Cabecera } from '../Marco.jsx';
 import Icon from '../ui/Icon.jsx';
+import { BotonDocumento } from '../ui/documentos.jsx';
+import { Materiales, materialesValidos } from '../ui/acciones.jsx';
 import { CampoFotos, Cargando, Galeria, Modal, Vacio, fechaHora, idsFotos, normalizar, pesos, useAvisos } from '../ui/componentes.jsx';
 import { Avance, PillTarea, cuandoTexto } from '../ui/cronograma.jsx';
 import { lugarActivo } from '../ui/activos.jsx';
@@ -128,9 +130,9 @@ export default function Tarea() {
       {dialogo === 'pdf' && (
         <Modal titulo="Formatos para entes de control" descripcion="PDF con encabezado controlado, firmas en blanco y QR de verificación." onCerrar={() => setDialogo(null)} pie={<button className="btn" onClick={() => setDialogo(null)}>Cerrar</button>}>
           <div className="pila-chica">
-            <a className="btn btn-grande" href={`/api/tareas/${t.id}/pdf`} target="_blank" rel="noreferrer"><Icon n="tabla" />Registro consolidado (todos los activos, una firma)</a>
-            <a className="btn" href={`/api/tareas/${t.id}/pdf?tipo=activos`} target="_blank" rel="noreferrer"><Icon n="documento" />Un registro por activo</a>
-            <a className="btn" href={`/api/tareas/${t.id}/pdf?tipo=activos&fotos=1`} target="_blank" rel="noreferrer"><Icon n="camara" />Un registro por activo, con fotos</a>
+            <BotonDocumento className="btn btn-grande" ruta={`/api/tareas/${t.id}/pdf`} modo="descargar" icono="tabla" texto="Registro consolidado (todos los activos, una firma)" />
+            <BotonDocumento ruta={`/api/tareas/${t.id}/pdf?tipo=activos`} modo="descargar" icono="documento" texto="Un registro por activo" />
+            <BotonDocumento ruta={`/api/tareas/${t.id}/pdf?tipo=activos&fotos=1`} modo="descargar" icono="camara" texto="Un registro por activo, con fotos" />
           </div>
         </Modal>
       )}
@@ -166,7 +168,7 @@ function RegistroActivo({ t, a, onCerrar, onListo, usuario }) {
   const guardar = async () => {
     setEnviando(true);
     const cuerpo = { resultado: d.resultado, motivo: d.resultado === 'no_realizado' ? d.motivo.trim() : null, actividades: d.actividades, mediciones: d.mediciones, datos: d.datos,
-      materiales: d.materiales.filter((m) => String(m.descripcion || '').trim() && Number(m.cantidad) > 0).map((m) => ({ descripcion: m.descripcion.trim(), cantidad: Number(m.cantidad), valorUnitario: Number(m.valorUnitario) || 0 })),
+      materiales: materialesValidos(d.materiales),
       observaciones: d.observaciones.trim() || null, estadoFinal: d.estadoFinal || null, ...(usuario.compartido ? { nombre: usuario.persona } : {}) };
     const url = `/api/tareas/${t.id}/activos/${a.id}`;
     const sinSenal = !navigator.onLine || [...fotosAntes, ...fotosDespues].some((f) => f.estado === 'sin-senal');
@@ -236,15 +238,9 @@ function RegistroActivo({ t, a, onCerrar, onListo, usuario }) {
             </div>
           )}
           <div className="campo"><span>Materiales usados</span>
-            {d.materiales.map((m, i) => (
-              <div key={i} className="fila">
-                <input className="entrada crece" placeholder="Material" value={m.descripcion} onChange={(e) => set('materiales', d.materiales.map((x, j) => (j === i ? { ...x, descripcion: e.target.value } : x)))} disabled={!editable} />
-                <input className="entrada" style={{ width: 64 }} type="number" min="0" step="any" placeholder="Cant." value={m.cantidad} onChange={(e) => set('materiales', d.materiales.map((x, j) => (j === i ? { ...x, cantidad: e.target.value } : x)))} disabled={!editable} />
-                <input className="entrada" style={{ width: 100 }} type="number" min="0" placeholder="Valor c/u" value={m.valorUnitario} onChange={(e) => set('materiales', d.materiales.map((x, j) => (j === i ? { ...x, valorUnitario: e.target.value } : x)))} disabled={!editable} />
-                {editable && <button className="btn btn-icono btn-fantasma" onClick={() => set('materiales', d.materiales.filter((_, j) => j !== i))} aria-label="Quitar"><Icon n="cerrar" /></button>}
-              </div>
+            {editable ? <Materiales lista={d.materiales} setLista={(l) => set('materiales', l)} unidadId={t.unidadId} conActivo /> : d.materiales.map((m, i) => (
+              <div key={i} className="peq">{m.descripcion} · {m.cantidad} × {pesos(m.valorUnitario)}</div>
             ))}
-            {editable && <button className="btn btn-chico" onClick={() => set('materiales', [...d.materiales, { descripcion: '', cantidad: 1, valorUnitario: '' }])}><Icon n="mas" t={15} />Agregar material</button>}
             {total > 0 && <small>Total: {pesos(total)}</small>}
           </div>
           <div className="rejilla-campos">

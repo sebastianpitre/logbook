@@ -7,7 +7,7 @@ import { api } from '../api.js';
 import { useApp, cuentasDelDispositivo, recordarCuenta, olvidarCuenta, leerLocal, guardarLocal } from '../estado.jsx';
 import { Logo } from '../Marco.jsx';
 import Icon from '../ui/Icon.jsx';
-import { BotonApk } from '../ui/apk.jsx';
+import { BotonApk, GuiaIphone } from '../ui/apk.jsx';
 
 export default function Ingreso() {
   const { usuario, cargarSesion } = useApp();
@@ -62,7 +62,6 @@ export default function Ingreso() {
   return (
     <div className="ingreso">
       <section className="ingreso-arte">
-        <div className="fila"><Logo t={40} /><strong style={{ fontFamily: 'var(--fuente-titulo)', fontSize: '1.3rem', color: '#fff' }}>Logbook</strong></div>
         <div className="pila-chica">
           <h1>Ningún daño se pierde de vista.</h1>
           <p className="solo-escritorio" style={{ maxWidth: '46ch' }}>Reporte con foto en menos de un minuto, asigne, siga cada pendiente hasta la foto final y mida cuánto tarda el equipo en cada motel.</p>
@@ -73,6 +72,7 @@ export default function Ingreso() {
         {paso ? <SegundoPaso paso={paso} codigo={codigo} setCodigo={setCodigo} error={error} enviando={enviando} onEnviar={enviarCodigo}
           onVolver={() => { setPaso(null); setError(''); setDatos({ ...datos, clave: '' }); }} /> : (
         <form onSubmit={enviar} noValidate>
+          <div className="logo-ingreso"><Logo v="vertical" alto={112} alt="Logbook" /></div>
           <div>
             <h2 style={{ fontSize: '1.45rem' }}>Ingresar</h2>
             <p className="tenue" style={{ marginTop: 4 }}>Use el usuario y la contraseña que le entregaron.</p>
@@ -109,6 +109,7 @@ export default function Ingreso() {
           </button>
           <p className="tenue peq">¿Olvidó la contraseña? Pida que se la restablezcan. Después de 5 intentos fallidos el usuario se bloquea 15 minutos.</p>
           <BotonApk />
+          <GuiaIphone />
         </form>
         )}
       </section>

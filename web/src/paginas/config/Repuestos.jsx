@@ -1,114 +1,316 @@
-// 7.3 Inventario de repuestos (opcional). Al registrar materiales de un daño se escogen de aquí y se descuentan solos.
-import { useCallback, useEffect, useState } from 'react';
-import { api } from '../../api.js';
-import { useApp } from '../../estado.jsx';
+// 12.8 Repuestos: inventario por bodega (cada motel), entradas por compra, ajustes por conteo, traslados, kardex con
+// costo promedio, reservas para pendientes en espera, lista de compras (Excel y PDF) e informes de consumo.
+// La salida por uso se registra desde el pendiente o la tarea del cronograma («Agregar repuesto»), ligada al activo.
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { api, qs } from '../../api.js';
+import { useApp, useEvento } from '../../estado.jsx';
+import { SelectorUnidad } from '../../Marco.jsx';
 import Icon from '../../ui/Icon.jsx';
 import { Cargando, Modal, Vacio, fechaHora, numero, pesos, useAvisos } from '../../ui/componentes.jsx';
+import { BotonDocumento } from '../../ui/documentos.jsx';
+import { comprimirFoto } from '../../ui/fotos.js';
+import { excelEstandar } from '../../ui/exportar.js';
+import { CATEGORIAS_REPUESTO, UNIDADES_MEDIDA, cantidadTexto } from '@logica/inventario.js';
+import { formatoFecha, hoyBogota, sumarDias } from '@logica/fechas.js';
 
-const MOTIVO = { consumo: 'Usado en', devolucion: 'Devuelto de', inicial: 'Existencia inicial', entrada: 'Entrada', ajuste: 'Ajuste por conteo' };
+const VISTAS = [['inventario', 'Inventario'], ['compras', 'Lista de compras'], ['reservas', 'Reservas'], ['informes', 'Consumo']];
 
 export default function Repuestos() {
-  const { puede } = useApp();
+  const { puede, unidadSel, setUnidadSel, unidadesActivas } = useApp();
+  const [params, setParams] = useSearchParams();
+  const vista = VISTAS.some(([k]) => k === params.get('vista')) ? params.get('vista') : 'inventario';
+  const unidad = Number(params.get('unidad')) || unidadSel || (unidadesActivas.length === 1 ? unidadesActivas[0].id : null);
+  const cambiarVista = (k) => { const p = new URLSearchParams(params); p.set('vista', k); setParams(p, { replace: true }); };
+  return (
+    <div className="pila">
+      <div className="fila envolver">
+        <div className="segmentado" role="tablist" aria-label="Vista">
+          {VISTAS.map(([k, t]) => <button key={k} role="tab" aria-selected={vista === k} className={vista === k ? 'activo' : ''} onClick={() => cambiarVista(k)}>{t}</button>)}
+        </div>
+        <SelectorUnidad valor={unidad} onCambio={(v) => { setUnidadSel(v); const p = new URLSearchParams(params); p.delete('unidad'); setParams(p, { replace: true }); }} />
+      </div>
+      {vista === 'inventario' && <Inventario unidad={unidad} />}
+      {vista === 'compras' && <Compras unidad={unidad} />}
+      {vista === 'reservas' && <Reservas unidad={unidad} puedeLiberar={puede('materiales') || puede('movimientosRepuestos')} />}
+      {vista === 'informes' && <Consumo unidad={unidad} />}
+    </div>
+  );
+}
+
+function Inventario({ unidad }) {
+  const { puede, catalogo } = useApp();
   const editable = puede('repuestos'), mueve = puede('movimientosRepuestos');
   const avisar = useAvisos();
   const [lista, setLista] = useState(null);
+  const [q, setQ] = useState('');
+  const [cat, setCat] = useState('');
   const [editar, setEditar] = useState(null);
   const [mover, setMover] = useState(null);
-  const [ver, setVer] = useState(null);
+  const [kardex, setKardex] = useState(null);
   const cargar = useCallback(() => api.get('/api/repuestos?todos=1').then(setLista).catch((e) => avisar(e.message, 'error')), [avisar]);
   useEffect(() => { cargar(); }, [cargar]);
-  const guardar = async (d) => {
-    const cuerpo = { nombre: d.nombre.trim(), unidadMedida: d.unidadMedida.trim() || 'und', minimo: Number(d.minimo) || 0, valorUnitario: Number(d.valorUnitario) || 0 };
-    try {
-      if (d.id) await api.put(`/api/repuestos/${d.id}`, { ...cuerpo, activo: d.activo }); else await api.post('/api/repuestos', { ...cuerpo, existencia: Number(d.existencia) || 0 });
-      avisar('Repuesto guardado.'); setEditar(null); cargar();
-    } catch (e) { avisar(e.message, 'error'); }
-  };
-  const bajos = (lista || []).filter((r) => r.activo && r.bajo).length;
+  useEvento((e) => !e || e.tipo === 'inventario', cargar);
+  const ex = (r) => (unidad ? r.existencias[unidad] || { cantidad: 0, reservada: 0 } : Object.values(r.existencias).reduce((s, x) => ({ cantidad: s.cantidad + x.cantidad, reservada: s.reservada + x.reservada }), { cantidad: 0, reservada: 0 }));
+  const filas = useMemo(() => (lista || []).filter((r) => (!cat || r.categoria === cat) && (!q.trim() || `${r.codigo} ${r.nombre} ${r.marca || ''}`.toLowerCase().includes(q.trim().toLowerCase()))), [lista, q, cat]);
+  const nUnidad = catalogo.unidades.find((u) => u.id === unidad)?.nombre;
+  const excel = () => excelEstandar([{ nombre: 'Repuestos', filas: [['Código', 'Repuesto', 'Categoría', 'Marca o referencia', 'Unidad de medida', 'Existencia', 'Reservada', 'Mínimo', 'Costo promedio', 'Valor en bodega', 'Ubicación en bodega', 'Proveedor'],
+    ...filas.map((r) => { const e = ex(r); return [r.codigo, r.nombre, r.categoria || '', r.marca || '', UNIDADES_MEDIDA[r.unidadMedida] || r.unidadMedida, e.cantidad, e.reservada, r.minimo, r.valorUnitario, Math.round(e.cantidad * r.valorUnitario), r.ubicacionBodega || '', r.proveedor || '']; })] }],
+  { titulo: 'Inventario de repuestos', unidad: nUnidad || 'Todas las unidades', archivo: `Repuestos ${nUnidad || 'todas las unidades'}` }).catch((e) => avisar(e.message, 'error'));
   return (
     <section className="panel">
-      <div className="panel-cab"><div><h2>Repuestos</h2><p>Opcional. Si un material del cierre coincide con un repuesto, se descuenta del inventario. Avisa cuando algo llega al mínimo.{bajos > 0 && <strong className="texto-alta"> {bajos} por agotarse.</strong>}</p></div>
-        {editable && <button className="btn btn-primario" onClick={() => setEditar({ nombre: '', unidadMedida: 'und', minimo: '', valorUnitario: '', existencia: '', activo: true })}><Icon n="mas" />Nuevo</button>}</div>
-      {!lista ? <Cargando /> : !lista.length ? <div className="panel-cuerpo"><Vacio titulo="Sin repuestos" texto="Cree los repuestos que guarda en bodega (filtros, capacitores, chapas…). Si no los usa, los materiales se escriben a mano como siempre." /></div> : (
-        <div className="tabla-envoltura">
-          <table className="tabla">
-            <thead><tr><th>Repuesto</th><th className="der">Existencia</th><th className="der">Mínimo</th><th className="der">Valor c/u</th><th /></tr></thead>
-            <tbody>
-              {lista.map((r) => (
-                <tr key={r.id} className={r.activo ? '' : 'inactivo'}>
-                  <td><button className="enlace" onClick={() => setVer(r)}>{r.nombre}</button>{!r.activo && <span className="pill" style={{ marginLeft: 6 }}>Inactivo</span>}</td>
-                  <td className={`der num ${r.bajo ? 'texto-alta negrita' : ''}`}>{numero(r.existencia, 2)} {r.unidadMedida}</td>
-                  <td className="der num">{numero(r.minimo, 2)}</td>
-                  <td className="der num">{pesos(r.valorUnitario)}</td>
-                  <td className="der"><span className="fila" style={{ justifyContent: 'flex-end' }}>
-                    {mueve && <button className="btn btn-chico" onClick={() => setMover({ r, tipo: 'entrada', cantidad: '', valorUnitario: '', nota: '' })}><Icon n="mas" t={15} />Entrada</button>}
-                    {editable && <button className="btn btn-chico btn-icono" onClick={() => setEditar({ ...r })} aria-label={`Editar ${r.nombre}`}><Icon n="editar" t={15} /></button>}</span></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      <div className="panel-cab"><div><h2>Inventario{nUnidad ? ` · ${nUnidad}` : ''}</h2><p>Existencia por bodega. Se descuenta al usar un repuesto en un pendiente o en el cronograma.</p></div>
+        <div className="fila">
+          <button className="btn btn-icono" onClick={excel} title="Excel" aria-label="Descargar Excel"><Icon n="tabla" /></button>
+          {editable && <button className="btn btn-primario" onClick={() => setEditar({ unidadMedida: 'und', minimo: 0, valorUnitario: '', existencia: '', compatiblesClases: [], unidadId: unidad })}><Icon n="mas" />Nuevo</button>}
         </div>
+      </div>
+      <div className="panel-cuerpo fila envolver">
+        <input className="entrada crece" type="search" placeholder="Buscar por código, nombre o referencia" value={q} onChange={(e) => setQ(e.target.value)} style={{ minWidth: 180 }} />
+        <select className="entrada" style={{ width: 'auto' }} value={cat} onChange={(e) => setCat(e.target.value)} aria-label="Categoría"><option value="">Todas las categorías</option>{CATEGORIAS_REPUESTO.map((c) => <option key={c}>{c}</option>)}</select>
+      </div>
+      {!lista ? <Cargando /> : !filas.length ? <Vacio icono="caja" titulo="Sin repuestos" texto="Registre filtros, breakers, grifería, chapas… con su existencia mínima para recibir avisos y generar la lista de compras." /> : (
+        <div className="tabla-envoltura"><table className="tabla">
+          <thead><tr><th>Código</th><th>Repuesto</th><th>Categoría</th><th className="der">{unidad ? 'Existencia' : 'Total'}</th><th className="der">Reservada</th><th className="der">Mínimo</th><th className="der">Costo prom.</th><th /></tr></thead>
+          <tbody>{filas.map((r) => {
+            const e = ex(r);
+            const bajo = r.minimo > 0 && e.cantidad <= r.minimo;
+            return (
+              <tr key={r.id} className={r.activo ? '' : 'inactivo'}>
+                <td className="codigo">{r.codigo}</td>
+                <td><strong>{r.nombre}</strong>{(r.marca || r.ubicacionBodega) && <span className="tenue mini" style={{ display: 'block' }}>{[r.marca, r.ubicacionBodega && `Bodega: ${r.ubicacionBodega}`].filter(Boolean).join(' · ')}</span>}</td>
+                <td>{r.categoria || '—'}</td>
+                <td className={`der ${bajo ? 'texto-alta negrita' : ''}`}>{cantidadTexto(e.cantidad)} {r.unidadMedida}{bajo && <span className="pill estado-reabierto" style={{ marginLeft: 6 }}>Mínimo</span>}</td>
+                <td className="der">{e.reservada ? cantidadTexto(e.reservada) : '—'}</td>
+                <td className="der">{cantidadTexto(r.minimo)}</td>
+                <td className="der">{pesos(r.valorUnitario)}</td>
+                <td className="der"><div className="fila" style={{ justifyContent: 'flex-end' }}>
+                  {mueve && r.activo && <button className="btn btn-chico" onClick={() => setMover({ r, tipo: 'entrada' })}>Movimiento</button>}
+                  <button className="btn btn-chico" onClick={() => setKardex(r)}>Kardex</button>
+                  {editable && <button className="btn btn-chico btn-icono" onClick={() => setEditar({ ...r })} aria-label={`Editar ${r.nombre}`}><Icon n="editar" t={15} /></button>}
+                </div></td>
+              </tr>
+            );
+          })}</tbody>
+        </table></div>
       )}
-      {editar && (
-        <Modal titulo={editar.id ? editar.nombre : 'Nuevo repuesto'} onCerrar={() => setEditar(null)}
-          pie={<><button className="btn" onClick={() => setEditar(null)}>Cancelar</button><button className="btn btn-primario" disabled={editar.nombre.trim().length < 2} onClick={() => guardar(editar)}>Guardar</button></>}>
-          <div className="rejilla-campos">
-            <label className="campo"><span>Nombre</span><input className="entrada" value={editar.nombre} maxLength={120} onChange={(e) => setEditar({ ...editar, nombre: e.target.value })} placeholder="Filtro de aire 12x24" /></label>
-            <label className="campo"><span>Unidad de medida</span><input className="entrada" value={editar.unidadMedida} maxLength={12} onChange={(e) => setEditar({ ...editar, unidadMedida: e.target.value })} placeholder="und, m, gal" /></label>
-            {!editar.id && <label className="campo"><span>Existencia actual</span><input className="entrada" type="number" min="0" step="any" value={editar.existencia} onChange={(e) => setEditar({ ...editar, existencia: e.target.value })} /></label>}
-            <label className="campo"><span>Mínimo (avisa al llegar)</span><input className="entrada" type="number" min="0" step="any" value={editar.minimo} onChange={(e) => setEditar({ ...editar, minimo: e.target.value })} /></label>
-            <label className="campo"><span>Valor unitario</span><input className="entrada" type="number" min="0" value={editar.valorUnitario} onChange={(e) => setEditar({ ...editar, valorUnitario: e.target.value })} /></label>
-          </div>
-          {editar.id && <label className="casilla-check"><input type="checkbox" checked={editar.activo} onChange={(e) => setEditar({ ...editar, activo: e.target.checked })} />Activo</label>}
-        </Modal>
-      )}
-      {mover && <Movimiento m={mover} setM={setMover} onListo={() => { setMover(null); cargar(); }} />}
-      {ver && <Kardex r={ver} onCerrar={() => setVer(null)} onAjustar={!mueve ? null : () => { setMover({ r: ver, tipo: 'ajuste', cantidad: String(ver.existencia), valorUnitario: '', nota: '' }); setVer(null); }} />}
+      {editar && <FormRepuesto d0={editar} onCerrar={() => setEditar(null)} onListo={() => { setEditar(null); cargar(); }} />}
+      {mover && <Movimiento r={mover.r} tipo0={mover.tipo} unidad={unidad} onCerrar={() => setMover(null)} onListo={() => { setMover(null); cargar(); }} />}
+      {kardex && <Kardex r={kardex} unidad={unidad} onCerrar={() => setKardex(null)} />}
     </section>
   );
 }
 
-function Movimiento({ m, setM, onListo }) {
+function FormRepuesto({ d0, onCerrar, onListo }) {
+  const { catalogo, unidadesActivas } = useApp();
   const avisar = useAvisos();
+  const [d, setD] = useState({ ...d0, categoria: d0.categoria || '', marca: d0.marca || '', ubicacionBodega: d0.ubicacionBodega || '', proveedorId: d0.proveedorId || '', compatiblesClases: d0.compatiblesClases || [] });
+  const [proveedores, setProveedores] = useState([]);
+  const [subiendo, setSubiendo] = useState(false);
+  useEffect(() => { api.get('/api/proveedores').then((l) => setProveedores(l.filter((p) => p.activo))).catch(() => {}); }, []);
+  const set = (k, v) => setD((x) => ({ ...x, [k]: v }));
+  const subirFoto = async (archivo) => {
+    if (!archivo) return;
+    setSubiendo(true);
+    try { const f = await comprimirFoto(archivo); const r = await api.fotoInventario(f.archivo); set('fotoArchivo', r.archivo); set('foto', URL.createObjectURL(f.archivo)); } catch (e) { avisar(e.message, 'error'); } finally { setSubiendo(false); }
+  };
   const guardar = async () => {
+    const cuerpo = { nombre: String(d.nombre || '').trim(), categoria: d.categoria || null, unidadMedida: d.unidadMedida || 'und', marca: d.marca.trim() || null, proveedorId: Number(d.proveedorId) || null,
+      ubicacionBodega: d.ubicacionBodega.trim() || null, minimo: Number(d.minimo) || 0, compatiblesClases: d.compatiblesClases, ...(d.fotoArchivo && { foto: d.fotoArchivo }) };
     try {
-      await api.post(`/api/repuestos/${m.r.id}/movimientos`, { tipo: m.tipo, cantidad: Number(m.cantidad), valorUnitario: m.valorUnitario === '' ? null : Number(m.valorUnitario), nota: m.nota.trim() || null });
-      avisar(m.tipo === 'entrada' ? 'Entrada registrada.' : 'Existencia ajustada.'); onListo();
+      if (d.id) await api.put(`/api/repuestos/${d.id}`, { ...cuerpo, activo: d.activo, ...(d.valorUnitario !== '' && { valorUnitario: Number(d.valorUnitario) || 0 }) });
+      else await api.post('/api/repuestos', { ...cuerpo, valorUnitario: Number(d.valorUnitario) || 0, existencia: Number(d.existencia) || 0, unidadId: Number(d.unidadId) || null });
+      avisar('Repuesto guardado.'); onListo();
     } catch (e) { avisar(e.message, 'error'); }
   };
-  const valido = m.cantidad !== '' && Number(m.cantidad) >= 0 && (m.tipo === 'ajuste' || Number(m.cantidad) > 0);
+  const clases = catalogo.clasesActivo.filter((c) => c.activa);
   return (
-    <Modal titulo={`${m.tipo === 'entrada' ? 'Entrada' : 'Ajuste'}: ${m.r.nombre}`} descripcion={`Hay ${numero(m.r.existencia, 2)} ${m.r.unidadMedida}`} onCerrar={() => setM(null)}
-      pie={<><button className="btn" onClick={() => setM(null)}>Cancelar</button><button className="btn btn-primario" disabled={!valido} onClick={guardar}>Guardar</button></>}>
-      <div className="segmentado" style={{ marginBottom: '.6rem' }}>
-        <button aria-pressed={m.tipo === 'entrada'} onClick={() => setM({ ...m, tipo: 'entrada', cantidad: '' })}>Entrada (compra)</button>
-        <button aria-pressed={m.tipo === 'ajuste'} onClick={() => setM({ ...m, tipo: 'ajuste', cantidad: String(m.r.existencia) })}>Ajuste por conteo</button>
-      </div>
+    <Modal titulo={d.id ? `Editar ${d.codigo}` : 'Nuevo repuesto'} onCerrar={onCerrar} ancho pie={<><button className="btn" onClick={onCerrar}>Cancelar</button><button className="btn btn-primario" onClick={guardar} disabled={subiendo}>Guardar</button></>}>
       <div className="rejilla-campos">
-        <label className="campo"><span>{m.tipo === 'entrada' ? 'Cantidad que entra' : 'Existencia contada'}</span><input className="entrada" type="number" min="0" step="any" value={m.cantidad} onChange={(e) => setM({ ...m, cantidad: e.target.value })} /></label>
-        {m.tipo === 'entrada' && <label className="campo"><span>Nuevo valor c/u (opcional)</span><input className="entrada" type="number" min="0" value={m.valorUnitario} onChange={(e) => setM({ ...m, valorUnitario: e.target.value })} placeholder={String(m.r.valorUnitario)} /></label>}
+        <label className="campo"><span>Nombre</span><input className="entrada" value={d.nombre || ''} onChange={(e) => set('nombre', e.target.value)} maxLength={120} placeholder="Filtro de aire 12×24" /></label>
+        <label className="campo"><span>Categoría</span><select className="entrada" value={d.categoria} onChange={(e) => set('categoria', e.target.value)}><option value="">Sin categoría</option>{CATEGORIAS_REPUESTO.map((c) => <option key={c}>{c}</option>)}</select></label>
+        <label className="campo"><span>Unidad de medida</span><select className="entrada" value={d.unidadMedida} onChange={(e) => set('unidadMedida', e.target.value)}>{Object.entries(UNIDADES_MEDIDA).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+        <label className="campo"><span>Marca o referencia</span><input className="entrada" value={d.marca} onChange={(e) => set('marca', e.target.value)} maxLength={80} /></label>
+        <label className="campo"><span>Proveedor habitual</span><select className="entrada" value={d.proveedorId} onChange={(e) => set('proveedorId', e.target.value)}><option value="">Sin proveedor</option>{proveedores.map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}</select></label>
+        <label className="campo"><span>Ubicación en bodega</span><input className="entrada" value={d.ubicacionBodega} onChange={(e) => set('ubicacionBodega', e.target.value)} maxLength={80} placeholder="Estante 2, caja azul" /></label>
+        <label className="campo"><span>Existencia mínima</span><input className="entrada" type="number" min="0" step="any" value={d.minimo} onChange={(e) => set('minimo', e.target.value)} /></label>
+        <label className="campo"><span>Costo unitario</span><input className="entrada" type="number" min="0" step="any" value={d.valorUnitario} onChange={(e) => set('valorUnitario', e.target.value)} />
+          {d.id && <small>Las compras lo actualizan solas (costo promedio).</small>}</label>
+        {!d.id && <>
+          <label className="campo"><span>Existencia inicial</span><input className="entrada" type="number" min="0" step="any" value={d.existencia} onChange={(e) => set('existencia', e.target.value)} /></label>
+          {unidadesActivas.length > 1 && <label className="campo"><span>En la bodega de</span><select className="entrada" value={d.unidadId || ''} onChange={(e) => set('unidadId', e.target.value)}><option value="">Elija</option>{unidadesActivas.map((u) => <option key={u.id} value={u.id}>{u.nombre}</option>)}</select></label>}
+        </>}
       </div>
-      <label className="campo"><span>Nota (opcional)</span><input className="entrada" value={m.nota} maxLength={200} onChange={(e) => setM({ ...m, nota: e.target.value })} placeholder="Factura, proveedor…" /></label>
+      <div className="campo"><span>Compatible con (clases de activo)</span>
+        <div className="chips" style={{ flexWrap: 'wrap' }}>{clases.map((c) => <button key={c.id} type="button" className="chip" aria-pressed={d.compatiblesClases.includes(c.id)}
+          onClick={() => set('compatiblesClases', d.compatiblesClases.includes(c.id) ? d.compatiblesClases.filter((x) => x !== c.id) : [...d.compatiblesClases, c.id])}>{c.nombre}</button>)}</div>
+      </div>
+      <div className="fila">
+        {d.foto && <img src={d.foto} alt="" style={{ width: 64, height: 64, objectFit: 'cover', borderRadius: 8 }} />}
+        <label className="btn"><Icon n="camara" />{subiendo ? 'Subiendo…' : d.foto ? 'Cambiar foto' : 'Agregar foto'}<input type="file" accept="image/*" hidden onChange={(e) => subirFoto(e.target.files?.[0])} /></label>
+      </div>
+      {d.id && <label className="casilla-check"><input type="checkbox" checked={d.activo} onChange={(e) => set('activo', e.target.checked)} />Activo (si lo desactiva, ya no se ofrece al registrar materiales)</label>}
     </Modal>
   );
 }
 
-function Kardex({ r, onCerrar, onAjustar }) {
+function Movimiento({ r, tipo0, unidad, onCerrar, onListo }) {
+  const { unidadesActivas } = useApp();
   const avisar = useAvisos();
-  const [l, setL] = useState(null);
-  useEffect(() => { api.get(`/api/repuestos/${r.id}/movimientos`).then(setL).catch((e) => avisar(e.message, 'error')); }, [r.id, avisar]);
+  const [d, setD] = useState({ tipo: tipo0, unidadId: unidad || unidadesActivas[0]?.id, cantidad: '', costoUnitario: r.valorUnitario || '', factura: '', proveedorId: r.proveedorId || '', conteo: '', motivo: '', destinoId: '' });
+  const [proveedores, setProveedores] = useState([]);
+  useEffect(() => { api.get('/api/proveedores').then((l) => setProveedores(l.filter((p) => p.activo))).catch(() => {}); }, []);
+  const set = (k, v) => setD((x) => ({ ...x, [k]: v }));
+  const hay = r.existencias[d.unidadId]?.cantidad || 0;
+  const guardar = async () => {
+    const b = { tipo: d.tipo, unidadId: Number(d.unidadId) };
+    if (d.tipo === 'entrada') Object.assign(b, { cantidad: Number(d.cantidad), costoUnitario: d.costoUnitario === '' ? null : Number(d.costoUnitario), factura: d.factura.trim() || null, proveedorId: Number(d.proveedorId) || null });
+    if (d.tipo === 'ajuste') Object.assign(b, { conteo: d.conteo === '' ? null : Number(d.conteo), motivo: d.motivo.trim() || null });
+    if (d.tipo === 'traslado') Object.assign(b, { cantidad: Number(d.cantidad), destinoId: Number(d.destinoId) || null, motivo: d.motivo.trim() || null });
+    try { await api.post(`/api/repuestos/${r.id}/movimientos`, b); avisar('Movimiento registrado.'); onListo(); } catch (e) { avisar(e.message, 'error'); }
+  };
   return (
-    <Modal ancho titulo={r.nombre} descripcion={`Existencia: ${numero(r.existencia, 2)} ${r.unidadMedida}`} onCerrar={onCerrar}
-      pie={<>{onAjustar && <button className="btn" onClick={onAjustar}>Ajustar por conteo</button>}<button className="btn" onClick={onCerrar}>Cerrar</button></>}>
-      {!l ? <Cargando /> : !l.length ? <p className="tenue">Sin movimientos.</p> : (
-        <table className="tabla"><tbody>
-          {l.map((m) => (
-            <tr key={m.id}><td className="peq">{fechaHora(m.creado)}</td>
-              <td>{MOTIVO[m.motivo.split(':')[0]] || m.motivo}{m.reporte ? <> <a href={`/pendiente/${m.reporteId}`}>{m.reporte}</a></> : ''}{m.motivo.includes(':') ? ` · ${m.motivo.split(':').slice(1).join(':').trim()}` : ''}<span className="tenue mini" style={{ display: 'block' }}>{m.actor}</span></td>
-              <td className={`der num negrita ${m.cantidad < 0 ? 'texto-alta' : 'texto-bien'}`}>{m.cantidad > 0 ? '+' : ''}{numero(m.cantidad, 2)}</td></tr>
-          ))}
-        </tbody></table>
+    <Modal titulo={`${r.codigo} · ${r.nombre}`} descripcion={`Hay ${cantidadTexto(hay)} ${r.unidadMedida} en esta bodega.`} onCerrar={onCerrar}
+      pie={<><button className="btn" onClick={onCerrar}>Cancelar</button><button className="btn btn-primario" onClick={guardar}>Registrar</button></>}>
+      <div className="segmentado" role="tablist">
+        {[['entrada', 'Entrada por compra'], ['ajuste', 'Ajuste por conteo'], ...(unidadesActivas.length > 1 ? [['traslado', 'Traslado']] : [])].map(([k, t]) =>
+          <button key={k} role="tab" aria-selected={d.tipo === k} className={d.tipo === k ? 'activo' : ''} onClick={() => set('tipo', k)}>{t}</button>)}
+      </div>
+      {unidadesActivas.length > 1 && <label className="campo"><span>{d.tipo === 'traslado' ? 'Sale de' : 'Bodega'}</span><select className="entrada" value={d.unidadId} onChange={(e) => set('unidadId', e.target.value)}>{unidadesActivas.map((u) => <option key={u.id} value={u.id}>{u.nombre}</option>)}</select></label>}
+      {d.tipo === 'entrada' && <div className="rejilla-campos">
+        <label className="campo"><span>Cantidad ({r.unidadMedida})</span><input className="entrada" type="number" min="0" step="any" inputMode="decimal" value={d.cantidad} onChange={(e) => set('cantidad', e.target.value)} /></label>
+        <label className="campo"><span>Costo unitario</span><input className="entrada" type="number" min="0" step="any" inputMode="decimal" value={d.costoUnitario} onChange={(e) => set('costoUnitario', e.target.value)} /></label>
+        <label className="campo"><span>Proveedor</span><select className="entrada" value={d.proveedorId} onChange={(e) => set('proveedorId', e.target.value)}><option value="">Sin proveedor</option>{proveedores.map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}</select></label>
+        <label className="campo"><span>Número de factura</span><input className="entrada" value={d.factura} onChange={(e) => set('factura', e.target.value)} maxLength={60} /></label>
+      </div>}
+      {d.tipo === 'ajuste' && <div className="rejilla-campos">
+        <label className="campo"><span>Lo que contó en la bodega</span><input className="entrada" type="number" min="0" step="any" inputMode="decimal" value={d.conteo} onChange={(e) => set('conteo', e.target.value)} /></label>
+        <label className="campo"><span>Motivo</span><input className="entrada" value={d.motivo} onChange={(e) => set('motivo', e.target.value)} maxLength={300} placeholder="Conteo mensual" /></label>
+      </div>}
+      {d.tipo === 'traslado' && <div className="rejilla-campos">
+        <label className="campo"><span>Llega a</span><select className="entrada" value={d.destinoId} onChange={(e) => set('destinoId', e.target.value)}><option value="">Elija</option>{unidadesActivas.filter((u) => u.id !== Number(d.unidadId)).map((u) => <option key={u.id} value={u.id}>{u.nombre}</option>)}</select></label>
+        <label className="campo"><span>Cantidad</span><input className="entrada" type="number" min="0" step="any" value={d.cantidad} onChange={(e) => set('cantidad', e.target.value)} /></label>
+      </div>}
+    </Modal>
+  );
+}
+
+function Kardex({ r, unidad, onCerrar }) {
+  const avisar = useAvisos();
+  const [k, setK] = useState(null);
+  useEffect(() => { api.get(`/api/repuestos/${r.id}/kardex?${qs({ unidad })}`).then(setK).catch((e) => avisar(e.message, 'error')); }, [r.id, unidad, avisar]);
+  const excel = () => excelEstandar([{ nombre: 'Kardex', filas: [['Fecha', 'Movimiento', 'Bodega', 'Entrada', 'Salida', 'Saldo', 'Costo unitario', 'Costo promedio', 'Valor', 'Detalle', 'Registró'],
+    ...k.filas.map((f) => [formatoFecha(f.fecha), f.nombreTipo, f.unidad, f.entrada, f.salida, f.saldo, f.costoUnitario ?? 0, f.costoPromedio ?? 0, Math.round(f.valor), f.detalle, f.actor || ''])] }],
+  { titulo: `Kardex ${r.codigo} · ${r.nombre}`, archivo: `Kardex ${r.codigo}` }).catch((e) => avisar(e.message, 'error'));
+  return (
+    <Modal titulo={`Kardex · ${r.nombre}`} descripcion={`${r.codigo} · costo promedio ${pesos(r.valorUnitario)}`} ancho onCerrar={onCerrar}
+      pie={<><button className="btn" onClick={excel} disabled={!k}><Icon n="tabla" />Excel</button><button className="btn" onClick={onCerrar}>Cerrar</button></>}>
+      {!k ? <Cargando /> : !k.filas.length ? <p className="tenue">Sin movimientos.</p> : (
+        <div className="tabla-envoltura"><table className="tabla">
+          <thead><tr><th>Fecha</th><th>Movimiento</th><th className="der">Entra</th><th className="der">Sale</th><th className="der">Saldo</th><th className="der">Costo</th><th>Detalle</th></tr></thead>
+          <tbody>{k.filas.map((f) => (
+            <tr key={f.id}><td>{fechaHora(f.fecha)}</td><td>{f.nombreTipo}{!unidad && <span className="tenue mini"> · {f.unidad}</span>}</td>
+              <td className="der">{f.entrada ? cantidadTexto(f.entrada) : ''}</td><td className="der">{f.salida ? cantidadTexto(f.salida) : ''}</td><td className="der negrita">{cantidadTexto(f.saldo)}</td>
+              <td className="der">{f.costoUnitario != null ? pesos(f.costoUnitario) : ''}</td>
+              <td className="peq">{f.reporteId ? <Link to={`/pendiente/${f.reporteId}`}>{f.detalle}</Link> : f.tareaId ? <Link to={`/cronograma/tarea/${f.tareaId}`}>{f.detalle}</Link> : f.detalle}<span className="tenue mini" style={{ display: 'block' }}>{f.actor}</span></td></tr>
+          ))}</tbody>
+          <tfoot><tr><th colSpan={2}>Totales</th><th className="der">{cantidadTexto(k.totales.entradas)}</th><th className="der">{cantidadTexto(k.totales.salidas)}</th><th className="der">{cantidadTexto(k.totales.saldo)}</th><th colSpan={2} /></tr></tfoot>
+        </table></div>
       )}
     </Modal>
   );
 }
+
+function Compras({ unidad }) {
+  const { catalogo } = useApp();
+  const avisar = useAvisos();
+  const [l, setL] = useState(null);
+  useEffect(() => { api.get(`/api/repuestos/compras?${qs({ unidad })}`).then(setL).catch((e) => avisar(e.message, 'error')); }, [unidad, avisar]);
+  const nUnidad = catalogo.unidades.find((u) => u.id === unidad)?.nombre;
+  const excel = () => excelEstandar([{ nombre: 'Lista de compras', filas: [['Unidad', 'Código', 'Repuesto', 'Marca o referencia', 'Proveedor', 'Existencia', 'Mínimo', 'Cantidad a comprar', 'Unidad de medida', 'Costo estimado'],
+    ...l.map((r) => [r.sigla, r.codigo, r.nombre, r.marca || '', r.proveedor || '', r.existencia, r.minimo, r.sugerido, r.unidadMedida, Math.round(r.costoEstimado)])] }],
+  { titulo: 'Lista de compras de repuestos', unidad: nUnidad || 'Todas las unidades', archivo: `Lista de compras ${nUnidad || 'todas las unidades'}` }).catch((e) => avisar(e.message, 'error'));
+  return (
+    <section className="panel">
+      <div className="panel-cab"><div><h2>Lista de compras</h2><p>Lo que está en la existencia mínima o por debajo. La cantidad sugerida deja la bodega en el doble del mínimo.</p></div>
+        {l?.length > 0 && <div className="fila"><button className="btn" onClick={excel}><Icon n="tabla" />Excel</button><BotonDocumento ruta={`/api/repuestos/compras/pdf?${qs({ unidad })}`} modo="descargar" texto="PDF" /></div>}</div>
+      {!l ? <Cargando /> : !l.length ? <Vacio titulo="Nada por comprar" texto="Ningún repuesto está en su mínimo." /> : (
+        <div className="tabla-envoltura"><table className="tabla">
+          <thead><tr><th>Unidad</th><th>Repuesto</th><th>Proveedor</th><th className="der">Hay</th><th className="der">Mínimo</th><th className="der">Comprar</th><th className="der">Costo est.</th></tr></thead>
+          <tbody>{l.map((r) => <tr key={`${r.id}-${r.unidadId}`}><td>{r.sigla}</td><td><span className="codigo">{r.codigo}</span> {r.nombre}</td><td>{r.proveedor || '—'}</td>
+            <td className="der texto-alta">{cantidadTexto(r.existencia)}</td><td className="der">{cantidadTexto(r.minimo)}</td><td className="der negrita">{cantidadTexto(r.sugerido)} {r.unidadMedida}</td><td className="der">{pesos(r.costoEstimado)}</td></tr>)}</tbody>
+          <tfoot><tr><th colSpan={6}>Total estimado</th><th className="der">{pesos(l.reduce((s, r) => s + r.costoEstimado, 0))}</th></tr></tfoot>
+        </table></div>
+      )}
+    </section>
+  );
+}
+
+function Reservas({ unidad, puedeLiberar }) {
+  const avisar = useAvisos();
+  const [l, setL] = useState(null);
+  const cargar = useCallback(() => api.get('/api/repuestos/reservas').then((x) => setL(x)).catch((e) => avisar(e.message, 'error')), [avisar]);
+  useEffect(() => { cargar(); }, [cargar]);
+  const { catalogo } = useApp();
+  const sigla = catalogo.unidades.find((u) => u.id === unidad)?.sigla;
+  const filas = (l || []).filter((x) => !sigla || x.unidad === sigla);
+  const liberar = async (x) => { try { await api.del(`/api/repuestos/reservas/${x.id}`); avisar('Reserva liberada.'); cargar(); } catch (e) { avisar(e.message, 'error'); } };
+  return (
+    <section className="panel">
+      <div className="panel-cab"><div><h2>Reservas</h2><p>Repuestos apartados para un pendiente (normalmente en espera). No se pueden usar en otro trabajo. Se liberan al usarlos, al verificar o anular el pendiente.</p></div></div>
+      {!l ? <Cargando /> : !filas.length ? <Vacio titulo="Sin reservas" texto="Reserve desde el pendiente: «Reservar repuesto»." /> : (
+        <ul className="lista-simple panel-cuerpo">{filas.map((x) => (
+          <li key={x.id}><Icon n="caja" /><span className="crece"><strong>{cantidadTexto(x.cantidad)} {x.unidadMedida} de {x.repuesto}</strong>
+            <span className="tenue peq" style={{ display: 'block' }}><Link to={`/pendiente/${x.reporteId}`}>{x.reporte}</Link> · {x.titulo} · {x.unidad} · {fechaHora(x.creado)}</span></span>
+            {puedeLiberar && <button className="btn btn-chico" onClick={() => liberar(x)}>Liberar</button>}</li>
+        ))}</ul>
+      )}
+    </section>
+  );
+}
+
+function Consumo({ unidad }) {
+  const { catalogo } = useApp();
+  const avisar = useAvisos();
+  const [f, setF] = useState({ desde: sumarDias(hoyBogota(), -365), hasta: hoyBogota() });
+  const [d, setD] = useState(null);
+  useEffect(() => { setD(null); api.get(`/api/repuestos/informe?${qs({ ...f, unidad })}`).then(setD).catch((e) => avisar(e.message, 'error')); }, [f, unidad, avisar]);
+  const nUnidad = catalogo.unidades.find((u) => u.id === unidad)?.nombre;
+  const tabla = (titulo, filas, etiqueta) => (
+    <section className="panel">
+      <div className="panel-cab"><h2>{titulo}</h2></div>
+      {!filas.length ? <div className="panel-cuerpo tenue">Sin consumo en el periodo.</div> : (
+        <div className="tabla-envoltura"><table className="tabla"><thead><tr><th>{etiqueta}</th><th className="der">Cantidad</th><th className="der">Costo</th></tr></thead>
+          <tbody>{filas.map((x) => <tr key={x.clave}><td>{x.nombre}</td><td className="der">{numero(x.cantidad, 2)}</td><td className="der">{pesos(x.costo)}</td></tr>)}</tbody></table></div>
+      )}
+    </section>
+  );
+  const excel = () => excelEstandar([
+    { nombre: 'Por mes', filas: [['Mes', 'Cantidad', 'Costo'], ...d.porMes.map((x) => [x.nombre, x.cantidad, x.costo])] },
+    { nombre: 'Por motel', filas: [['Unidad', 'Cantidad', 'Costo'], ...d.porUnidad.map((x) => [x.nombre, x.cantidad, x.costo])] },
+    { nombre: 'Por activo', filas: [['Activo', 'Cantidad', 'Costo'], ...d.porActivo.map((x) => [x.nombre, x.cantidad, x.costo])] },
+    { nombre: 'Por categoría', filas: [['Categoría', 'Cantidad', 'Costo'], ...d.porCategoria.map((x) => [x.nombre, x.cantidad, x.costo])] },
+    { nombre: 'Más usados', filas: [['Repuesto', 'Cantidad', 'Costo'], ...d.masUsados.map((x) => [x.nombre, x.cantidad, x.costo])] },
+  ], { titulo: 'Consumo de repuestos', unidad: nUnidad || 'Todas las unidades', rango: `${formatoFecha(d.desde)} a ${formatoFecha(d.hasta)}`, archivo: `Consumo de repuestos ${formatoFecha(d.desde).replace(/\//g, '-')} a ${formatoFecha(d.hasta).replace(/\//g, '-')}` })
+    .catch((e) => avisar(e.message, 'error'));
+  return (
+    <div className="pila">
+      <div className="fila envolver">
+        <label className="campo"><span>Desde</span><input className="entrada" type="date" value={f.desde} onChange={(e) => setF({ ...f, desde: e.target.value })} /></label>
+        <label className="campo"><span>Hasta</span><input className="entrada" type="date" value={f.hasta} onChange={(e) => setF({ ...f, hasta: e.target.value })} /></label>
+        {d && <button className="btn" style={{ alignSelf: 'flex-end' }} onClick={excel}><Icon n="tabla" />Excel</button>}
+      </div>
+      {!d ? <Cargando /> : <>
+        <div className="indicadores"><div className="indicador"><span className="etiqueta">Consumo del periodo</span><span className="valor">{pesos(d.total)}</span></div></div>
+        <div className="rejilla-2">
+          {tabla('Por mes', d.porMes.map((x) => ({ ...x, nombre: `${['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'][Number(x.clave.slice(5, 7)) - 1]} ${x.clave.slice(0, 4)}` })), 'Mes')}
+          {tabla('Por motel', d.porUnidad, 'Unidad')}
+          {tabla('Por categoría', d.porCategoria, 'Categoría')}
+          {tabla('Más usados', d.masUsados, 'Repuesto')}
+        </div>
+        {tabla('Por activo (los 20 de mayor costo)', d.porActivo, 'Activo')}
+      </>}
+    </div>
+  );
+}
+

@@ -7,7 +7,7 @@ import { leerTabla, rolDesdeTexto, validarImportacion } from '../src/logic/impor
 import { quitarMetadatos, tieneExif, esJpeg } from '../src/logic/jpeg.js';
 import { cedulaValida, codigoReporte, ESTADOS, PRIORIDADES_INICIALES, siglaValida, usuarioValido, limpiarUsuario } from '../src/logic/constantes.js';
 import { plural, dispositivo } from '../src/logic/texto.js';
-import { veUnidad, P, permisosEfectivos, permisosPorDefecto, CLAVES } from '../src/logic/permisos.js';
+import { veUnidad, P, OPERATIVOS, permisosEfectivos, permisosPorDefecto, CLAVES } from '../src/logic/permisos.js';
 
 const H = 3600e3;
 const op = { id: 5, rol: 'operador' };
@@ -325,7 +325,8 @@ describe('constantes y permisos', () => {
     const ef = permisosEfectivos({ rol: 'operador', permisosRol: permisosPorDefecto('operador'), mas: ['activos.etiquetas'], menos: ['chequeo.hacer'] });
     expect(ef).toContain('activos.etiquetas');
     expect(ef).not.toContain('chequeo.hacer');
-    expect(permisosEfectivos({ rol: 'superadmin' })).toEqual(CLAVES);
+    expect(permisosEfectivos({ rol: 'superadmin' })).toEqual(CLAVES.filter((k) => !OPERATIVOS.has(k)));
+    expect(permisosEfectivos({ rol: 'superadmin' })).not.toContain('pendientes.trabajar');
     expect(veUnidad({ todas: true }, 9)).toBe(true);
     expect(veUnidad({ todas: false, unidades: [1] }, '1')).toBe(true);
     expect(veUnidad({ todas: false, unidades: [1] }, 2)).toBe(false);

@@ -98,6 +98,7 @@ export default function Usuarios() {
           </ul>
         )}
       </div>
+      <IngresosNuevos onAbrir={(id) => { const u = lista?.find((x) => x.id === id); if (u) setEditar(fichaDe(u)); }} />
       {editar && <FormUsuario d0={editar} roles={roles} permisos={permisos} proveedores={proveedores} onCerrar={() => setEditar(null)} onGuardar={guardar} onClave={restablecer} onCambio={cargar} />}
       {clave && (
         <Modal titulo={clave.nuevo ? 'Usuario creado' : 'Contraseña restablecida'} onCerrar={() => setClave(null)} pie={<button className="btn btn-primario" onClick={() => setClave(null)}>Listo</button>}>
@@ -108,6 +109,28 @@ export default function Usuarios() {
         </Modal>
       )}
     </section>
+  );
+}
+
+/** 12.9.1 Ingresos desde equipos nuevos de los últimos 30 días (ya no salen en Avisos). */
+function IngresosNuevos({ onAbrir }) {
+  const [filas, setFilas] = useState(null);
+  useEffect(() => { api.get('/api/usuarios/ingresos-nuevos').then(setFilas).catch(() => setFilas([])); }, []);
+  if (!filas?.length) return null;
+  return (
+    <div className="panel-cuerpo pila-chica" style={{ borderTop: '1px solid var(--linea)' }}>
+      <strong>Ingresos desde equipos nuevos (30 días)</strong>
+      <ul className="lista-simple">
+        {filas.slice(0, 12).map((f) => (
+          <li key={f.id}>
+            <Icon n={f.noFuiYo ? 'alerta' : f.tipo === 'celular' ? 'celular' : 'monitor'} />
+            <span className="crece"><strong>{f.nombre}</strong>{f.noFuiYo && <span className="pill fuera" style={{ marginLeft: 6 }}>No fui yo</span>}
+              <span className="tenue peq" style={{ display: 'block' }}>{[f.dispositivo, f.ciudad && `cerca de ${f.ciudad}`, formatoFechaHora(f.creado)].filter(Boolean).join(' · ')}</span></span>
+            <button className="btn btn-chico" onClick={() => onAbrir(f.usuarioId)}>Ver</button>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

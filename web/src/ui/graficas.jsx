@@ -1,5 +1,5 @@
 // Gráficas propias en SVG/HTML, sin librerías: línea con cruz y globo, y barras horizontales.
-// Colores de serie validados (CVD y contraste) para claro y oscuro: --serie-1 azul, --serie-2 naranja.
+// Colores de serie validados (CVD y contraste) para claro y oscuro: --serie-1 verde petróleo, --serie-2 coral profundo (12.3).
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { numero } from './componentes.jsx';

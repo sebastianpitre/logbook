@@ -47,7 +47,7 @@ export default function CambiarClave() {
   return (
     <div className="ingreso">
       <section className="ingreso-arte">
-        <div className="fila"><Logo t={40} /><strong style={{ fontFamily: 'var(--fuente-titulo)', fontSize: '1.3rem', color: '#fff' }}>Logbook</strong></div>
+        <Logo v="horizontal-oscuro" alto={48} alt="Logbook" />
         <div className="pila-chica">
           <h1>Hola, {usuario?.nombre?.split(' ')[0]}.</h1>
           <p>Antes de empezar, cambie la contraseña inicial por una que solo usted conozca.</p>

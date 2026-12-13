@@ -159,7 +159,7 @@ describe('configuración y permisos', () => {
   it('desactivar en vez de borrar: la habitación desactivada no se puede reportar', async () => {
     const h = (await c.pedir(G, 'POST', '/api/ubicaciones', { unidadId: ald.id, clase: 'habitacion', nombre: '199' })).json();
     expect((await c.pedir(G, 'PUT', `/api/ubicaciones/${h.id}`, { activa: false })).json().activa).toBe(false);
-    expect((await reportar(G, { ubicacionId: h.id })).statusCode).toBe(400);
+    expect((await reportar(O1, { ubicacionId: h.id })).statusCode).toBe(400);
     expect((await c.pedir(O1, 'PUT', `/api/ubicaciones/${h.id}`, { activa: true })).statusCode).toBe(403);
   });
   it('tiempos objetivo y ajustes solo para la administración del sistema', async () => {
@@ -273,7 +273,7 @@ describe('flujo completo de estados', () => {
     expect(d.fotos.filter((f) => f.tipo === 'despues')).toHaveLength(2);
     expect(d.fotos.filter((f) => f.tipo === 'antes')).toHaveLength(1);
     expect(d.materiales).toEqual([expect.objectContaining({ descripcion: 'Bombillo LED', cantidad: 2, valorUnitario: 8000 })]);
-    expect(d.acciones).toEqual(['reabrir']);
+    expect(d.acciones).toEqual([]); // 12.11.2 el Superadministrador no hace acciones operativas
   });
   it('anular: recepción y jefe no pueden (9.3); el administrador sí, con motivo', async () => {
     const dup = (await reportar(O2, { ubicacionId: hab102.id, titulo: 'Luz dañada (repetido)' })).json();

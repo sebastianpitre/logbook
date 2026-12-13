@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import { api, qs } from '../api.js';
 import { useApp } from '../estado.jsx';
 import Icon from './Icon.jsx';
+import { BotonDocumento } from './documentos.jsx';
 import { Modal, normalizar, pesos, useAvisos } from './componentes.jsx';
 import { comprimirFoto } from './fotos.js';
 import { crearXlsx, leerXlsx, descargar } from './xlsx.js';
@@ -34,8 +35,46 @@ export function SelectorUbicacion({ unidadId, valor, onCambio, vacio = 'Sin ubic
   );
 }
 
+/** 12.5.1 Elegir varias habitaciones o áreas a la vez (por ejemplo, HAB-01, HAB-02 y Recepción). */
+export function ElegirUbicaciones({ unidadId, valor = [], onCambio }) {
+  const { catalogo } = useApp();
+  const [abierto, setAbierto] = useState(false);
+  const [sel, setSel] = useState(valor);
+  const [q, setQ] = useState('');
+  const ubs = catalogo.ubicaciones.filter((u) => u.activa && (!unidadId || u.unidadId === Number(unidadId)));
+  const sigla = (u) => (unidadId ? '' : `${catalogo.unidades.find((x) => x.id === u.unidadId)?.sigla || ''} `);
+  const nombre = (u) => `${sigla(u)}${u.clase === 'habitacion' ? `Hab. ${u.nombre}` : u.nombre}`;
+  const elegidas = ubs.filter((u) => valor.includes(u.id));
+  const resumen = !elegidas.length ? 'Todas las ubicaciones' : elegidas.length <= 2 ? elegidas.map(nombre).join(', ') : `${elegidas.slice(0, 2).map(nombre).join(', ')} +${elegidas.length - 2}`;
+  const visibles = ubs.filter((u) => !q.trim() || nombre(u).toLowerCase().includes(q.trim().toLowerCase()));
+  const marcar = (id) => setSel((l) => (l.includes(id) ? l.filter((x) => x !== id) : [...l, id]));
+  const grupo = (clase, titulo) => {
+    const l = visibles.filter((u) => u.clase === clase);
+    if (!l.length) return null;
+    return (
+      <div className="pila-chica"><div className="fila-entre"><strong className="peq">{titulo}</strong>
+        <button className="btn btn-chico btn-fantasma" onClick={() => setSel((x) => [...new Set([...x, ...l.map((u) => u.id)])])}>Todas</button></div>
+        <div className="rejilla-botones">{l.map((u) => <button key={u.id} className={clase === 'area' ? 'area' : ''} aria-pressed={sel.includes(u.id)} onClick={() => marcar(u.id)}>{sigla(u)}{u.nombre}</button>)}</div>
+      </div>
+    );
+  };
+  return (
+    <>
+      <button className="btn" onClick={() => { setSel(valor); setAbierto(true); }} aria-haspopup="dialog"><Icon n="cama" />{resumen}</button>
+      {abierto && (
+        <Modal titulo="Habitaciones y áreas" descripcion="Elija una o varias para ver sus activos y su hoja de vida." onCerrar={() => setAbierto(false)}
+          pie={<><button className="btn" onClick={() => setSel([])}>Quitar todas</button><button className="btn btn-primario" onClick={() => { onCambio(sel); setAbierto(false); }}>Ver {sel.length ? sel.length : 'todas'}</button></>}>
+          <input className="entrada" type="search" placeholder="Buscar" value={q} onChange={(e) => setQ(e.target.value)} />
+          {grupo('habitacion', 'Habitaciones')}
+          {grupo('area', 'Áreas')}
+        </Modal>
+      )}
+    </>
+  );
+}
+
 const vacioForm = (unidadId) => ({ unidadId, claseId: '', ubicacionId: null, nombre: '', marca: '', modelo: '', serie: '', capacidad: '', voltaje: '', refrigerante: '',
-  dimensiones: '', material: '', proveedorId: null, fechaCompra: '', factura: '', valor: '', garantiaHasta: '', vidaUtilAnos: '', notas: '', datos: {} });
+  dimensiones: '', material: '', accesorios: '', proveedorId: null, fechaCompra: '', factura: '', valor: '', garantiaHasta: '', vidaUtilAnos: '', notas: '', datos: {} });
 
 export function FormActivo({ d0, onCerrar, onListo }) {
   const { catalogo, unidadesActivas } = useApp();
@@ -61,7 +100,7 @@ export function FormActivo({ d0, onCerrar, onListo }) {
     const t = (v) => (String(v ?? '').trim() || null);
     const n = (v) => (v === '' || v == null ? null : Number(v));
     const cuerpo = { unidadId: Number(d.unidadId), claseId: clase.id, ubicacionId: d.ubicacionId || null, nombre: d.nombre.trim(), marca: t(d.marca), modelo: t(d.modelo), serie: t(d.serie),
-      capacidad: t(d.capacidad), voltaje: t(d.voltaje), refrigerante: t(d.refrigerante), dimensiones: t(d.dimensiones), material: t(d.material), proveedorId: d.proveedorId || null,
+      capacidad: t(d.capacidad), voltaje: t(d.voltaje), refrigerante: t(d.refrigerante), dimensiones: t(d.dimensiones), material: t(d.material), accesorios: t(d.accesorios), proveedorId: d.proveedorId || null,
       fechaCompra: t(d.fechaCompra), factura: t(d.factura), valor: n(d.valor), garantiaHasta: t(d.garantiaHasta), vidaUtilAnos: n(d.vidaUtilAnos), notas: t(d.notas),
       datos: Object.fromEntries(Object.entries(d.datos || {}).filter(([, v]) => v !== '' && v != null)) };
     try {
@@ -99,6 +138,7 @@ export function FormActivo({ d0, onCerrar, onListo }) {
       </div>
       <div className="grupo-datos"><h3>Datos técnicos</h3>
         <div className="rejilla-campos">{['marca', 'modelo', 'serie', 'capacidad', 'voltaje', 'refrigerante', 'dimensiones', 'material'].map((k) => <div key={k}>{campo(k, { maxLength: 60 })}</div>)}</div>
+        <label className="campo" style={{ marginTop: 8 }}><span>Accesorios</span><input className="entrada" value={d.accesorios || ''} onChange={(e) => set('accesorios', e.target.value)} maxLength={300} placeholder="Control remoto, soporte, base…" /></label>
       </div>
       {clase?.campos?.length > 0 && (
         <div className="grupo-datos"><h3>Datos de {clase.nombre.toLowerCase()}</h3>
@@ -264,7 +304,7 @@ export function DialogoEtiquetas({ inicial = {}, onCerrar }) {
   const url = `/api/activos/etiquetas.pdf?${qs(f.ids ? { ids: f.ids, ancho, alto } : { unidad: f.unidad, ubicacion: f.ubicacion, clase: f.clase, ancho, alto })}`;
   return (
     <Modal titulo="Etiquetas QR" descripcion="Un PDF en hoja carta para imprimir y pegar en cada activo." onCerrar={onCerrar}
-      pie={<><button className="btn" onClick={onCerrar}>Cerrar</button><a className="btn btn-primario" href={url} target="_blank" rel="noreferrer"><Icon n="imprimir" />Generar PDF</a></>}>
+      pie={<><button className="btn" onClick={onCerrar}>Cerrar</button><BotonDocumento className="btn btn-primario" ruta={url} modo="imprimir" texto="Generar PDF" /></>}>
       {f.ids ? <p className="peq"><strong>{plural(String(f.ids).split(',').length, 'activo elegido', 'activos elegidos')}</strong></p> : (
         <div className="rejilla-campos">
           {unidadesActivas.length > 1 && <label className="campo"><span>Unidad</span><select className="entrada" value={f.unidad} onChange={(e) => setF({ ...f, unidad: Number(e.target.value), ubicacion: null })}>

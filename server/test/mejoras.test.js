@@ -88,29 +88,40 @@ afterAll(async () => { await app?.close(); });
 
 describe('costos, repuestos y venta perdida', () => {
   let rep, filtro;
-  it('repuestos: crear, descontar al cerrar un daño, devolver al editar y avisar al llegar al mínimo', async () => {
+  it('repuestos: crear, descontar al cerrar un daño (bodega de la unidad), devolver al editar y avisar al llegar al mínimo', async () => {
     expect((await c.pedir(O, 'POST', '/api/repuestos', { nombre: 'Filtro' })).statusCode).toBe(403);
-    filtro = (await c.pedir(J, 'POST', '/api/repuestos', { nombre: 'Filtro 12x24', unidadMedida: 'und', existencia: 10, minimo: 3, valorUnitario: 8000 })).json();
-    expect(filtro).toMatchObject({ existencia: 10, bajo: false });
+    const cr = await c.pedir(J, 'POST', '/api/repuestos', { nombre: 'Filtro 12x24', unidadMedida: 'und', existencia: 10, unidadId: ald.id, minimo: 3, valorUnitario: 8000, categoria: 'Aires' });
+    expect(cr.statusCode, cr.body).toBe(200);
+    filtro = cr.json();
+    expect(filtro.codigo).toMatch(/^REP-\d{4}$/);
     rep = (await c.pedir(J, 'POST', '/api/reportes', { ubicacionId: hab.id, categoriaId: cats['Aire acondicionado'], titulo: 'Aire no enfría', prioridad: 'urgente', fotos: [await c.foto(J)], fueraDeServicio: true })).json();
     expect((await c.pedir(J, 'POST', `/api/reportes/${rep.id}/asignar`, { responsableId: O.id })).statusCode).toBe(200);
+    // No alcanza: no se descuenta nada
+    const mucho = await c.pedir(O, 'POST', `/api/reportes/${rep.id}/terminar`, { nota: 'x', fotos: [await c.foto(O)], materiales: [{ descripcion: 'Filtro', cantidad: 11, repuestoId: filtro.id }] });
+    expect(mucho.statusCode).toBe(400);
+    expect(mucho.json().error).toMatch(/Solo hay 10 und/);
     const t = await c.pedir(O, 'POST', `/api/reportes/${rep.id}/terminar`, { nota: 'Cambio de filtros', fotos: [await c.foto(O)],
-      materiales: [{ descripcion: 'Filtro 12x24', cantidad: 8, valorUnitario: 8000, repuestoId: filtro.id }], costoManoObra: 20000 });
+      materiales: [{ descripcion: 'Filtro 12x24', cantidad: 8, valorUnitario: 1, repuestoId: filtro.id }, { descripcion: 'Cinta aislante (comprada aparte)', cantidad: 1, valorUnitario: 4000 }], costoManoObra: 20000 });
     expect(t.statusCode, t.body).toBe(200);
-    expect(t.json()).toMatchObject({ costo: 84000, costoManoObra: 20000 });
+    // El repuesto va a costo promedio (no al valor que se escriba); lo comprado aparte, con su valor
+    expect(t.json()).toMatchObject({ costo: 88000, costoManoObra: 20000 });
     let l = (await c.pedir(O, 'GET', '/api/repuestos')).json();
-    expect(l.find((x) => x.id === filtro.id)).toMatchObject({ existencia: 2, bajo: true });
-    expect(await app.mejoras.avisarRepuestos()).toBe(1);
-    expect(await app.mejoras.avisarRepuestos()).toBe(0);
+    expect(l.find((x) => x.id === filtro.id).existencias[ald.id]).toEqual({ cantidad: 2, reservada: 0 });
+    expect((await app.inventario.avisos()).repuestos).toBe(1);
+    expect((await app.inventario.avisos()).repuestos).toBe(0);
     // Editar los materiales devuelve la diferencia
     expect((await c.pedir(J, 'PUT', `/api/reportes/${rep.id}/costos`, { materiales: [{ descripcion: 'Filtro 12x24', cantidad: 5, valorUnitario: 8000, repuestoId: filtro.id }] })).statusCode).toBe(200);
     l = (await c.pedir(J, 'GET', '/api/repuestos')).json();
     expect(l.find((x) => x.id === filtro.id).existencia).toBe(5);
-    const mov = (await c.pedir(J, 'GET', `/api/repuestos/${filtro.id}/movimientos`)).json();
-    expect(mov.map((m) => m.cantidad)).toEqual([3, -8, 10]);
-    // Entrada y ajuste por conteo
-    expect((await c.pedir(J, 'POST', `/api/repuestos/${filtro.id}/movimientos`, { tipo: 'entrada', cantidad: 10, valorUnitario: 9000 })).json()).toMatchObject({ existencia: 15, valorUnitario: 9000 });
-    expect((await c.pedir(J, 'POST', `/api/repuestos/${filtro.id}/movimientos`, { tipo: 'ajuste', cantidad: 14 })).json().existencia).toBe(14);
+    const k = (await c.pedir(J, 'GET', `/api/repuestos/${filtro.id}/kardex?unidad=${ald.id}`)).json();
+    expect(k.filas.map((m) => [m.tipo, m.entrada, m.salida, m.saldo])).toEqual([['reverso', 3, 0, 5], ['salida', 0, 8, 2], ['inicial', 10, 0, 10]]);
+    expect(k.filas[1].detalle).toMatch(/Pendiente UNO-0001/);
+    // Entrada por compra (costo promedio ponderado) y ajuste por conteo con motivo
+    expect((await c.pedir(J, 'POST', `/api/repuestos/${filtro.id}/movimientos`, { tipo: 'entrada', unidadId: ald.id, cantidad: 5, costoUnitario: 10000, factura: 'FV-1' })).json().saldo).toBe(10);
+    l = (await c.pedir(J, 'GET', '/api/repuestos')).json();
+    expect(l.find((x) => x.id === filtro.id).valorUnitario).toBe(9000);
+    expect((await c.pedir(J, 'POST', `/api/repuestos/${filtro.id}/movimientos`, { tipo: 'ajuste', unidadId: ald.id, conteo: 9 })).statusCode).toBe(400); // sin motivo
+    expect((await c.pedir(J, 'POST', `/api/repuestos/${filtro.id}/movimientos`, { tipo: 'ajuste', unidadId: ald.id, conteo: 9, motivo: 'Conteo mensual' })).json().saldo).toBe(9);
   });
   it('tarifas solo para la administración; el informe calcula la venta perdida y compara moteles', async () => {
     expect((await c.pedir(J, 'GET', '/api/tarifas')).statusCode).toBe(403);
@@ -139,8 +150,9 @@ describe('avisos diarios', () => {
     await c.pedir(J, 'POST', '/api/proveedores', { nombre: 'Lejana Prueba', certificacion: 'X', certificacionVence: sumarDias(hoyBogota(), 90) });
     expect(await app.mejoras.avisarCertificaciones()).toBe(1);
     expect(await app.mejoras.avisarCertificaciones()).toBe(0);
-    const n = (await c.pedir(J, 'GET', '/api/notificaciones')).json().filas;
-    expect(n.find((x) => x.tipo === 'certificacion').titulo).toMatch(/Extintores Prueba/);
+    // 12.9: no es un aviso operativo; llega al celular (push y WhatsApp) pero no a la lista de Avisos
+    const { rows } = await app.db.query(`select count(*)::int as n from notificaciones where tipo = 'certificacion'`);
+    expect(rows[0].n).toBe(0);
   });
   it('chequeo programado: lista las habitaciones atrasadas y avisa una vez al día', async () => {
     expect((await c.pedir(O, 'GET', `/api/chequeos/pendientes?unidad=${ald.id}`)).json()).toEqual({ dias: 0, filas: [] });

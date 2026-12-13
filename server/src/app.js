@@ -19,6 +19,8 @@ import { rutasExtras, generarPreventivos, sembrarChequeo } from './extras.js';
 import { rutasActivos, prepararActivos } from './activos.js';
 import { rutasCronograma, sembrarPlantillas } from './cronograma.js';
 import { rutasEmpresa } from './empresa.js';
+import { rutasHojas } from './hojas.js';
+import { rutasInventario } from './inventario.js';
 import { rutasMejoras } from './mejoras.js';
 import { rutasUsuarios, sembrarRoles } from './usuarios.js';
 import { crearCorreo } from './correo.js';
@@ -119,6 +121,8 @@ export async function crearApp({
   rutasEmpresa(app, { db, dirFotos });
   rutasFormatos(app, { db, dirFotos });
   const mejoras = rutasMejoras(app, { db, notificar });
+  const inventario = rutasInventario(app, { db, eventos, dirFotos, notificar });
+  rutasHojas(app, { db, dirFotos });
   app.get('/api/integraciones', async () => ({ whatsapp: !!canalWhatsapp, alfil: !!alfil }));
 
   // Eventos en vivo: cada quien recibe solo lo de sus unidades y sus propias notificaciones
@@ -132,11 +136,12 @@ export async function crearApp({
       async () => ({ preventivos: (await generarPreventivos(db, { eventos, notificar })).length }),
       async () => ({ garantias: await activos.avisarGarantias() }),
       () => cronograma.tareasDelCronograma(),
-      async () => ({ certificaciones: await mejoras.avisarCertificaciones(), repuestos: await mejoras.avisarRepuestos(), chequeos: await mejoras.avisarChequeos() }),
+      async () => ({ certificaciones: await mejoras.avisarCertificaciones(), chequeos: await mejoras.avisarChequeos(), ...(await inventario.avisos()) }),
     ] });
   app.decorate('tareas', programadas);
   app.decorate('cronograma', cronograma);
   app.decorate('mejoras', mejoras);
+  app.decorate('inventario', inventario);
   if (tareas) programadas.iniciar();
   app.addHook('onClose', async () => { programadas.detener(); await db.end(); });
 

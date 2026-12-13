@@ -2,6 +2,7 @@
 // eventos en vivo, notificaciones y reloj para los semáforos.
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { api } from './api.js';
+import { fijarContextoExcel } from './ui/contextoExcel.js';
 import { NOMBRE_ROL } from '@logica/constantes.js';
 import { P, tiene } from '@logica/permisos.js';
 
@@ -73,6 +74,8 @@ export function ProveedorApp({ children }) {
     setUnidadSelRaw((u) => (u && !c.unidades.some((x) => x.id === u) ? null : u));
   }, []);
 
+  useEffect(() => { fijarContextoExcel({ catalogo, usuario }); }, [catalogo, usuario]);
+
   const cargarNoLeidas = useCallback(() => {
     api.get('/api/notificaciones').then((r) => setNoLeidas(r.noLeidas)).catch(() => {});
   }, []);
@@ -103,7 +106,7 @@ export function ProveedorApp({ children }) {
           if (tipo === 'catalogo') cargarCatalogo().catch(() => {});
           // 9.4.6 La administración cambió roles o permisos: el menú y los botones se ajustan sin volver a entrar
           if (tipo === 'permisos') cargarSesion();
-          if (tipo === 'notificacion') { setNoLeidas((n) => n + 1); }
+          if (tipo === 'notificacion') cargarNoLeidas();
           window.dispatchEvent(new CustomEvent('logbook:evento', { detail: d }));
         });
       }

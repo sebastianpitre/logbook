@@ -36,6 +36,12 @@ export const api = {
     if (miniatura) f.append('miniatura', miniatura, 'mini.jpg');
     return pedir('POST', '/api/fotos', undefined, { formulario: f });
   },
+  /** Foto de un repuesto o una herramienta (JPEG ya comprimido). Devuelve { archivo }. */
+  fotoInventario: (archivo) => {
+    const f = new FormData();
+    f.append('archivo', archivo, 'foto.jpg');
+    return pedir('POST', '/api/inventario/fotos', undefined, { formulario: f });
+  },
   /** Sube un documento de un activo (foto ya comprimida, PNG o PDF). */
   documento: (activoId, { archivo, tipo, nombre }) => {
     const f = new FormData();

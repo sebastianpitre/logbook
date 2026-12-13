@@ -6,6 +6,7 @@ import { api, qs } from '../api.js';
 import { useApp, useEvento } from '../estado.jsx';
 import { Cabecera } from '../Marco.jsx';
 import Icon from '../ui/Icon.jsx';
+import { BotonDocumento } from '../ui/documentos.jsx';
 import { Cargando, Indicador, Modal, Vacio, useAvisos, pesos } from '../ui/componentes.jsx';
 import { Avance, FormPlan, Leyenda, PillTarea, cuandoTexto, exportarCronogramaExcel } from '../ui/cronograma.jsx';
 import { NOMBRE_ESTADO_TAREA, semanaDelAnio } from '@logica/cronograma.js';
@@ -65,7 +66,7 @@ export default function Cronograma() {
     try {
       const datos = todas ? await api.get(`/api/cronograma?unidad=todas&anio=${anio}&${filtrosQs}`) : d;
       const us = todas ? unidadesActivas : [unidadObj];
-      exportarCronogramaExcel({ anio, planes: datos.planes, tareas: datos.tareas, unidades: us });
+      await exportarCronogramaExcel({ anio, planes: datos.planes, tareas: datos.tareas, unidades: us });
     } catch (e) { avisar(e.message, 'error'); }
   };
   const urlPdf = (todas) => `/api/cronograma/pdf?${qs({ unidad: todas ? 'todas' : unidad, anio, ...f, filtros: textoFiltros })}`;
@@ -129,17 +130,17 @@ export default function Cronograma() {
           <div className="pila-chica">
             {puede('exportarCronograma') && <>
             <button className="btn btn-grande" onClick={() => excel(false)}><Icon n="tabla" />Excel de {unidadObj?.sigla} (cuadro anual y detalle)</button>
-            <a className="btn btn-grande" href={urlPdf(false)} target="_blank" rel="noreferrer"><Icon n="imprimir" />PDF horizontal de {unidadObj?.sigla}, listo para firmar</a>
+            <BotonDocumento className="btn btn-grande" ruta={urlPdf(false)} modo="descargar" texto={`PDF horizontal de ${unidadObj?.sigla}, listo para firmar`} />
             </>}
             {puede('exportarCronograma') && unidadesActivas.length > 1 && <>
               <button className="btn" onClick={() => excel(true)}><Icon n="tabla" />Excel consolidado (todas las unidades)</button>
-              <a className="btn" href={urlPdf(true)} target="_blank" rel="noreferrer"><Icon n="imprimir" />PDF consolidado (una página por motel)</a>
+              <BotonDocumento ruta={urlPdf(true)} modo="descargar" texto="PDF consolidado (una página por motel)" />
             </>}
             {puede('formatosPdf') && <>
             <hr style={{ border: 0, borderTop: '1px solid var(--linea)', margin: '.5rem 0' }} />
             <p className="peq tenue">Registros ejecutados de {unidadObj?.sigla} para entes de control, {f.desde || f.hasta ? 'en el rango del filtro' : `del año ${anio}`}{f.clase ? ', solo la clase filtrada' : ''}:</p>
-            <a className="btn" href={`/api/formatos/pdf?${qs({ unidad, clase: f.clase, desde: f.desde || `${anio}-01-01`, hasta: f.hasta || `${anio}-12-31` })}`} target="_blank" rel="noreferrer"><Icon n="documento" />Registros consolidados del periodo</a>
-            <a className="btn" href={`/api/formatos/pdf?${qs({ unidad, clase: f.clase, desde: f.desde || `${anio}-01-01`, hasta: f.hasta || `${anio}-12-31`, tipo: 'activos' })}`} target="_blank" rel="noreferrer"><Icon n="documento" />Un registro por activo, del periodo</a>
+            <BotonDocumento ruta={`/api/formatos/pdf?${qs({ unidad, clase: f.clase, desde: f.desde || `${anio}-01-01`, hasta: f.hasta || `${anio}-12-31` })}`} modo="descargar" icono="documento" texto="Registros consolidados del periodo" />
+            <BotonDocumento ruta={`/api/formatos/pdf?${qs({ unidad, clase: f.clase, desde: f.desde || `${anio}-01-01`, hasta: f.hasta || `${anio}-12-31`, tipo: 'activos' })}`} modo="descargar" icono="documento" texto="Un registro por activo, del periodo" />
             </>}
           </div>
         </Modal>

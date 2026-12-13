@@ -46,6 +46,10 @@ export const PERMISOS = [
   { clave: 'repuestos.ver', modulo: 'Repuestos', nombre: 'Ver existencias' },
   { clave: 'repuestos.editar', modulo: 'Repuestos', nombre: 'Crear o editar repuestos' },
   { clave: 'repuestos.movimientos', modulo: 'Repuestos', nombre: 'Registrar entradas y salidas' },
+  { clave: 'herramientas.ver', modulo: 'Herramientas', nombre: 'Ver herramientas' },
+  { clave: 'herramientas.editar', modulo: 'Herramientas', nombre: 'Crear o editar herramientas' },
+  { clave: 'herramientas.prestar', modulo: 'Herramientas', nombre: 'Entregar y recibir herramientas' },
+  { clave: 'herramientas.baja', modulo: 'Herramientas', nombre: 'Dar de baja herramientas' },
   { clave: 'chequeo.hacer', modulo: 'Chequeo', nombre: 'Hacer la lista de chequeo' },
   { clave: 'chequeo.resultados', modulo: 'Chequeo', nombre: 'Ver resultados del chequeo' },
   { clave: 'ubicaciones.qr', modulo: 'Ubicaciones', nombre: 'Imprimir QR de habitaciones y áreas' },
@@ -56,6 +60,8 @@ export const PERMISOS = [
   { clave: 'catalogo.tarifas', modulo: 'Catálogos delegables', nombre: 'Editar tarifas por hora', delegable: true },
 ];
 export const CLAVES = PERMISOS.map((p) => p.clave);
+/** Permisos que llegaron después de la fase 5: se agregan una vez a los roles iniciales de instalaciones que ya existían. */
+export const AGREGADOS_DESPUES = ['herramientas.ver', 'herramientas.editar', 'herramientas.prestar', 'herramientas.baja'];
 const CLAVES_SET = new Set(CLAVES);
 export const esPermiso = (c) => CLAVES_SET.has(c);
 
@@ -100,6 +106,10 @@ const TABLA = {
   'repuestos.ver': '✓✓✓✓——✓—',
   'repuestos.editar': '——✓———✓—',
   'repuestos.movimientos': '——✓✓——✓—',
+  'herramientas.ver': '✓✓✓✓—✓✓V',
+  'herramientas.editar': '—✓✓———✓—',
+  'herramientas.prestar': '——✓✓————',
+  'herramientas.baja': '✓✓✓—————',
   'chequeo.hacer': '—✓✓✓————',
   'chequeo.resultados': '✓✓✓——✓—V',
   'ubicaciones.qr': '—✓✓—————',
@@ -133,16 +143,25 @@ export const permisosPorDefecto = (rol) => ROLES_INICIALES.find((r) => r.codigo 
  * El Superadministrador tiene todos.
  */
 export function permisosEfectivos({ rol, permisosRol = [], mas = [], menos = [] }) {
-  if (rol === SUPERADMIN) return [...CLAVES];
+  if (rol === SUPERADMIN) return [...PERMISOS_SUPER];
   const quitados = new Set(menos);
   return CLAVES.filter((c) => (permisosRol.includes(c) || mas.includes(c)) && !quitados.has(c));
 }
 
+/**
+ * 12.11.2 El Superadministrador administra y consulta, pero no trabaja los pendientes ni el cronograma: si lo hiciera,
+ * aparecería como responsable y delataría que existe una cuenta oculta.
+ */
+export const OPERATIVOS = new Set(['pendientes.reportar', 'pendientes.fueraServicio', 'pendientes.asignar', 'pendientes.tomar', 'pendientes.prioridad',
+  'pendientes.trabajar', 'pendientes.costos', 'pendientes.verificar', 'pendientes.reabrir', 'pendientes.anular', 'pendientes.comentar',
+  'cronograma.mover', 'cronograma.ejecutar', 'cronograma.verificar', 'activos.mantenimiento', 'chequeo.hacer', 'repuestos.movimientos', 'herramientas.prestar']);
+export const PERMISOS_SUPER = CLAVES.filter((c) => !OPERATIVOS.has(c));
+
 /** ¿El usuario tiene el permiso? Acepta el usuario cargado ({ rol, permisos }) o, por compatibilidad, el código de un rol inicial. */
 export function tiene(u, permiso) {
   if (!u) return false;
-  if (typeof u === 'string') return u === SUPERADMIN || permisosPorDefecto(u).includes(permiso);
-  if (u.rol === SUPERADMIN) return true;
+  if (typeof u === 'string') return u === SUPERADMIN ? !OPERATIVOS.has(permiso) && esPermiso(permiso) : permisosPorDefecto(u).includes(permiso);
+  if (u.rol === SUPERADMIN) return !OPERATIVOS.has(permiso) && esPermiso(permiso);
   if (!Array.isArray(u.permisos)) return permisosPorDefecto(u.rol).includes(permiso); // usuario sin cargar: permisos por defecto del rol
   return u.permisos.includes(permiso);
 }
@@ -205,6 +224,10 @@ export const P = {
   verRepuestos: (u) => tiene(u, 'repuestos.ver'),
   repuestos: (u) => tiene(u, 'repuestos.editar'),
   movimientosRepuestos: (u) => tiene(u, 'repuestos.movimientos'),
+  verHerramientas: (u) => tiene(u, 'herramientas.ver'),
+  herramientas: (u) => tiene(u, 'herramientas.editar'),
+  prestarHerramientas: (u) => tiene(u, 'herramientas.prestar'),
+  bajaHerramientas: (u) => tiene(u, 'herramientas.baja'),
   chequeo: (u) => tiene(u, 'chequeo.hacer'),
   resultadosChequeo: (u) => tiene(u, 'chequeo.resultados'),
   qr: (u) => tiene(u, 'ubicaciones.qr'),

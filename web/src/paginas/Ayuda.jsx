@@ -2,14 +2,14 @@
 // nunca se muestran manuales de otros roles ni la administración del sistema a quien no la tiene.
 import { useApp } from '../estado.jsx';
 import { Cabecera } from '../Marco.jsx';
-import { BotonApk } from '../ui/apk.jsx';
+import { BotonApk, GuiaIphone } from '../ui/apk.jsx';
 
 const SECCIONES = [
   {
     ver: (p) => p('reportar'), t: 'Reportar un daño (menos de un minuto)',
     c: <>
       <ol>
-        <li>Toque el botón rojo <strong>Reportar daño</strong>.</li>
+        <li>Toque el botón coral <strong>Reportar daño</strong>.</li>
         <li>Elija la habitación o el área (o escanee el código QR pegado en la puerta).</li>
         <li>Tome la foto. Se reduce sola y se le quita la ubicación.</li>
         <li>Toque la categoría, escriba un título corto (o toque una sugerencia) y elija la prioridad.</li>
@@ -99,7 +99,9 @@ const SECCIONES = [
   { ver: (p) => p('informes'), t: 'Informes', c: <p>Abiertos, vencidos, cerrados, tiempos, cumplimiento, retrabajo, habitaciones bloqueadas y comparación entre moteles. Se exportan a Excel y PDF si tiene ese permiso.</p> },
   { ver: (p) => p('costos'), t: 'Costos y venta perdida', c: <p>Costos de daños y del cronograma por mes, motel, habitación y activo. La venta perdida es horas fuera de servicio × la tarifa por hora.</p> },
   { ver: (p) => p('verProveedores') || p('proveedores'), t: 'Proveedores', c: <p>Directorio con especialidad, contacto y certificación. 30 días antes de que se venza una certificación llega un aviso.</p> },
-  { ver: (p) => p('verRepuestos') || p('repuestos'), t: 'Repuestos', c: <p>Si un material del cierre coincide con un repuesto, se descuenta solo. Las entradas y ajustes quedan en el kárdex y avisa cuando algo llega al mínimo.</p> },
+  { ver: (p) => p('materiales'), t: 'Repuestos en un arreglo o en el cronograma', c: <p>Al terminar un pendiente o al marcar un activo en una tarea, toque <strong>Agregar repuesto</strong>, búsquelo (ve cuántos hay en su motel) y escriba la cantidad: se descuenta de la bodega, su costo se suma al trabajo y queda en la hoja de vida del activo. Si lo compró por fuera, use <strong>Material comprado aparte</strong> con su valor. Si un pendiente en espera necesita un repuesto que ya está en bodega, resérvelo desde el pendiente.</p> },
+  { ver: (p) => p('verRepuestos') || p('repuestos') || p('movimientosRepuestos'), t: 'Inventario de repuestos', c: <p>Cada motel tiene su existencia. Registre las compras con <strong>Movimiento › Entrada</strong> (cantidad, costo y factura), corrija con un ajuste por conteo (con motivo) o traslade entre moteles. El <strong>Kardex</strong> muestra entradas, salidas, saldo y costo promedio. En <strong>Lista de compras</strong> está lo que llegó al mínimo, en Excel o PDF, y en <strong>Consumo</strong> lo usado por mes, motel, activo y categoría.</p> },
+  { ver: (p) => p('verHerramientas'), t: 'Herramientas', c: <p>Cada herramienta tiene su código (HER-0001) y su etiqueta QR. Al escanearla se abre la ficha para <strong>Entregar</strong> (a quién y para qué pendiente) o <strong>Recibir</strong> (en qué estado vuelve; si vuelve dañada queda en reparación y puede reportar el daño). En <strong>Prestadas</strong> ve cuántos días lleva cada una fuera; si pasa del plazo, llega un aviso. Los equipos de medición avisan antes de su próxima calibración.</p> },
   { ver: (p) => p('chequeo'), t: 'Lista de chequeo', c: <p>Revise una habitación ítem por ítem: cada ítem malo crea un pendiente solo. Si hay chequeo programado, las habitaciones atrasadas aparecen marcadas.</p> },
   { ver: (p) => p('qr'), t: 'Códigos QR de habitaciones', c: <p>En <strong>Códigos QR</strong> imprima los de las puertas y áreas: al escanearlos se abre el reporte con la ubicación ya elegida.</p> },
   {
@@ -131,9 +133,10 @@ export default function Ayuda() {
           <h2>{nombreRol}</h2>
           {visibles.map((s) => <div key={s.t}><h3>{s.t}</h3>{s.c}</div>)}
           {SIEMPRE.map((s) => <div key={s.t}><h3>{s.t}</h3>{s.c}</div>)}
-          <h3>App para Android</h3>
-          <p>Logbook se instala como una app propia en Android. En iPhone use «Agregar a inicio».</p>
+          <h3>Logbook en el celular</h3>
+          <p>En Android, descargue la app. En iPhone, agréguela a la pantalla de inicio desde Safari: queda igual que una app y recibe avisos.</p>
           <BotonApk siempre />
+          <GuiaIphone siempre />
         </section>
         <p className="tenue peq" style={{ textAlign: 'center' }}>Logbook · Ocloudev</p>
       </div>

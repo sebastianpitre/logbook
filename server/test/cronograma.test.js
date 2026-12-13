@@ -98,7 +98,7 @@ describe('planes y tareas', () => {
   });
   it('mover una fecha deja auditoría con el motivo', async () => {
     expect((await c.pedir(O, 'POST', `/api/tareas/${tarea}/mover`, { fecha: sumarDias(hoy, 5), motivo: 'Hotel lleno' })).statusCode).toBe(403);
-    expect((await c.pedir(G, 'POST', `/api/tareas/${tarea}/mover`, { fecha: sumarDias(hoy, 5), motivo: 'Hotel lleno el fin de semana' })).statusCode).toBe(200);
+    expect((await c.pedir(J, 'POST', `/api/tareas/${tarea}/mover`, { fecha: sumarDias(hoy, 5), motivo: 'Hotel lleno el fin de semana' })).statusCode).toBe(200);
     const a = (await c.pedir(G, 'GET', '/api/auditoria?accion=tarea_movida')).json().filas[0];
     expect(a.detalle).toMatchObject({ motivo: 'Hotel lleno el fin de semana', a: sumarDias(hoy, 5) });
     // Editar el plan no pisa la fecha movida

@@ -7,7 +7,7 @@ import { NoDisponible } from './Configuracion.jsx';
 
 const PAGINAS = {
   proveedores: { t: 'Proveedores', C: lazy(() => import('./config/Proveedores.jsx')), ver: (p) => p('verProveedores') || p('proveedores') },
-  repuestos: { t: 'Repuestos', C: lazy(() => import('./config/Repuestos.jsx')), ver: (p) => p('verRepuestos') || p('repuestos') },
+  repuestos: { t: 'Repuestos', C: lazy(() => import('./config/Repuestos.jsx')), ver: (p) => p('verRepuestos') || p('repuestos') || p('movimientosRepuestos') },
   formatos: { t: 'Formatos de mantenimiento', C: lazy(() => import('./config/Formatos.jsx')), ver: (p) => p('plantillas') },
 };
 

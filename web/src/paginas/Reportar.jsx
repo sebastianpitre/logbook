@@ -39,7 +39,7 @@ export default function Reportar() {
   const [buscar, setBuscar] = useState('');
   const [fotos, setFotos] = useState([]);
   const [categoriaId, setCategoriaId] = useState(null);
-  const [titulo, setTitulo] = useState('');
+  const [titulo, setTitulo] = useState(() => String(params.get('titulo') || '').slice(0, 80));
   const [descripcion, setDescripcion] = useState('');
   const [verDescripcion, setVerDescripcion] = useState(false);
   const [prio, setPrio] = useState(null);

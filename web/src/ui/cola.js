@@ -51,7 +51,11 @@ export async function enviarCola() {
           ids.push(f.id);
         }
         let r;
-        if (item.tipo === 'cronograma') {
+        if (item.tipo === 'chequeo') {
+          const resultados = item.datos.resultados.map((x) => ({ ...x, fotos: item.fotos.filter((f) => f.grupo === x.itemId).map((f) => f.id) }));
+          r = await api.post(item.url || '/api/chequeos', { ...item.datos, capturadoEn: undefined, resultados });
+          r = { codigo: item.etiqueta, chequeo: true };
+        } else if (item.tipo === 'cronograma') {
           r = await api.put(item.url, { ...item.datos, fotosAntes: item.fotos.filter((f) => f.grupo === 'antes').map((f) => f.id), fotosDespues: item.fotos.filter((f) => f.grupo === 'despues').map((f) => f.id) });
           r = { ...r, codigo: item.etiqueta, cronograma: true };
         } else r = await api.post('/api/reportes', { ...item.datos, fotos: ids });

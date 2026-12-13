@@ -32,6 +32,8 @@ const Cronograma = lazy(() => import('./paginas/Cronograma.jsx'));
 const Tarea = lazy(() => import('./paginas/Tarea.jsx'));
 const Cuenta = lazy(() => import('./paginas/Cuenta.jsx'));
 const Catalogo = lazy(() => import('./paginas/Catalogo.jsx'));
+const Herramientas = lazy(() => import('./paginas/Herramientas.jsx'));
+const Herramienta = lazy(() => import('./paginas/Herramientas.jsx').then((m) => ({ default: m.Herramienta })));
 
 document.documentElement.dataset.tema = temaInicial();
 registrarServicio();
@@ -73,6 +75,8 @@ function App() {
           <Route path="cuenta" element={<Cuenta />} />
           <Route path="proveedores" element={<Catalogo cual="proveedores" />} />
           <Route path="repuestos" element={<Catalogo cual="repuestos" />} />
+          <Route path="herramientas" element={<Herramientas />} />
+          <Route path="herramienta/:ref" element={<Herramienta />} />
           <Route path="formatos" element={<Catalogo cual="formatos" />} />
           <Route path="reportar" element={<Reportar />} />
           <Route path="pendiente/:id" element={<Detalle />} />

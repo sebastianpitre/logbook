@@ -19,7 +19,7 @@ const TEXTO_ACCION = {
 
 export default function Detalle() {
   const { id } = useParams();
-  const { usuario, ahora, prioridad, tiene } = useApp();
+  const { usuario, ahora, prioridad, tiene, puede } = useApp();
   const avisar = useAvisos();
   const [r, setR] = useState(null);
   const [error, setError] = useState('');
@@ -132,6 +132,8 @@ export default function Detalle() {
           </div>
         </section>
 
+        {!['terminado', 'verificado', 'anulado'].includes(r.estado) && (puede('materiales') || puede('movimientosRepuestos')) && <Reservas r={r} />}
+
         {(r.materiales.length > 0 || r.costoContratista > 0 || r.costoManoObra > 0 || (r.puedeCostos && ['terminado', 'verificado'].includes(r.estado))) && (
           <section className="panel">
             <div className="panel-cab"><h2>Materiales y costos</h2>{r.puedeCostos && <button className="btn btn-chico" onClick={() => setEditarCostos(true)}><Icon n="editar" t={15} />Editar</button>}</div>
@@ -193,10 +195,48 @@ export default function Detalle() {
   );
 }
 
+/** 12.8.5 Repuestos reservados para este pendiente (por ejemplo, mientras está en espera): nadie más los puede usar. */
+function Reservas({ r }) {
+  const avisar = useAvisos();
+  const [l, setL] = useState(null);
+  const [nueva, setNueva] = useState(false);
+  const [repuestos, setRepuestos] = useState([]);
+  const [d, setD] = useState({ repuestoId: '', cantidad: 1 });
+  const cargar = useCallback(() => api.get(`/api/repuestos/reservas?reporte=${r.id}`).then(setL).catch(() => setL([])), [r.id]);
+  useEffect(() => { cargar(); }, [cargar]);
+  const abrir = () => { setNueva(true); api.get('/api/repuestos').then((x) => setRepuestos(x.filter((y) => y.activo))).catch(() => {}); };
+  const libre = (x) => { const e = x.existencias?.[r.unidadId]; return e ? e.cantidad - e.reservada : 0; };
+  const reservar = async () => {
+    try { await api.post(`/api/reportes/${r.id}/reservas`, { repuestoId: Number(d.repuestoId), cantidad: Number(d.cantidad) }); setNueva(false); avisar('Repuesto reservado.'); cargar(); } catch (e) { avisar(e.message, 'error'); }
+  };
+  const liberar = async (x) => { try { await api.del(`/api/repuestos/reservas/${x.id}`); cargar(); } catch (e) { avisar(e.message, 'error'); } };
+  if (l === null || (!l.length && r.estado !== 'en_espera')) return l?.length === 0 ? <div><button className="btn btn-chico" onClick={abrir}><Icon n="caja" t={15} />Reservar repuesto</button>{nueva && modal()}</div> : null;
+  function modal() {
+    return (
+      <Modal titulo="Reservar repuesto" descripcion="Queda apartado para este pendiente y no se puede usar en otro." onCerrar={() => setNueva(false)}
+        pie={<><button className="btn" onClick={() => setNueva(false)}>Cancelar</button><button className="btn btn-primario" disabled={!d.repuestoId} onClick={reservar}>Reservar</button></>}>
+        <label className="campo"><span>Repuesto</span><select className="entrada" value={d.repuestoId} onChange={(e) => setD({ ...d, repuestoId: e.target.value })}><option value="">Elija</option>
+          {repuestos.map((x) => <option key={x.id} value={x.id} disabled={libre(x) <= 0}>{x.nombre} · {libre(x) > 0 ? `libres ${numero(libre(x), 2)} ${x.unidadMedida}` : 'agotado'}</option>)}</select></label>
+        <label className="campo"><span>Cantidad</span><input className="entrada" type="number" min="0" step="any" value={d.cantidad} onChange={(e) => setD({ ...d, cantidad: e.target.value })} /></label>
+      </Modal>
+    );
+  }
+  return (
+    <section className="panel">
+      <div className="panel-cab"><h2>Repuestos reservados</h2><button className="btn btn-chico" onClick={abrir}><Icon n="mas" t={15} />Reservar</button></div>
+      <ul className="lista-simple panel-cuerpo">
+        {!l.length && <li className="tenue peq">Si el arreglo espera un repuesto que ya está en bodega, resérvelo para que no se use en otro lado.</li>}
+        {l.map((x) => <li key={x.id}><Icon n="caja" /><span className="crece">{numero(x.cantidad, 2)} {x.unidadMedida} de <strong>{x.repuesto}</strong></span><button className="btn btn-chico" onClick={() => liberar(x)}>Liberar</button></li>)}
+      </ul>
+      {nueva && modal()}
+    </section>
+  );
+}
+
 function EditarCostos({ r, onCerrar, onListo }) {
   const avisar = useAvisos();
   const [costos, setCostos] = useState({
-    materiales: r.materiales.map((m) => ({ descripcion: m.descripcion, cantidad: m.cantidad, valorUnitario: m.valorUnitario, repuestoId: m.repuestoId ?? null })),
+    materiales: r.materiales.map((m) => ({ descripcion: m.descripcion, cantidad: m.cantidad, valorUnitario: m.valorUnitario, repuestoId: m.repuestoId ?? null, instalado: !!m.instalado })),
     contratista: r.contratista || '', costoContratista: r.costoContratista || '', costoManoObra: r.costoManoObra || '',
   });
   const [enviando, setEnviando] = useState(false);
@@ -210,7 +250,7 @@ function EditarCostos({ r, onCerrar, onListo }) {
   return (
     <Modal titulo="Materiales y costos" descripcion={`${r.codigo} · ${r.titulo}`} onCerrar={onCerrar}
       pie={<><button className="btn" onClick={onCerrar}>Cancelar</button><button className="btn btn-primario" disabled={enviando} onClick={guardar}>Guardar</button></>}>
-      <CamposCostos costos={costos} setCostos={setCostos} />
+      <CamposCostos costos={costos} setCostos={setCostos} reporte={r} />
     </Modal>
   );
 }

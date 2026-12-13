@@ -617,6 +617,116 @@ create table if not exists retos_ingreso (
 );
 -- 10.2.2 Escalamiento de pendientes sin responsable (un aviso por día)
 alter table reportes add column if not exists escalado_en date;
+-- 12.9 Avisos: uno por pendiente y tipo (se actualiza en vez de repetirse), con unidad para filtrar y marca de resuelto
+alter table notificaciones add column if not exists actualizado timestamptz;
+alter table notificaciones add column if not exists resuelta boolean not null default false;
+alter table notificaciones add column if not exists unidad_id int references unidades(id);
+alter table notificaciones add column if not exists veces int not null default 1;
+create index if not exists notificaciones_reporte on notificaciones(reporte_id, tipo) where reporte_id is not null;
+delete from notificaciones where tipo in ('ingreso_nuevo', 'no_fui_yo');
+delete from notificaciones n using notificaciones m where n.reporte_id = m.reporte_id and n.usuario_id = m.usuario_id and n.tipo = m.tipo and n.id < m.id;
+update notificaciones n set unidad_id = r.unidad_id from reportes r where r.id = n.reporte_id and n.unidad_id is null;
+-- 12.4 Accesorios del activo (control remoto, base, etc.)
+alter table equipos add column if not exists accesorios text;
+-- 12.8 Repuestos: ficha completa, existencias por bodega (unidad), movimientos tipificados, reservas
+alter table repuestos add column if not exists codigo text;
+alter table repuestos add column if not exists categoria text;
+alter table repuestos add column if not exists marca text;
+alter table repuestos add column if not exists proveedor_id int references proveedores(id);
+alter table repuestos add column if not exists foto text;
+alter table repuestos add column if not exists ubicacion_bodega text;
+alter table repuestos add column if not exists compatibles_clases int[] not null default '{}';
+alter table repuestos add column if not exists compatibles_activos int[] not null default '{}';
+update repuestos set codigo = 'REP-' || lpad(id::text, 4, '0') where codigo is null;
+create unique index if not exists repuestos_codigo on repuestos(codigo);
+create table if not exists repuesto_existencias (
+  repuesto_id int not null references repuestos(id),
+  unidad_id int not null references unidades(id),
+  cantidad numeric not null default 0,
+  aviso_minimo_en timestamptz,
+  primary key (repuesto_id, unidad_id)
+);
+insert into repuesto_existencias (repuesto_id, unidad_id, cantidad)
+  select r.id, (select min(id) from unidades), r.existencia from repuestos r
+  where r.existencia <> 0 and exists (select 1 from unidades) and not exists (select 1 from repuesto_existencias x where x.repuesto_id = r.id);
+alter table repuesto_movimientos add column if not exists tipo text;
+alter table repuesto_movimientos add column if not exists unidad_id int references unidades(id);
+alter table repuesto_movimientos add column if not exists costo_unitario numeric;
+alter table repuesto_movimientos add column if not exists saldo numeric;
+alter table repuesto_movimientos add column if not exists costo_promedio numeric;
+alter table repuesto_movimientos add column if not exists proveedor_id int references proveedores(id);
+alter table repuesto_movimientos add column if not exists factura text;
+alter table repuesto_movimientos add column if not exists tarea_activo_id int references tarea_activos(id) on delete set null;
+alter table repuesto_movimientos add column if not exists tarea_id int references tareas_programadas(id);
+alter table repuesto_movimientos add column if not exists equipo_id int references equipos(id);
+alter table repuesto_movimientos add column if not exists instalado boolean not null default false;
+alter table repuesto_movimientos add column if not exists otra_unidad_id int references unidades(id);
+update repuesto_movimientos set tipo = case motivo when 'consumo' then 'salida' when 'devolucion' then 'reverso' when 'inicial' then 'entrada' else 'ajuste' end where tipo is null;
+update repuesto_movimientos m set unidad_id = coalesce((select r.unidad_id from reportes r where r.id = m.reporte_id), (select min(id) from unidades)) where m.unidad_id is null;
+create index if not exists repuesto_movimientos_equipo on repuesto_movimientos(equipo_id) where equipo_id is not null;
+create table if not exists repuesto_reservas (
+  id serial primary key,
+  repuesto_id int not null references repuestos(id),
+  unidad_id int not null references unidades(id),
+  reporte_id int not null references reportes(id),
+  cantidad numeric not null check (cantidad > 0),
+  usuario_id int references usuarios(id),
+  creado timestamptz not null default now(),
+  liberada timestamptz,
+  motivo_liberada text
+);
+create index if not exists repuesto_reservas_abiertas on repuesto_reservas(repuesto_id, unidad_id) where liberada is null;
+alter table materiales add column if not exists instalado boolean not null default false;
+-- 12.7 Herramientas: ficha, préstamos (entrega y devolución), calibración y movimientos
+create table if not exists herramientas (
+  id serial primary key,
+  codigo text not null unique,
+  nombre text not null,
+  tipo text not null default 'manual' check (tipo in ('manual', 'electrica', 'medicion', 'seguridad')),
+  marca text, modelo text, serie text,
+  unidad_id int not null references unidades(id),
+  bodega text,
+  estado text not null default 'disponible' check (estado in ('disponible', 'prestada', 'en_reparacion', 'de_baja')),
+  fecha_compra date,
+  valor numeric,
+  foto text,
+  notas text,
+  prestada_a int references usuarios(id),
+  prestada_desde timestamptz,
+  prestada_reporte_id int references reportes(id) on delete set null,
+  prestada_tarea_id int references tareas_programadas(id) on delete set null,
+  ultima_calibracion date,
+  proxima_calibracion date,
+  aviso_prestamo_en date,
+  aviso_calibracion_en date,
+  creado timestamptz not null default now(),
+  actualizado timestamptz not null default now()
+);
+create table if not exists herramienta_movimientos (
+  id serial primary key,
+  herramienta_id int not null references herramientas(id),
+  tipo text not null,
+  tecnico_id int references usuarios(id),
+  reporte_id int references reportes(id) on delete set null,
+  tarea_id int references tareas_programadas(id) on delete set null,
+  estado_devolucion text,
+  nota text,
+  usuario_id int references usuarios(id),
+  nombre_actor text,
+  creado timestamptz not null default now()
+);
+create index if not exists herramienta_movimientos_h on herramienta_movimientos(herramienta_id, creado desc);
+-- 12.6.7 Documentos generados (para el QR de verificación del pie de cada PDF)
+create table if not exists documentos_generados (
+  id serial primary key,
+  tipo text not null,
+  titulo text not null,
+  unidad text,
+  usuario_id int references usuarios(id) on delete set null,
+  generado_por text,
+  paginas int,
+  creado timestamptz not null default now()
+);
 `;
 
 export async function migrar(db) {

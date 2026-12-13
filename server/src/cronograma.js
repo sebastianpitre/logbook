@@ -18,6 +18,8 @@ import {
   PLANTILLAS_INICIALES, RESULTADOS, NOMBRE_FRECUENCIA,
 } from './logic/cronograma.js';
 import { validarCampos } from './logic/activos.js';
+import { moverInventario, valorarMateriales } from './inventario.js';
+import { registrarDocumento, quienGenera, nombreArchivo } from './formatos.js';
 import { pdfCronograma } from './pdf.js';
 
 const anioDe = (f) => Number(String(f).slice(0, 4));
@@ -331,8 +333,9 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
       const d = await leerCronograma(db, req.usuario, { unidades: [un.id], anio, clase: q.clase, responsable: q.responsable, estado: q.estado, desde: q.desde, hasta: q.hasta });
       datos.push({ unidad: un, ...d, version: d.versiones[0] || null });
     }
-    const pdf = await pdfCronograma({ anio, datos, empresa, filtros: q.filtros ? String(q.filtros).slice(0, 200) : '' });
-    reply.header('Content-Disposition', `inline; filename="cronograma-${us.length === 1 ? us[0].sigla : 'consolidado'}-${anio}.pdf"`).type('application/pdf');
+    const qr = await registrarDocumento(db, req, { tipo: 'cronograma', titulo: `Cronograma anual de mantenimiento ${anio}`, unidad: us.map((x) => x.nombre).join(', ') });
+    const pdf = await pdfCronograma({ anio, datos, empresa, filtros: q.filtros ? String(q.filtros).slice(0, 200) : '', generadoPor: quienGenera(req.usuario), qr });
+    nombreArchivo(reply, `Cronograma ${us.length === 1 ? us[0].sigla : 'consolidado'} ${anio}.pdf`, { descargar: q.descargar === '1' }).type('application/pdf');
     return reply.send(pdf);
   });
 
@@ -499,7 +502,7 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
     fotosAntes: { type: 'array', items: { type: 'integer' }, maxItems: 4 }, fotosDespues: { type: 'array', items: { type: 'integer' }, maxItems: 4 },
     nombre: { type: ['string', 'null'], maxLength: 80 }, capturadoEn: { type: ['string', 'null'], maxLength: 40 } } };
   const limpiarMateriales = (l) => (Array.isArray(l) ? l : []).map((m) => ({ descripcion: String(m.descripcion || '').trim().slice(0, 120), cantidad: Number(m.cantidad) || 0,
-    valorUnitario: Number(m.valorUnitario) || 0 })).filter((m) => m.descripcion && m.cantidad > 0 && m.cantidad < 1e6 && m.valorUnitario >= 0 && m.valorUnitario < 1e10);
+    valorUnitario: Number(m.valorUnitario) || 0, ...(Number.isInteger(m.repuestoId) && { repuestoId: m.repuestoId }), ...(m.instalado && { instalado: true }) })).filter((m) => m.descripcion && m.cantidad > 0 && m.cantidad < 1e6 && m.valorUnitario >= 0 && m.valorUnitario < 1e10);
 
   app.put('/api/tareas/:id/activos/:equipoId', { schema: { body: esquemaRegistro } }, async (req) => {
     const u = req.usuario;
@@ -512,13 +515,15 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
       const ids = await fijarActivos(c, t);
       if (!ids.includes(equipoId)) throw invalido('Ese activo no está incluido en esta tarea.');
       const { rows: [plan] } = await c.query('select * from planes where id = $1', [t.plan_id]);
-      const { rows: [previo] } = await c.query('select id from tarea_activos where tarea_id = $1 and equipo_id = $2', [t.id, equipoId]);
+      const { rows: [previo] } = await c.query('select id, materiales from tarea_activos where tarea_id = $1 and equipo_id = $2', [t.id, equipoId]);
       const { rows: fotosPrevias } = previo ? await c.query('select tipo from reporte_fotos where tarea_activo_id = $1', [previo.id]) : { rows: [] };
       const nAntes = (b.fotosAntes || []).length + fotosPrevias.filter((f) => f.tipo === 'antes').length;
       const nDespues = (b.fotosDespues || []).length + fotosPrevias.filter((f) => f.tipo === 'despues').length;
       const error = validarRegistro(b, { actividades: plan.actividades, mediciones: plan.mediciones, fotos: plan.fotos }, { fotosAntes: nAntes, fotosDespues: nDespues });
       if (error) throw invalido(error);
-      const mats = b.resultado === 'no_realizado' ? [] : limpiarMateriales(b.materiales);
+      // 12.8.4 Repuestos del inventario: a costo promedio, salen de la bodega de la unidad ligados a la tarea y al activo
+      const matsPrevios = Array.isArray(previo?.materiales) ? previo.materiales : [];
+      const mats = b.resultado === 'no_realizado' ? [] : await valorarMateriales(c, limpiarMateriales(b.materiales), matsPrevios);
       const costo = mats.reduce((s, m) => s + m.cantidad * m.valorUnitario, 0);
       const mediciones = Object.fromEntries(Object.entries(b.mediciones || {}).filter(([, v]) => v !== '' && v != null).map(([k, v]) => [k, Number(String(v).replace(',', '.'))]));
       let capturadoEn = null;
@@ -532,6 +537,7 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
       [t.id, equipoId, b.resultado, b.resultado === 'no_realizado' ? b.motivo.trim() : null, JSON.stringify(b.resultado === 'no_realizado' ? {} : b.actividades || {}),
         JSON.stringify(mediciones), JSON.stringify(b.datos || {}), JSON.stringify(mats), costo, b.observaciones?.trim() || null,
         b.estadoFinal || (b.resultado === 'observacion' ? 'observacion' : b.resultado === 'realizado' ? 'operativo' : null), u.id, nombreActor(u, b.nombre), capturadoEn]);
+      await moverInventario(c, { unidadId: t.unidad_id, tareaActivoId: reg.id, tareaId: t.id, equipoId, usuarioId: u.id, nombre: nombreActor(u, b.nombre), antes: matsPrevios, despues: mats });
       for (const [tipo, l] of [['antes', b.fotosAntes], ['despues', b.fotosDespues]]) {
         const lista = [...new Set((l || []).map(Number))];
         if (!lista.length) continue;
@@ -618,7 +624,7 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
     await auditar(db, req, 'tarea_terminada', { id: t.id, nombre: t.nombre, reprogramados: r.pendientes });
     emitir(t.unidad_id, t.id);
     await notificar({ usuarios: await usuariosDeUnidad(db, t.unidad_id, ['jefe', 'gerencia']), excepto: u.id, reporte: null, tipo: 'tarea_terminada',
-      titulo: `Mantenimiento terminado: falta verificar`, texto: t.nombre, enlace: `/cronograma/tarea/${t.id}` });
+      titulo: `Mantenimiento terminado: falta verificar`, texto: t.nombre, enlace: `/cronograma/tarea/${t.id}`, unidadId: t.unidad_id });
     return r;
   });
 
@@ -692,7 +698,7 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
     for (const t of visibles) {
       await tx(db, async (c) => { await fijarActivos(c, t); await c.query('update tareas_programadas set aviso_en = now() where id = $1', [t.id]); });
       const usuarios = t.responsable_tipo === 'interno' && t.responsable_id ? [t.responsable_id] : await usuariosDeUnidad(db, t.unidad_id, ['jefe']);
-      await notificar({ usuarios, reporte: null, tipo: 'tarea_proxima', titulo: `Mantenimiento programado: ${t.fecha.split('-').reverse().join('/')}`, texto: t.nombre, enlace: `/cronograma/tarea/${t.id}` });
+      await notificar({ usuarios, reporte: null, tipo: 'tarea_proxima', titulo: `Mantenimiento programado: ${t.fecha.split('-').reverse().join('/')}`, texto: t.nombre, enlace: `/cronograma/tarea/${t.id}`, unidadId: t.unidad_id });
       emitir(t.unidad_id, t.id);
     }
     // Vencidas sin terminar: un aviso a jefes y gerencia
@@ -701,7 +707,7 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
     for (const t of vencidas) {
       await db.query('update tareas_programadas set aviso_vencida_en = now() where id = $1', [t.id]);
       await notificar({ usuarios: await usuariosDeUnidad(db, t.unidad_id, ['jefe', 'gerencia']), reporte: null, tipo: 'tarea_vencida', titulo: 'Mantenimiento programado vencido',
-        texto: t.nombre, enlace: `/cronograma/tarea/${t.id}` });
+        texto: t.nombre, enlace: `/cronograma/tarea/${t.id}`, unidadId: t.unidad_id });
     }
     return { cronograma: generadas, tareasAvisadas: visibles.length, tareasVencidas: vencidas.length };
   }

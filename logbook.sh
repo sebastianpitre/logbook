@@ -7,6 +7,7 @@
 #   sudo ./logbook.sh respaldo            base de datos + fotos en respaldos/ (se guardan los 14 más recientes)
 #   sudo ./logbook.sh restaurar <archivo> vuelve a un respaldo (pide confirmación y respalda antes)
 #   sudo ./logbook.sh puertos [...]      control de puertos del servidor (también queda como comando «puertos»)
+#   sudo ./logbook.sh limpiar-prueba      elimina los pendientes de prueba ALD-0001 a ALD-0004 (o los códigos que se le den) y reinicia la numeración
 #   sudo ./logbook.sh superadmin          crea o recupera la cuenta oculta del Superadministrador (clave nueva y dos pasos desde cero)
 #   sudo ./logbook.sh apk                 compila la app de Android (APK firmada) y la publica en /descargas
 #   sudo ./logbook.sh estado | logs | clave <usuario> | consola | demo
@@ -332,6 +333,15 @@ superadmin() {
   "${COMPOSE[@]}" exec -T app node src/superadmin.js "$@"
 }
 
+# 12.10 Eliminar los datos de prueba (por defecto ALD-0001 a ALD-0004). Saca un respaldo antes.
+limpiar_prueba() {
+  requiere_root limpiar-prueba
+  requiere_docker
+  app_corriendo || error "Logbook no está corriendo. Use: sudo ./logbook.sh actualizar"
+  respaldo
+  "${COMPOSE[@]}" exec -T app node src/limpiar.js "$@"
+}
+
 # 11. App de Android (APK firmada) con Bubblewrap dentro de Docker. La llave de firma queda en android/firma y se copia a respaldos/.
 apk() {
   requiere_root apk
@@ -379,9 +389,10 @@ case "${1:-}" in
   clave)      shift; clave "$@" ;;
   superadmin) shift; superadmin "$@" ;;
   apk)        shift; apk "$@" ;;
+  limpiar-prueba) shift; limpiar_prueba "$@" ;;
   consola)    requiere_docker; "${COMPOSE[@]}" exec db psql -U logbook logbook ;;
   demo)       demo ;;
   *)
-    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
     exit 1 ;;
 esac

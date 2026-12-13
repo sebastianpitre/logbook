@@ -1,11 +1,12 @@
 // Lista de chequeo de habitación: cada ítem marcado como malo crea un pendiente.
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { api } from '../api.js';
+import { api, esSinConexion } from '../api.js';
 import { useApp, leerLocal, guardarLocal } from '../estado.jsx';
 import { Cabecera } from '../Marco.jsx';
 import Icon from '../ui/Icon.jsx';
 import { CampoFotos, Cargando, fotosListas, idsFotos, normalizar, useAvisos } from '../ui/componentes.jsx';
+import { guardarEnCola } from '../ui/cola.js';
 
 export default function Chequeo() {
   const { catalogo, usuario, unidadesActivas, unidadSel } = useApp();
@@ -22,7 +23,11 @@ export default function Chequeo() {
   const [nombre, setNombre] = useState(() => usuario.persona || leerLocal('logbook:nombre-reportante', ''));
   const [enviando, setEnviando] = useState(false);
   const [listo, setListo] = useState(null);
-  useEffect(() => { api.get('/api/chequeo/items').then(setItems).catch((e) => avisar(e.message, 'error')); }, [avisar]);
+  // Los ítems quedan guardados en el celular para poder hacer la revisión sin señal (11.1.4)
+  useEffect(() => {
+    api.get('/api/chequeo/items').then((l) => { setItems(l); guardarLocal('logbook:chequeo-items', l); })
+      .catch((e) => { const l = leerLocal('logbook:chequeo-items', null); if (l) setItems(l); else avisar(e.message, 'error'); });
+  }, [avisar]);
   // 7.5 Chequeo programado: habitaciones que se pasaron del plazo de revisión
   useEffect(() => {
     if (!catalogo.ajustes.chequeoCadaDias || !unidadId) { setAtrasadas(null); return; }
@@ -35,7 +40,7 @@ export default function Chequeo() {
   const marcar = (id, cambios) => setRes((r) => ({ ...r, [id]: { estado: 'bien', nota: '', fotos: [], ...r[id], ...cambios } }));
   const malos = lista.filter((i) => res[i.id]?.estado === 'malo');
   const completo = lista.length > 0 && lista.every((i) => res[i.id]?.estado);
-  const fotosOk = malos.every((i) => !res[i.id].fotos.length || fotosListas(res[i.id].fotos));
+  const fotosOk = malos.every((i) => !res[i.id].fotos.length || fotosListas(res[i.id].fotos) || res[i.id].fotos.every((f) => ['listo', 'sin-senal'].includes(f.estado)));
 
   const guardar = async () => {
     setEnviando(true);
@@ -47,7 +52,16 @@ export default function Chequeo() {
       });
       setListo(r);
       avisar(r.creados.length ? `Revisión guardada: ${r.creados.length} pendiente${r.creados.length > 1 ? 's' : ''} nuevo${r.creados.length > 1 ? 's' : ''}.` : 'Revisión guardada.');
-    } catch (e) { avisar(e.message, 'error'); } finally { setEnviando(false); }
+    } catch (e) {
+      if (!esSinConexion(e)) { avisar(e.message, 'error'); return; }
+      // Sin señal: queda en el celular con sus fotos y se envía sola cuando vuelva la señal
+      const fotos = malos.flatMap((i) => res[i.id].fotos.map((f) => ({ id: f.estado === 'listo' ? f.id : null, archivo: f.archivo, miniatura: f.miniatura, grupo: i.id })));
+      await guardarEnCola({ tipo: 'chequeo', url: '/api/chequeos', fotos, etiqueta: `Lista de chequeo · ${ubicacion?.clase === 'habitacion' ? `Hab. ${ubicacion.nombre}` : ubicacion?.nombre || ''}`,
+        datos: { ubicacionId, nombre: usuario.compartido ? nombre.trim() : null, capturadoEn: new Date().toISOString(),
+          resultados: lista.map((i) => ({ itemId: i.id, estado: res[i.id].estado, nota: res[i.id].nota?.trim() || null, fotos: [] })) } });
+      setListo({ creados: [], existentes: [], enCola: true });
+      avisar('Sin señal: la revisión quedó guardada en el celular y se envía sola cuando vuelva la señal.');
+    } finally { setEnviando(false); }
   };
 
   if (listo) return (
@@ -58,7 +72,7 @@ export default function Chequeo() {
           <div className="banda ok"><Icon n="check" />Revisión de {ubicacion.clase === 'habitacion' ? `la habitación ${ubicacion.nombre}` : ubicacion.nombre} guardada.</div>
           {listo.creados.length > 0 && <div><strong>Pendientes creados:</strong><ul>{listo.creados.map((r) => <li key={r.id}><Link to={`/pendiente/${r.id}`} className="codigo">{r.codigo}</Link></li>)}</ul></div>}
           {listo.existentes.length > 0 && <div><strong>Ya estaban reportados:</strong><ul>{listo.existentes.map((r) => <li key={r.id}><Link to={`/pendiente/${r.id}`} className="codigo">{r.codigo}</Link></li>)}</ul></div>}
-          {!listo.creados.length && !listo.existentes.length && <p>Todo quedó bien.</p>}
+          {listo.enCola ? <p>Sin señal: la revisión quedó guardada en el celular y se envía sola cuando vuelva la señal.</p> : !listo.creados.length && !listo.existentes.length && <p>Todo quedó bien.</p>}
           <div className="fila envolver">
             <button className="btn btn-primario" onClick={() => { setListo(null); setRes({}); setUbicacionId(null); }}><Icon n="lista" />Revisar otra</button>
             <button className="btn" onClick={() => nav('/')}>Ir al tablero</button>

@@ -4,7 +4,7 @@ import { tx } from './db.js';
 import { invalido, noEncontrado, exigirSuper, hashClave, claveInicial } from './auth.js';
 import { auditar } from './auditoria.js';
 import { NOMBRE_ROL, cedulaValida, limpiarCedula, limpiarUsuario, usuarioValido } from './logic/constantes.js';
-import { PERMISOS, ROLES_INICIALES, SUPERADMIN, esPermiso, permisosEfectivos } from './logic/permisos.js';
+import { CLAVES, AGREGADOS_DESPUES, PERMISOS, ROLES_INICIALES, SUPERADMIN, esPermiso, permisosEfectivos } from './logic/permisos.js';
 import { normalizar } from './logic/importar.js';
 
 /** Crea los roles iniciales con sus permisos por defecto. No toca los que el Superadministrador ya cambió. */
@@ -13,6 +13,21 @@ export async function sembrarRoles(db) {
     await db.query(`insert into roles (codigo, nombre, descripcion, permisos, todas_unidades, una_unidad, solo_asignadas, tope, tope_por_unidad, inicial, orden)
       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, true, $10) on conflict (codigo) do nothing`,
     [r.codigo, r.nombre, r.descripcion, r.permisos, r.todas, r.unaUnidad, r.soloAsignadas, r.tope, r.topeUnidad, r.orden]);
+  }
+  // Permisos nuevos del catálogo (p. ej. Herramientas, 12.7): se agregan una sola vez a los roles iniciales que los traen por
+  // defecto. Los que ya existían no se tocan, para respetar lo que el Superadministrador haya cambiado.
+  const { rows: [k] } = await db.query(`select valor from ajustes where clave = 'permisos_conocidos'`);
+  // Sin registro: la instalación viene de la fase 5, que no tenía los permisos agregados después
+  const conocidos = new Set(k?.valor?.lista || CLAVES.filter((c) => !AGREGADOS_DESPUES.includes(c)));
+  const nuevos = CLAVES.filter((c) => !conocidos.has(c));
+  if (nuevos.length) {
+    for (const r of ROLES_INICIALES) {
+      const dar = nuevos.filter((c) => r.permisos.includes(c));
+      if (dar.length) await db.query('update roles set permisos = (select array_agg(distinct x) from unnest(permisos || $2::text[]) x) where codigo = $1 and inicial', [r.codigo, dar]);
+    }
+  }
+  if (!k || nuevos.length) {
+    await db.query(`insert into ajustes (clave, valor) values ('permisos_conocidos', $1) on conflict (clave) do update set valor = excluded.valor`, [JSON.stringify({ lista: CLAVES })]);
   }
 }
 
@@ -252,6 +267,18 @@ export function rutasUsuarios(app, { db, eventos, cerrarSesiones }) {
   });
 
   // Restablecer contraseña: nueva clave inicial (se cambia al primer ingreso); también quita el bloqueo por intentos
+  // 12.9.1 Ingresos desde equipos nuevos (últimos 30 días): ya no van a Avisos; el Superadministrador los ve aquí
+  app.get('/api/usuarios/ingresos-nuevos', async (req) => {
+    exigirSuper(req);
+    const { rows } = await db.query(`select a.id, a.accion, a.creado, a.dispositivo, a.ip, a.detalle, u.id as usuario_id, u.nombre, u.usuario
+      from auditoria a join usuarios u on u.id = a.usuario_id
+      where a.accion in ('ingreso_dispositivo_nuevo', 'no_fui_yo') and a.creado > now() - interval '30 days' and u.rol <> 'superadmin'
+      order by a.id desc limit 50`);
+    return rows.map((r) => ({ id: r.id, creado: r.creado, usuarioId: r.usuario_id, nombre: r.nombre, usuario: r.usuario,
+      dispositivo: r.detalle?.dispositivo || r.dispositivo, ciudad: r.detalle?.ciudad || null, tipo: r.detalle?.tipo || null, ip: r.ip,
+      noFuiYo: r.accion === 'no_fui_yo' }));
+  });
+
   app.post('/api/usuarios/:id/clave', async (req) => {
     exigirSuper(req);
     const actual = await unUsuario(req.params.id);

@@ -19,7 +19,7 @@ export async function iniciar() {
   await c.query('drop schema public cascade; create schema public;');
   await c.end();
   const dirFotos = fs.mkdtempSync(path.join(os.tmpdir(), 'logbook-fotos-'));
-  const app = await crearApp({ databaseUrl: URL, logger: false, admin: { usuario: 'gerencia', clave: 'Inicial123' }, dirFotos, tareas: false, push: false, dosPasosSuper: false });
+  const app = await crearApp({ databaseUrl: URL, logger: process.env.LOGB ? { level: 'error' } : false, admin: { usuario: 'gerencia', clave: 'Inicial123' }, dirFotos, tareas: false, push: false, dosPasosSuper: false });
   return { app, dirFotos };
 }
 
