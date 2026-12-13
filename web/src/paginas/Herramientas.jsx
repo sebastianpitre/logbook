@@ -52,21 +52,38 @@ export default function Herramientas() {
         {puede('herramientas') && <button className="btn btn-primario" onClick={() => setNueva(true)}><Icon n="mas" /><span className="solo-escritorio">Nueva herramienta</span></button>}
       </Cabecera>
       <div className="contenido">
-        <div className="fila envolver">
+        <div className="fila envolver filtros-herramientas">
           <div className="segmentado" role="tablist" aria-label="Vista">
             {VISTAS.map(([k, t]) => <button key={k} role="tab" aria-selected={vista === k} className={vista === k ? 'activo' : ''} onClick={() => setParams(k ? { vista: k } : {}, { replace: true })}>{t}</button>)}
           </div>
-          <input className="entrada crece" type="search" placeholder="Buscar por código, nombre, serie o persona" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} style={{ minWidth: 180 }} />
+          <input className="entrada crece" type="search" placeholder="Buscar" title="Buscar por código, nombre, serie o persona" aria-label="Buscar herramientas" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} style={{ minWidth: 140 }} />
           <select className="entrada" style={{ width: 'auto' }} value={f.tipo} onChange={(e) => setF({ ...f, tipo: e.target.value })} aria-label="Tipo"><option value="">Todos los tipos</option>{Object.entries(TIPOS_HERRAMIENTA).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
           {!vista && <select className="entrada" style={{ width: 'auto' }} value={f.estado} onChange={(e) => setF({ ...f, estado: e.target.value })} aria-label="Estado"><option value="">En uso</option>{Object.entries(ESTADOS_HERRAMIENTA).map(([k, v]) => <option key={k} value={k}>{v}</option>)}<option value="todas">Todas (con dadas de baja)</option></select>}
-          <button className="btn btn-icono" onClick={excel} title="Excel" aria-label="Descargar Excel" disabled={!filas.length}><Icon n="tabla" /></button>
-          <BotonDocumento ruta={`/api/herramientas/lista/pdf?${qs({ unidad, vista: vista === 'prestadas' ? 'prestadas' : '' })}`} modo="descargar" icono="imprimir" texto="Lista en PDF" className="btn btn-icono" soloIcono />
+          <span className="fila">
+            <button className="btn btn-icono" onClick={excel} title="Excel" aria-label="Descargar Excel" disabled={!filas.length}><Icon n="tabla" /></button>
+            <BotonDocumento ruta={`/api/herramientas/lista/pdf?${qs({ unidad, vista: vista === 'prestadas' ? 'prestadas' : '' })}`} modo="descargar" icono="imprimir" texto="Lista en PDF" className="btn btn-icono" soloIcono />
+          </span>
         </div>
         {vista === 'prestadas' && d && <p className="tenue peq">Se avisa al jefe y a quien la tiene cuando pasan {plural(d.diasAviso, 'día', 'días')} sin devolverla (se cambia en Configuración › Tiempos).</p>}
         {!d ? <Cargando /> : !filas.length ? (
           <div className="panel"><Vacio icono="martillo" titulo={vista === 'prestadas' ? 'Ninguna herramienta prestada' : 'Sin herramientas'} texto={vista ? '' : 'Registre taladros, multímetros, escaleras y equipos de seguridad para saber quién los tiene y cuándo calibrarlos.'} /></div>
-        ) : (
-          <section className="panel tabla-envoltura">
+        ) : (<>
+          {/* 13.5 En el celular, una lista (no una tabla que se corta) */}
+          <section className="panel solo-movil-bloque">
+            {filas.map((h) => (
+              <Link key={h.id} to={`/herramienta/${h.codigo}`} className="activo-fila">
+                <span className="miniatura"><Icon n="martillo" t={22} /></span>
+                <span style={{ minWidth: 0 }}>
+                  <span className="codigo-activo peq">{h.codigo}</span>
+                  <strong style={{ display: 'block' }} className="cortar">{h.nombre}</strong>
+                  <span className="tenue peq">{h.nombreTipo}{!unidad ? ` · ${h.sigla}` : ''}{h.estado === 'prestada' ? ` · ${h.prestadaANombre} (${plural(h.diasPrestada, 'día', 'días')})` : ''}
+                    {vista === 'calibracion' && h.proximaCalibracion ? ` · calibrar ${formatoFecha(h.proximaCalibracion)}` : ''}</span>
+                </span>
+                <span className="pills"><PillHerramienta estado={h.estado} /></span>
+              </Link>
+            ))}
+          </section>
+          <section className="panel tabla-envoltura solo-escritorio-bloque">
             <table className="tabla">
               <thead><tr><th>Código</th><th>Herramienta</th><th>Tipo</th>{!unidad && <th>Unidad</th>}<th>Estado</th><th>{vista === 'calibracion' ? 'Próxima calibración' : 'En poder de'}</th></tr></thead>
               <tbody>{filas.map((h) => {
@@ -84,7 +101,7 @@ export default function Herramientas() {
               })}</tbody>
             </table>
           </section>
-        )}
+        </>)}
       </div>
       {nueva && <FormHerramienta d0={{ unidadId: unidad || unidadesActivas[0]?.id, tipo: 'manual' }} onCerrar={() => setNueva(false)} onListo={(r) => { setNueva(false); nav(`/herramienta/${r.codigo}`); }} />}
       {importar && <ImportarHerramientas onCerrar={() => setImportar(false)} onListo={() => { setImportar(false); cargar(); }} />}

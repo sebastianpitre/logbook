@@ -78,6 +78,8 @@ cd ~/logbook && sudo ./logbook.sh apk
 
 La primera vez descarga el kit de Android dentro de un contenedor (varios minutos) y crea la **llave de firma** en `android/firma/logbook.keystore` (su clave queda en `.env` como `APK_CLAVE`; copia en `respaldos/`). **Guarde una copia de la llave y de `APK_CLAVE` fuera del servidor**: sin ellas no se pueden instalar actualizaciones encima de la app, y cada persona tendría que desinstalar y volver a instalar.
 
+Cada vez que cambie el ícono hay que volver a compilar el APK: toma los íconos del manifiesto publicado. Para la app instalada desde el navegador, Android puede tardar hasta un día en mostrar el ícono nuevo (si no, desinstalar e instalar otra vez); en iPhone hay que quitarla de la pantalla de inicio y agregarla de nuevo desde Safari.
+
 Publica `logbook.apk`, su ficha (versión y fecha) y `/.well-known/assetlinks.json`, que confirma que el dominio es de la app para que abra sin barra de dirección. En los celulares Android aparece el botón «Descargar app para Android» en la pantalla de ingreso y en Ayuda.
 
 Solo hay que volver a compilar si cambia el ícono, el nombre o el empaquetado: lo que cambie en la web se ve en la app sin reinstalar. Al compilar una versión nueva, la app instalada muestra «Hay una nueva versión, toque para actualizar».

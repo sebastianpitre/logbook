@@ -1,4 +1,5 @@
 // Tablero de pendientes: tarjetas ordenadas por prioridad y antigüedad, filtros, búsqueda y tiempo real.
+import { useJalarParaActualizar } from '../ui/jalar.jsx';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, qs } from '../api.js';
@@ -62,6 +63,7 @@ export default function Tablero() {
     } catch (e) { setError(e.message); }
   }, [consulta]);
   useEffect(() => { anteriores.current = null; setDatos(null); cargar(); }, [cargar]);
+  const indicadorJalar = useJalarParaActualizar(cargar);
   const espera = useRef(null);
   useEvento((e) => !e || e.tipo === 'reporte', () => { clearTimeout(espera.current); espera.current = setTimeout(cargar, 300); });
 
@@ -97,17 +99,20 @@ export default function Tablero() {
 
   return (
     <>
+      {indicadorJalar}
       <Cabecera titulo="Pendientes" sub={datos ? `${filas.length}${datos.total > filas.length && !vista.filtro ? ` de ${datos.total}` : ''} ${vista.t.toLowerCase()}` : ' '}>
         <SelectorUnidad valor={unidadSel} onCambio={setUnidadSel} compacto />
         <Link to="/reportar" className="btn btn-accion solo-escritorio"><Icon n="camara" />Reportar daño</Link>
       </Cabecera>
       <div className="contenido">
         <TareasProximas unidad={unidadSel} />
+        <BannerAvisos />
+        <div className="barra-pegada pila-chica">
         <div className="fila">
           <label className="crece" style={{ position: 'relative' }}>
             <span className="oculto-visual">Buscar</span>
             <Icon n="buscar" t={18} style={{ position: 'absolute', left: 12, top: 13, color: 'var(--tinta-3)' }} />
-            <input className="entrada" type="search" placeholder="Buscar por número, título o habitación" value={texto} onChange={(e) => setTexto(e.target.value)} style={{ paddingLeft: 38 }} />
+            <input className="entrada" type="search" placeholder="Buscar" title="Buscar por número, título o habitación" value={texto} onChange={(e) => setTexto(e.target.value)} style={{ paddingLeft: 38 }} />
           </label>
           <button className="btn" onClick={() => setVerFiltros(true)} aria-label="Filtros">
             <Icon n="filtro" />{nFiltros > 0 ? <span>Filtros ({nFiltros})</span> : <span className="solo-escritorio">Filtros</span>}
@@ -123,11 +128,11 @@ export default function Tablero() {
             <BotonDocumento className="btn btn-icono" ruta={`/api/reportes/pdf?${qs(consulta)}`} modo="descargar" icono="imprimir" texto="Lista en PDF" soloIcono />
           </div>
         </div>
-        <BannerAvisos />
         <div className="chips" role="toolbar" aria-label="Vistas rápidas">
           {VISTAS.map((v) => (
             <button key={v.k} className="chip" aria-pressed={v.k === vista.k} onClick={() => fijar({ vista: v.k === 'abiertos' ? '' : v.k })}>{v.t}</button>
           ))}
+        </div>
         </div>
         {filas.length > 0 && vista.k !== 'cerrados' && vista.k !== 'todos' && (
           <div className="chips" aria-label="Resumen por prioridad">

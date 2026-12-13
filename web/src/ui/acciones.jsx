@@ -181,7 +181,17 @@ export function DialogoAccion({ accion, reporte, onCerrar, onListo }) {
     if (pideNombre) { cuerpo.nombre = nombre.trim(); guardarLocal('logbook:nombre-reportante', nombre.trim()); }
     try {
       const r = await api.post(`/api/reportes/${reporte.id}/${accion}`, cuerpo);
-      avisar(`${reporte.codigo}: ${ACCIONES[accion].nombre.toLowerCase()} listo.`);
+      if (accion === 'asignar') {
+        // 13.6 «Pendiente asignado a Juan», con deshacer (vuelve al responsable anterior, si había)
+        const quien = responsables.find((x) => x.id === Number(responsableId))?.nombre?.split(' ')[0] || 'el responsable';
+        const antes = reporte.responsableId;
+        avisar(`${reporte.codigo} asignado a ${quien}`, 'ok', antes && antes !== Number(responsableId) ? {
+          deshacer: () => api.post(`/api/reportes/${reporte.id}/asignar`, { responsableId: antes }).then((x) => { avisar('Asignación deshecha.'); onListo(x); }).catch((e) => avisar(e.message, 'error')),
+        } : {});
+      } else if (accion === 'prioridad') {
+        const antes = reporte.prioridad;
+        avisar(`${reporte.codigo}: prioridad cambiada`, 'ok', { deshacer: () => api.post(`/api/reportes/${reporte.id}/prioridad`, { prioridad: antes, comentario: 'Deshecho' }).then(onListo).catch((e) => avisar(e.message, 'error')) });
+      } else avisar(`${reporte.codigo}: ${ACCIONES[accion].nombre.toLowerCase()} listo.`);
       onListo(r);
     } catch (e) { avisar(e.message, 'error'); setEnviando(false); }
   };

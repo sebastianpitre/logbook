@@ -120,7 +120,10 @@ export function ProveedorApp({ children }) {
     return () => { cerrado = true; fuente?.close(); clearTimeout(reintento); document.removeEventListener('visibilitychange', visible); };
   }, [usuario, cargarCatalogo, cargarNoLeidas, cargarSesion]);
 
-  const setUnidadSel = (id) => { setUnidadSelRaw(id); guardarLocal('logbook:unidad', id); };
+  // 13.6 La última unidad elegida se recuerda por usuario (no por dispositivo) y la usan todas las páginas
+  const claveUnidad = usuario?.id ? `logbook:unidad:${usuario.id}` : 'logbook:unidad';
+  const setUnidadSel = useCallback((id) => { setUnidadSelRaw(id); guardarLocal(claveUnidad, id); }, [claveUnidad]);
+  useEffect(() => { if (usuario?.id) setUnidadSelRaw(leerLocal(`logbook:unidad:${usuario.id}`, null)); }, [usuario?.id]);
 
   const valor = useMemo(() => {
     const rol = usuario?.rol;
@@ -149,7 +152,7 @@ export function ProveedorApp({ children }) {
       categoria: (id) => catalogo.categorias.find((x) => x.id === id),
       ubicacion: (id) => catalogo.ubicaciones.find((x) => x.id === id),
     };
-  }, [usuario, catalogo, unidadSel, tema, noLeidas, enLinea, ahora, cargarSesion, cargarCatalogo, cargarNoLeidas]);
+  }, [usuario, catalogo, unidadSel, setUnidadSel, tema, noLeidas, enLinea, ahora, cargarSesion, cargarCatalogo, cargarNoLeidas]);
   return <Ctx.Provider value={valor}>{children}</Ctx.Provider>;
 }
 

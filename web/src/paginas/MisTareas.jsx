@@ -1,4 +1,5 @@
 // Mis tareas (operador y jefe): lo suyo con acciones de un toque, lo disponible para tomar y lo que espera verificación.
+import { useJalarParaActualizar } from '../ui/jalar.jsx';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { TareasProximas } from '../ui/cronograma.jsx';
@@ -12,7 +13,8 @@ export default function MisTareas() {
   const { usuario } = useApp();
   const [d, setD] = useState(null);
   const [error, setError] = useState('');
-  const cargar = useCallback(() => api.get('/api/mis-tareas').then((x) => { setD(x); setError(''); }).catch((e) => setError(e.message)), []);
+  const cargar = useCallback(() => api.get('/api/mis-tareas').then((x) => { setD({ mias: [], disponibles: [], porVerificar: [], ...x }); setError(''); }).catch((e) => setError(e.message)), []);
+  const indicadorJalar = useJalarParaActualizar(cargar);
   useEffect(() => { cargar(); }, [cargar]);
   useEvento((e) => !e || e.tipo === 'reporte', cargar);
   const [ejecutar, dialogo] = useAcciones(cargar);
@@ -20,6 +22,7 @@ export default function MisTareas() {
 
   return (
     <>
+      {indicadorJalar}
       <Cabecera titulo="Mis tareas" sub={d ? `${d.mias.length} en curso · ${d.disponibles.length} sin asignar` : ' '} />
       <div className="contenido">
         <TareasProximas unidad={null} />

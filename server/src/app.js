@@ -164,10 +164,15 @@ export async function crearApp({
 
   app.setNotFoundHandler((req, reply) => {
     if (req.url.startsWith('/api/') || !webDir) return reply.code(404).send({ error: 'No encontrado.' });
+    // Un archivo que no existe (/favicon.png, /icono.svg…) responde 404, no la página: si no, el navegador guarda HTML como ícono
+    if (/\.[a-z0-9]{2,5}$/i.test(req.url.split('?')[0])) return reply.code(404).type('text/plain').send('No existe.');
     return reply.header('Cache-Control', 'no-cache').type('text/html').sendFile('index.html', { maxAge: 0, immutable: false });
   });
   if (webDir && fs.existsSync(webDir)) {
-    await app.register(fstatic, { root: path.resolve(webDir), wildcard: false, index: false, maxAge: '7d', immutable: true });
+    // 13.1 Solo lo que lleva huella en el nombre (/assets/…) se guarda para siempre; el resto (íconos, manifiesto, sw.js,
+    // logos) se revalida en cada visita, para que un cambio de ícono se vea sin esperar una semana
+    await app.register(fstatic, { root: path.resolve(webDir), wildcard: false, index: false, cacheControl: false,
+      setHeaders: (res, ruta) => (res.setHeader ? res.setHeader.bind(res) : res.header.bind(res))('Cache-Control', /[\\/]assets[\\/]/.test(ruta) ? 'public, max-age=31536000, immutable' : 'no-cache') });
 
   }
   return app;

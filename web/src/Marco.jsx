@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useApp, cuentasDelDispositivo } from './estado.jsx';
 import { api } from './api.js';
@@ -9,26 +9,26 @@ import { enviarCola, iniciarEnvioAutomatico, listarCola, quitarDeCola } from './
 
 // Menú según los permisos del usuario (@logica/permisos.js). Solo se ve lo que cada quien puede hacer (9.4.7).
 const ENLACES = [
-  { a: '/', n: 'tablero', t: 'Tablero', fin: true, permiso: 'tablero' },
-  { a: '/mis-tareas', n: 'tareas', t: 'Mis tareas', permiso: 'misTareas' },
-  { a: '/reportar', n: 'camara', t: 'Reportar daño', permiso: 'reportar' },
-  { a: '/fuera-de-servicio', n: 'bloqueo', t: 'Fuera de servicio', permiso: 'tablero' },
-  { a: '/informes', n: 'informes', t: 'Informes', permiso: 'informes' },
-  { a: '/chequeo', n: 'lista', t: 'Lista de chequeo', permiso: (p) => p('chequeo') || p('resultadosChequeo') },
-  { a: '/cronograma', n: 'gantt', t: 'Cronograma', permiso: 'cronograma' },
-  { a: '/activos', n: 'activo', t: 'Activos', permiso: 'activos' },
-  { a: '/proveedores', n: 'personas', t: 'Proveedores', permiso: (p) => p('verProveedores') || p('proveedores') },
-  { a: '/repuestos', n: 'caja', t: 'Repuestos', permiso: (p) => p('verRepuestos') || p('repuestos') || p('movimientosRepuestos') },
-  { a: '/herramientas', n: 'martillo', t: 'Herramientas', permiso: 'verHerramientas' },
-  { a: '/formatos', n: 'documento', t: 'Formatos', permiso: 'plantillas' },
-  { a: '/qr', n: 'qr', t: 'Códigos QR', permiso: 'qr' },
-  { a: '/notificaciones', n: 'campana', t: 'Avisos' },
+  { a: '/', n: 'tablero', t: 'Tablero', fin: true, permiso: 'tablero', g: 'Operación' },
+  { a: '/mis-tareas', n: 'tareas', t: 'Mis tareas', permiso: 'misTareas', g: 'Operación' },
+  { a: '/reportar', n: 'camara', t: 'Reportar daño', permiso: 'reportar', g: 'Operación' },
+  { a: '/fuera-de-servicio', n: 'bloqueo', t: 'Fuera de servicio', permiso: 'tablero', g: 'Operación' },
+  { a: '/informes', n: 'informes', t: 'Informes', permiso: 'informes', g: 'Informes' },
+  { a: '/chequeo', n: 'lista', t: 'Lista de chequeo', permiso: (p) => p('chequeo') || p('resultadosChequeo'), g: 'Operación' },
+  { a: '/cronograma', n: 'gantt', t: 'Cronograma', permiso: 'cronograma', g: 'Operación' },
+  { a: '/activos', n: 'activo', t: 'Activos', permiso: 'activos', g: 'Operación' },
+  { a: '/proveedores', n: 'personas', t: 'Proveedores', permiso: (p) => p('verProveedores') || p('proveedores'), g: 'Inventarios' },
+  { a: '/repuestos', n: 'caja', t: 'Repuestos', permiso: (p) => p('verRepuestos') || p('repuestos') || p('movimientosRepuestos'), g: 'Inventarios' },
+  { a: '/herramientas', n: 'martillo', t: 'Herramientas', permiso: 'verHerramientas', g: 'Inventarios' },
+  { a: '/formatos', n: 'documento', t: 'Formatos', permiso: 'plantillas', g: 'Informes' },
+  { a: '/qr', n: 'qr', t: 'Códigos QR', permiso: 'qr', g: 'Informes' },
+  { a: '/notificaciones', n: 'campana', t: 'Avisos', g: 'Operación' },
   { sep: true },
   // Configuración: la administración del sistema, o quien tenga algún catálogo delegado
-  { a: '/configuracion', n: 'ajustes', t: 'Configuración', permiso: (p) => p('sistema') || p('ubicaciones') || p('editarChequeo') || p('clasesActivo') || p('tarifas') },
-  { a: '/auditoria', n: 'escudo', t: 'Auditoría', permiso: 'auditoria' },
-  { a: '/cuenta', n: 'persona', t: 'Mi cuenta' },
-  { a: '/ayuda', n: 'ayuda', t: 'Ayuda' },
+  { a: '/configuracion', n: 'ajustes', t: 'Configuración', permiso: (p) => p('sistema') || p('ubicaciones') || p('editarChequeo') || p('clasesActivo') || p('tarifas'), g: 'Configuración y cuenta' },
+  { a: '/auditoria', n: 'escudo', t: 'Auditoría', permiso: 'auditoria', g: 'Informes' },
+  { a: '/cuenta', n: 'persona', t: 'Mi cuenta', g: 'Configuración y cuenta' },
+  { a: '/ayuda', n: 'ayuda', t: 'Ayuda', g: 'Configuración y cuenta' },
 ];
 const permitido = (e, puede) => e.sep || !e.permiso || (typeof e.permiso === 'function' ? e.permiso(puede) : puede(e.permiso));
 
@@ -77,12 +77,40 @@ function Menu({ alNavegar }) {
   );
 }
 
+// 13.3 Barra inferior del celular según el rol. El centro es «Reportar» (si no tiene ese permiso, queda vacío y las otras
+// cuatro se reparten el ancho). Una opción que el usuario no puede usar se cambia por la siguiente que sí.
+function opcionesBarra(rol, puede, usuario) {
+  const O = {
+    inicio: { a: '/', n: 'tablero', t: 'Inicio', ok: puede('tablero'), activa: (l) => l.pathname === '/' && !/vista=verificar|reportadoPor=/.test(l.search) },
+    bloqueadas: { a: '/fuera-de-servicio', n: 'bloqueo', t: 'Bloqueadas', ok: puede('tablero') },
+    tareas: { a: '/mis-tareas', n: 'tareas', t: 'Mis tareas', ok: puede('misTareas') },
+    cronograma: { a: '/cronograma', n: 'gantt', t: 'Cronograma', ok: puede('cronograma') },
+    misReportes: { a: `/?reportadoPor=${usuario.id}`, n: 'lista', t: 'Mis reportes', ok: puede('tablero'), activa: (l) => l.pathname === '/' && l.search.includes(`reportadoPor=${usuario.id}`) },
+    verificar: { a: '/?vista=verificar', n: 'doblecheck', t: 'Por verificar', ok: puede('tablero') && puede('verificar'), activa: (l) => l.pathname === '/' && l.search.includes('vista=verificar') },
+    cuenta: { a: '/cuenta', n: 'persona', t: 'Mi cuenta', ok: true },
+    ayuda: { a: '/ayuda', n: 'ayuda', t: 'Ayuda', ok: true },
+  };
+  const pref = ['operador', 'jefe', 'contratista'].includes(rol) ? ['tareas', 'cronograma'] : rol === 'recepcion' ? ['misReportes', 'verificar'] : ['inicio', 'bloqueadas'];
+  const elegidas = [...pref, 'inicio', 'tareas', 'bloqueadas', 'cronograma', 'cuenta', 'ayuda'].filter((k, i, arr) => arr.indexOf(k) === i && O[k].ok).slice(0, 2);
+  return elegidas.map((k) => O[k]);
+}
+
+function ItemBarra({ o, loc }) {
+  const activa = o.activa ? o.activa(loc) : loc.pathname === o.a || loc.pathname.startsWith(`${o.a}/`);
+  return (
+    <NavLink to={o.a} className={activa ? 'activo' : ''} aria-current={activa ? 'page' : undefined}>
+      <span className="icono-abajo"><Icon n={o.n} t={24} /></span><span className="etiqueta">{o.t}</span>
+    </NavLink>
+  );
+}
+
 export default function Marco() {
-  const { puede, noLeidas, enLinea } = useApp();
-  const [cajon, setCajon] = useState(false);
+  const { puede, noLeidas, enLinea, rol, usuario } = useApp();
+  const [mas, setMas] = useState(false);
   const loc = useLocation();
-  useEffect(() => { setCajon(false); window.scrollTo?.(0, 0); }, [loc.pathname]);
-  const segundo = puede('misTareas') ? { a: '/mis-tareas', n: 'tareas', t: 'Mis tareas' } : puede('tablero') ? { a: '/fuera-de-servicio', n: 'bloqueo', t: 'F. de servicio' } : { a: '/ayuda', n: 'ayuda', t: 'Ayuda' };
+  useEffect(() => { setMas(false); window.scrollTo?.(0, 0); }, [loc.pathname, loc.search]);
+  const [o1, o2] = opcionesBarra(rol, puede, usuario);
+  const avisosActiva = loc.pathname.startsWith('/notificaciones');
 
   return (
     <div className="marco">
@@ -91,25 +119,87 @@ export default function Marco() {
         {!enLinea && <div className="sin-senal" role="status"><Icon n="sinsenal" t={16} />Sin señal: lo que reporte se guarda en el celular</div>}
         <AvisoActualizarApp />
         <ColaSinSenal />
-        <Outlet context={{ abrirMenu: () => setCajon(true) }} />
+        <Outlet context={{ abrirMenu: () => setMas(true) }} />
       </main>
       <nav className="abajo" aria-label="Navegación">
-        {puede('tablero') ? <NavLink to="/" end className={({ isActive }) => (isActive ? 'activo' : '')}><Icon n="tablero" t={22} />Tablero</NavLink>
-          : <NavLink to="/ayuda" className={({ isActive }) => (isActive ? 'activo' : '')}><Icon n="ayuda" t={22} />Ayuda</NavLink>}
-        <NavLink to={segundo.a} className={({ isActive }) => (isActive ? 'activo' : '')}><Icon n={segundo.n} t={22} />{segundo.t}</NavLink>
-        {puede('reportar') ? <NavLink to="/reportar" className="reportar" aria-label="Reportar daño"><span className="circulo"><Icon n="camara" t={28} /></span><span className="texto">Reportar daño</span></NavLink>
-          : <NavLink to="/cuenta" className={({ isActive }) => (isActive ? 'activo' : '')}><Icon n="persona" t={22} />Mi cuenta</NavLink>}
-        <NavLink to="/notificaciones" className={({ isActive }) => (isActive ? 'activo' : '')}>
-          <Icon n="campana" t={22} />Avisos{noLeidas > 0 && <span className="burbuja">{noLeidas > 99 ? '99+' : noLeidas}</span>}
+        {o1 && <ItemBarra o={o1} loc={loc} />}
+        {o2 && <ItemBarra o={o2} loc={loc} />}
+        {puede('reportar') && (
+          <NavLink to="/reportar" className={({ isActive }) => `reportar ${isActive ? 'activo' : ''}`} aria-label="Reportar daño">
+            <span className="circulo"><Icon n="camara" t={26} /></span><span className="icono-abajo" /><span className="etiqueta">Reportar</span>
+          </NavLink>
+        )}
+        <NavLink to="/notificaciones" className={avisosActiva ? 'activo' : ''}>
+          <span className="icono-abajo"><Icon n="campana" t={24} /></span><span className="etiqueta">Avisos</span>
+          {noLeidas > 0 && <span className="burbuja" aria-label={`${noLeidas} sin leer`}>{noLeidas > 99 ? '99+' : noLeidas}</span>}
         </NavLink>
-        <button onClick={() => setCajon(true)} aria-label="Más opciones"><Icon n="menu" t={22} />Más</button>
+        <button onClick={() => setMas(true)} className={mas ? 'activo' : ''} aria-label="Más opciones" aria-expanded={mas}>
+          <span className="icono-abajo"><Icon n="menu" t={24} /></span><span className="etiqueta">Más</span>
+        </button>
       </nav>
       <ElegirPersona />
-      {cajon && (
-        <div className="cajon" onClick={(e) => { if (e.target === e.currentTarget) setCajon(false); }}>
-          <div className="cajon-panel" role="dialog" aria-label="Menú"><Menu alNavegar={() => setCajon(false)} /></div>
+      {mas && <MenuMas onCerrar={() => setMas(false)} />}
+    </div>
+  );
+}
+
+/** 13.3 Menú «Más» del celular, por secciones, con la unidad activa y el usuario arriba. */
+function MenuMas({ onCerrar }) {
+  const { usuario, nombreRol, puede, tema, setTema, setUsuario, noLeidas, unidadSel, setUnidadSel } = useApp();
+  const nav = useNavigate();
+  const avisar = useAvisos();
+  const loc = useLocation();
+  useEffect(() => {
+    const esc = (e) => { if (e.key === 'Escape') onCerrar(); };
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [onCerrar]);
+  const salir = async () => {
+    await api.post('/api/auth/logout').catch(() => {});
+    setUsuario(null); nav('/ingresar'); avisar('Sesión cerrada.');
+  };
+  const visibles = ENLACES.filter((e) => !e.sep && permitido(e, puede));
+  const grupos = ['Operación', 'Inventarios', 'Informes', 'Configuración y cuenta'];
+  const iniciales = usuario.nombre.split(/\s+/).slice(0, 2).map((x) => x[0]).join('').toUpperCase();
+  return (
+    <div className="hoja-mas" onClick={(e) => { if (e.target === e.currentTarget) onCerrar(); }}>
+      <div className="hoja-mas-panel" role="dialog" aria-modal="true" aria-label="Más opciones">
+        <div className="agarre" />
+        <div className="hoja-mas-quien">
+          <span className="avatar" aria-hidden="true">{iniciales}</span>
+          <span className="crece"><strong>{usuario.compartido && usuario.persona ? `${usuario.persona} (${usuario.nombre})` : usuario.nombre}</strong><small className="tenue">{nombreRol}</small></span>
+          <button className="btn btn-icono btn-fantasma" onClick={onCerrar} aria-label="Cerrar"><Icon n="cerrar" /></button>
         </div>
-      )}
+        <div className="hoja-mas-unidad">
+          <span className="peq tenue">Unidad activa</span>
+          <SelectorUnidad valor={unidadSel} onCambio={setUnidadSel} />
+          {!(usuario.unidadesDetalle?.length > 1 || usuario.todas) && <strong className="peq">{usuario.unidadesDetalle?.[0]?.nombre || ''}</strong>}
+        </div>
+        {grupos.map((g) => {
+          const items = visibles.filter((e) => e.g === g);
+          if (!items.length && g !== 'Configuración y cuenta') return null;
+          return (
+            <section key={g}>
+              <h3>{g}</h3>
+              <div className="hoja-mas-rejilla">
+                {items.map((e) => {
+                  const activa = e.fin ? loc.pathname === '/' : loc.pathname.startsWith(e.a);
+                  return (
+                    <NavLink key={e.a} to={e.a} end={e.fin} onClick={onCerrar} className={activa ? 'activo' : ''}>
+                      <Icon n={e.n} t={22} />{e.t}{e.a === '/notificaciones' && noLeidas > 0 && <span className="cuenta">{noLeidas}</span>}
+                    </NavLink>
+                  );
+                })}
+                {g === 'Configuración y cuenta' && <>
+                  {usuario.compartido && <button onClick={() => { onCerrar(); window.dispatchEvent(new CustomEvent('logbook:elegir-persona')); }}><Icon n="persona" t={22} />Cambiar persona</button>}
+                  <button onClick={() => setTema(tema === 'oscuro' ? 'claro' : 'oscuro')}><Icon n={tema === 'oscuro' ? 'sol' : 'luna'} t={22} />{tema === 'oscuro' ? 'Tema claro' : 'Tema oscuro'}</button>
+                  <button onClick={salir}><Icon n="salir" t={22} />Salir</button>
+                </>}
+              </div>
+            </section>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -163,8 +253,17 @@ function ElegirPersona() {
 export function Cabecera({ titulo, sub, children, volver }) {
   const nav = useNavigate();
   const { noLeidas } = useApp();
+  // 13.5 La altura de la cabecera queda en --alto-cab para que los filtros principales se peguen justo debajo al bajar
+  const ref = useRef(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(() => document.documentElement.style.setProperty('--alto-cab', `${el.offsetHeight}px`));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   return (
-    <header className="cabecera">
+    <header className="cabecera" ref={ref}>
       {volver && <button className="btn btn-fantasma btn-icono" onClick={() => (window.history.length > 1 ? nav(-1) : nav(volver))} aria-label="Volver"><Icon n="izq" /></button>}
       <div className="crece">
         <h1>{titulo}</h1>

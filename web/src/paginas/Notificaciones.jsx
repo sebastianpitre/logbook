@@ -1,4 +1,5 @@
 // Campanita: las mismas notificaciones del push, por si el celular no lo permite.
+import { useJalarParaActualizar } from '../ui/jalar.jsx';
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api.js';
@@ -14,19 +15,20 @@ const ICONO = { muy_urgente: 'alerta', asignado: 'persona', terminado: 'check', 
 const GRUPOS = [['', 'Todos'], ['pendientes', 'Pendientes'], ['cronograma', 'Cronograma'], ['inventario', 'Repuestos y herramientas']];
 
 export default function Notificaciones() {
-  const { setNoLeidas, ahora } = useApp();
+  const { setNoLeidas, ahora, unidadSel } = useApp();
   const nav = useNavigate();
   const avisar = useAvisos();
   const [d, setD] = useState(null);
   const [push, setPush] = useState(null);
   const [grupo, setGrupo] = useState('');
-  const [unidad, setUnidad] = useState('');
+  const [unidad, setUnidad] = useState(unidadSel ? String(unidadSel) : '');
   const [soloNoLeidas, setSoloNoLeidas] = useState(false);
   const cargar = useCallback(() => {
     const q = new URLSearchParams({ ...(grupo && { grupo }), ...(unidad && { unidad }), ...(soloNoLeidas && { noLeidas: '1' }) });
     return api.get(`/api/notificaciones?${q}`).then((x) => { setD(x); setNoLeidas(x.noLeidas); }).catch(() => {});
   }, [setNoLeidas, grupo, unidad, soloNoLeidas]);
   useEffect(() => { cargar(); estadoPush().then(setPush); }, [cargar]);
+  const indicadorJalar = useJalarParaActualizar(cargar);
   useEvento((e) => !e || e.tipo === 'notificacion', cargar);
 
   const abrir = async (n) => {
@@ -42,20 +44,22 @@ export default function Notificaciones() {
 
   return (
     <>
-      <Cabecera titulo="Avisos" sub={d ? (d.noLeidas ? `${d.noLeidas} sin leer` : 'Todo leído') : ' '}>
+      {indicadorJalar}
+      <Cabecera titulo="Avisos" sub={d ? (d.noLeidasVista ? `${d.noLeidasVista} sin leer` : 'Todo leído') : ' '}>
         {d?.noLeidas > 0 && <button className="btn btn-chico" onClick={leerTodas}><Icon n="doblecheck" t={16} />Marcar leídas</button>}
       </Cabecera>
       <div className="contenido estrecho">
+        {/* 13.4 Mientras los avisos no estén activados, una franja corta (no una tarjeta grande); activados, no se muestra */}
         {push && push.estado !== 'activo' && (
-          <div className="panel panel-cuerpo pila-chica">
-            <strong><Icon n="campana" t={18} style={{ verticalAlign: '-3px' }} /> Avisos en el celular</strong>
-            {push.estado === 'no-soportado' ? <p className="peq suave">{push.motivo}</p>
-              : push.estado === 'bloqueado' ? <p className="peq suave">Los avisos están bloqueados para esta página. Actívelos en los permisos del navegador.</p>
-                : <><p className="peq suave">Reciba los pendientes muy urgentes, lo que le asignen y lo que termine sin tener la app abierta.</p>
-                  <button className="btn btn-primario" onClick={activar}><Icon n="campana" />Activar avisos</button></>}
+          <div className="panel aviso-push">
+            <Icon n="campana" t={20} />
+            <span className="crece peq">{push.estado === 'no-soportado' ? push.motivo
+              : push.estado === 'bloqueado' ? 'Avisos en el celular bloqueados: actívelos en los permisos del navegador.'
+                : 'Reciba los avisos urgentes aunque no tenga la app abierta.'}</span>
+            {push.estado !== 'no-soportado' && push.estado !== 'bloqueado' && <button className="btn btn-primario btn-chico" onClick={activar}>Activar</button>}
           </div>
         )}
-        <div className="fila envolver filtros-avisos">
+        <div className="filtros-avisos">
           <div className="segmentado" role="tablist" aria-label="Tipo de aviso">
             {GRUPOS.map(([k, t]) => <button key={k} role="tab" aria-selected={grupo === k} className={grupo === k ? 'activo' : ''} onClick={() => setGrupo(k)}>{t}</button>)}
           </div>
@@ -64,9 +68,9 @@ export default function Notificaciones() {
               <option value="">Todas las unidades</option>{d.unidades.map((u) => <option key={u.id} value={u.id}>{u.nombre}</option>)}
             </select>
           )}
-          <label className="check-linea"><input type="checkbox" checked={soloNoLeidas} onChange={(e) => setSoloNoLeidas(e.target.checked)} />Solo sin leer</label>
+          <label className="interruptor compacto"><span>Solo sin leer</span><input type="checkbox" role="switch" checked={soloNoLeidas} onChange={(e) => setSoloNoLeidas(e.target.checked)} /></label>
         </div>
-        {!d ? <Cargando /> : !d.filas.length ? <div className="panel"><Vacio icono="campana" titulo="Sin avisos" texto="Aquí verá los pendientes muy urgentes, lo que le asignen, lo terminado por verificar y lo vencido." /></div> : (
+        {!d ? <Cargando /> : !d.filas.length ? <div className="panel"><Vacio icono="campana" titulo={soloNoLeidas ? 'Nada sin leer' : 'Sin avisos'} texto="Aquí verá los pendientes muy urgentes, lo que le asignen, lo terminado por verificar y lo vencido." /></div> : (
           <div className="panel notis">
             {d.filas.map((n) => (
               <div key={n.id} className={`noti ${n.leida ? '' : 'no-leida'} ${n.resuelta ? 'resuelta' : ''} ${n.tipo}`}>

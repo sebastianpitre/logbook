@@ -1,6 +1,6 @@
 // Service worker de Logbook: abre la app sin señal y muestra los avisos push.
 // La API nunca se guarda en caché (siempre datos frescos); los reportes sin señal los guarda la app en IndexedDB.
-const CACHE = 'logbook-v1';
+const CACHE = 'logbook-v2';
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => {
@@ -39,7 +39,7 @@ self.addEventListener('fetch', (e) => {
     const guardada = await caches.match(req);
     if (guardada) return guardada;
     const r = await fetch(req);
-    if (r.ok && (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/iconos/') || url.pathname.endsWith('.svg'))) (await caches.open(CACHE)).put(req, r.clone());
+    if (r.ok && (url.pathname.startsWith('/assets/') || /-v[0-9]+\.(png|svg)$/.test(url.pathname))) (await caches.open(CACHE)).put(req, r.clone());
     return r;
   })());
 });
@@ -48,7 +48,7 @@ self.addEventListener('push', (e) => {
   let d = {};
   try { d = e.data.json(); } catch { d = { titulo: 'Logbook', texto: e.data?.text() }; }
   e.waitUntil(self.registration.showNotification(d.titulo || 'Logbook', {
-    body: d.texto || '', tag: d.etiqueta, renotify: !!d.etiqueta, icon: '/iconos/icono-192.png', badge: '/iconos/insignia-96.png',
+    body: d.texto || '', tag: d.etiqueta, renotify: !!d.etiqueta, icon: '/iconos/icono-192-v2.png', badge: '/iconos/insignia-96-v2.png',
     data: { url: d.url || '/' }, lang: 'es-CO',
   }));
 });

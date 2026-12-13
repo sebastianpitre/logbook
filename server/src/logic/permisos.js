@@ -185,6 +185,7 @@ export const P = {
   // Pendientes
   tablero: (u) => tiene(u, 'pendientes.ver'),
   reportar: (u) => tiene(u, 'pendientes.reportar'),
+  verificar: (u) => tiene(u, 'pendientes.verificar'),
   fueraServicio: (u) => tiene(u, 'pendientes.fueraServicio'),
   materiales: (u) => tiene(u, 'pendientes.costos'),
   misTareas: (u) => alguno(u, 'pendientes.trabajar', 'cronograma.ejecutar'),

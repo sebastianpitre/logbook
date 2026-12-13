@@ -22,9 +22,14 @@ const SERIES = [{ clave: 'reportados', nombre: 'Reportados', color: 'var(--serie
 /** Filtros del informe guardados en la dirección (?desde&hasta&unidad…). */
 export function useFiltrosInforme() {
   const [p, setP] = useSearchParams();
+  const { unidadSel, setUnidadSel } = useApp();
   const [d0, h0] = RANGOS[1].r();
-  const f = { desde: p.get('desde') || d0, hasta: p.get('hasta') || h0, unidad: p.get('unidad') || '', categoria: p.get('categoria') || '', prioridad: p.get('prioridad') || '', operador: p.get('operador') || '', agrupacion: p.get('agrupacion') || '' };
-  const fijar = (c) => setP((x) => { const n = new URLSearchParams(x); for (const [k, v] of Object.entries(c)) { if (v) n.set(k, v); else n.delete(k); } return n; }, { replace: true });
+  const f = { desde: p.get('desde') || d0, hasta: p.get('hasta') || h0, unidad: p.get('unidad') ?? (unidadSel ? String(unidadSel) : ''), categoria: p.get('categoria') || '', prioridad: p.get('prioridad') || '', operador: p.get('operador') || '', agrupacion: p.get('agrupacion') || '' };
+  const fijar = (c) => {
+    if ('unidad' in c) setUnidadSel(c.unidad ? Number(c.unidad) : null);
+    return fijarUrl(c);
+  };
+  const fijarUrl = (c) => setP((x) => { const n = new URLSearchParams(x); for (const [k, v] of Object.entries(c)) { if (v) n.set(k, v); else n.delete(k); } return n; }, { replace: true });
   return [f, fijar];
 }
 

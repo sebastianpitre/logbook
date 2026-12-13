@@ -46,13 +46,14 @@ export default function Configuracion() {
   return (
     <>
       <Cabecera titulo="Configuración" sub={actual.t} />
-      <div className="contenido">
+      <div className={`contenido ${visibles.length > 1 ? 'config-marco' : ''}`}>
         {visibles.length > 1 && (
-          <nav className="pestanas" aria-label="Secciones">
+          // 13.2 En pantalla ancha es un menú lateral (no se corta ningún nombre); en el celular, pestañas que se deslizan
+          <nav className="pestanas config-nav" aria-label="Secciones">
             {visibles.map((s) => <NavLink key={s.k} to={`/configuracion/${s.k}`} end className={() => (s.k === actual.k ? 'activo' : '')}>{s.t}</NavLink>)}
           </nav>
         )}
-        <Suspense fallback={<Cargando />}><C /></Suspense>
+        <div className="config-cuerpo"><Suspense fallback={<Cargando />}><C /></Suspense></div>
       </div>
     </>
   );

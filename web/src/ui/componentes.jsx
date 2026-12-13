@@ -14,10 +14,11 @@ const CtxAvisos = createContext(() => {});
 export function ProveedorAvisos({ children }) {
   const [lista, setLista] = useState([]);
   const quitar = (id) => setLista((l) => l.filter((x) => x.id !== id));
-  const avisar = useCallback((texto, tipo = 'ok') => {
+  // 13.6 Aviso corto al guardar; con `{ deshacer }` muestra el botón «Deshacer» y dura un poco más
+  const avisar = useCallback((texto, tipo = 'ok', opciones = {}) => {
     const id = Math.random().toString(36).slice(2);
-    setLista((l) => [...l.slice(-2), { id, texto, tipo }]);
-    setTimeout(() => quitar(id), tipo === 'error' ? 7000 : 3500);
+    setLista((l) => [...l.slice(-2), { id, texto, tipo, deshacer: opciones.deshacer }]);
+    setTimeout(() => quitar(id), tipo === 'error' ? 7000 : opciones.deshacer ? 7000 : 3000);
   }, []);
   return (
     <CtxAvisos.Provider value={avisar}>
@@ -27,6 +28,7 @@ export function ProveedorAvisos({ children }) {
           <div key={a.id} className={`aviso ${a.tipo}`}>
             <Icon n={a.tipo === 'error' ? 'alerta' : 'check'} />
             <span>{a.texto}</span>
+            {a.deshacer && <button className="aviso-deshacer" onClick={() => { quitar(a.id); a.deshacer(); }}>Deshacer</button>}
             <button onClick={() => quitar(a.id)} aria-label="Cerrar aviso"><Icon n="cerrar" t={16} /></button>
           </div>
         ))}
@@ -86,8 +88,15 @@ export function Vacio({ titulo, texto, accion, icono = 'check' }) {
     </div>
   );
 }
-export function Cargando({ texto = 'Cargando…' }) {
-  return <div className="vacio" aria-busy="true"><p className="tenue">{texto}</p></div>;
+/** 13.5 Mientras carga se ven bloques grises con la forma de la página (no una pantalla en blanco). */
+export function Cargando({ texto = 'Cargando…', filas = 4 }) {
+  return (
+    <div className="esqueleto" aria-busy="true" aria-label={texto} role="status">
+      {Array.from({ length: filas }, (_, i) => (
+        <div key={i} className="esqueleto-fila"><span className="esq esq-icono" /><span className="crece"><span className="esq esq-linea" style={{ width: `${70 - (i % 3) * 12}%` }} /><span className="esq esq-linea corta" /></span></div>
+      ))}
+    </div>
+  );
 }
 export function Indicador({ valor, etiqueta, nota, estado, a }) {
   const cuerpo = <><span className="etiqueta">{etiqueta}</span><span className="valor">{valor}</span>{nota && <span className="nota">{nota}</span>}</>;
@@ -234,15 +243,16 @@ export function TarjetaReporte({ r, nueva = false, children }) {
             {r.fueraDeServicio && !['verificado', 'anulado'].includes(r.estado) && <span className="pill fuera" title="Habitación fuera de servicio" style={{ marginLeft: 'auto' }}><Icon n="bloqueo" t={12} />F. S.</span>}
           </div>
           <div className="titulo">{r.titulo}</div>
-          <div className="linea3">
-            <PillPrioridad codigo={r.prioridad} />
+          {/* 13.5 Tarjeta compacta: prioridad, estado y tiempo en una sola línea; quién lo tiene, en la siguiente */}
+          <div className="linea3 una-linea">
             <PillEstado estado={r.estado} />
+            <Semaforo r={r} />
             {r.vecesReabierto > 0 && r.estado !== 'reabierto' && <span className="pill" title="Veces que se reabrió"><Icon n="deshacer" t={12} />{r.vecesReabierto}</span>}
           </div>
-          <div className="linea3" style={{ marginTop: '.3rem' }}>
-            <Semaforo r={r} />
-            <span className="tenue">{r.responsable ? <><Icon n="persona" t={13} style={{ verticalAlign: '-2px' }} /> {r.responsable}</> : 'Sin asignar'}</span>
-            {r.nComentarios > 0 && <span className="tenue"><Icon n="chat" t={13} style={{ verticalAlign: '-2px' }} /> {r.nComentarios}</span>}
+          <div className="linea4 tenue">
+            <PillPrioridad codigo={r.prioridad} />
+            <span className="cortar">{r.responsable ? <><Icon n="persona" t={13} style={{ verticalAlign: '-2px' }} /> {r.responsable}</> : 'Sin asignar'}</span>
+            {r.nComentarios > 0 && <span><Icon n="chat" t={13} style={{ verticalAlign: '-2px' }} /> {r.nComentarios}</span>}
           </div>
         </div>
       </Link>

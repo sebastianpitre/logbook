@@ -1,5 +1,14 @@
 // Íconos de trazo propio (24×24, trazo 1.8).
 const P = {
+  puntos: 'M5 12h.01M12 12h.01M19 12h.01',
+  actualizar: 'M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6',
+  // 13.5 Íconos por clase de activo (cuando no tiene foto)
+  aire: 'M3 5h18v8H3zM6 10h12M7 17l-1 3M12 17v3M17 17l1 3',
+  nevera: 'M6 2h12v20H6zM6 10h12M9 5v2M9 13v3',
+  agua: 'M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z',
+  bombillo: 'M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z',
+  ventilador: 'M12 12m-1.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0M12 10.5C12 6 14 3 17 4s1 5-5 6.5M13.5 12c4.5 0 7.5 2 6.5 5s-5 1-6.5-5M10.5 12.5C7 15.5 3.5 15.5 3.5 12.5s4-3.5 7 0',
+  silla: 'M7 3v9h10V3M5 12h14v3H5zM7 15v6M17 15v6',
   tablero: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
   tareas: 'M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2',
   informes: 'M4 20V10M10 20V4M16 20v-7M22 20H2',

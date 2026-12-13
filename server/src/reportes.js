@@ -158,7 +158,7 @@ export function rutasReportes(app, { db, eventos, notificar }) {
 
   app.get('/api/mis-tareas', async (req) => {
     const u = req.usuario;
-    if (!P.misTareas(u)) return { mias: [], libres: [] };
+    if (!P.misTareas(u)) return { mias: [], disponibles: [], porVerificar: [] };
     const { rows: mias } = await db.query(`${SQL_REPORTE} where r.responsable_id = $1 and r.estado = any($2) order by ${ORDEN_PRIORIDAD}, r.creado`, [u.id, PENDIENTES]);
     const { rows: libres } = await db.query(`${SQL_REPORTE} where r.responsable_id is null and r.estado = 'reportado' and ($1::boolean or r.unidad_id = any($2))
       order by ${ORDEN_PRIORIDAD}, r.creado limit 100`, [u.todas, u.unidades]);

@@ -23,9 +23,9 @@ export function CodigoQR({ texto, tam = 150 }) {
 }
 
 export default function CodigosQR() {
-  const { catalogo } = useApp();
+  const { catalogo, unidadSel } = useApp();
   const [p] = useSearchParams();
-  const [unidadId, setUnidadId] = useState(Number(p.get('unidad')) || catalogo.unidades.find((u) => u.activa)?.id || null);
+  const [unidadId, setUnidadId] = useState(Number(p.get('unidad')) || unidadSel || catalogo.unidades.find((u) => u.activa)?.id || null);
   const [clase, setClase] = useState('todas');
   const unidad = catalogo.unidades.find((u) => u.id === unidadId);
   const lista = catalogo.ubicaciones.filter((u) => u.activa && u.unidadId === unidadId && (clase === 'todas' || u.clase === clase));

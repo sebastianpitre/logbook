@@ -12,6 +12,7 @@ import Reportar from './paginas/Reportar.jsx';
 import Detalle from './paginas/Detalle.jsx';
 import { registrarServicio } from './pwa.js';
 import { anotarVersionApk } from './ui/apk.jsx';
+import { iniciarDeslizables } from './ui/deslizables.js';
 
 const MisTareas = lazy(() => import('./paginas/MisTareas.jsx'));
 const Ubicacion = lazy(() => import('./paginas/Ubicacion.jsx'));
@@ -115,3 +116,4 @@ createRoot(document.getElementById('raiz')).render(
     </BrowserRouter>
   </StrictMode>,
 );
+iniciarDeslizables();

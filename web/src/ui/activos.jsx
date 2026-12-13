@@ -13,6 +13,18 @@ import { hoyBogota } from '@logica/fechas.js';
 import { plural } from '@logica/texto.js';
 
 export const lugarActivo = (a) => (!a?.ubicacion ? 'Sin ubicación fija' : a.ubicacionClase === 'habitacion' ? `Hab. ${a.ubicacion}` : a.ubicacion);
+/** 13.5 Ícono por clase de activo (se elige por el nombre de la clase), para cuando el activo no tiene foto. */
+const ICONOS_CLASE = [
+  [/aire|split|minisplit|climatiz/, 'aire'], [/televis|\btv\b|pantalla|monitor/, 'tv'], [/cama|colch|base cama|somier/, 'cama'],
+  [/nevera|refriger|minibar|congelad/, 'nevera'], [/tanque|agua|calentador|bomba|ducha|sanitari|lavaman/, 'agua'], [/extint|incendio|gabinete/, 'alerta'],
+  [/lámpara|lampara|bombill|luminaria|ilumin/, 'bombillo'], [/planta eléctrica|planta electrica|tablero eléctr|electr|ups|regulador/, 'rayo'],
+  [/ventilador/, 'ventilador'], [/puerta|cerradura|chapa/, 'puerta'], [/silla|sofá|sofa|mueble|mesa|escritorio|closet/, 'silla'],
+  [/teléfono|telefono|citófono|citofono/, 'telefono'], [/cámara|camara|dvr|cctv/, 'camara'],
+];
+export const iconoClase = (nombre = '') => ICONOS_CLASE.find(([re]) => re.test(String(nombre).toLowerCase()))?.[1] || 'activo';
+export function MiniaturaActivo({ a, t = 22 }) {
+  return <span className="miniatura">{a.fotoId ? <img src={`/api/documentos/${a.fotoId}`} alt="" loading="lazy" /> : <Icon n={iconoClase(a.clase)} t={t} />}</span>;
+}
 export const PillEstadoActivo = ({ estado }) => <span className={`pill act-${estado}`}>{NOMBRE_ESTADO_ACTIVO[estado] || estado}</span>;
 
 /** Texto de un campo propio de la clase (con su unidad). */

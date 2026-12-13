@@ -727,6 +727,12 @@ create table if not exists documentos_generados (
   paginas int,
   creado timestamptz not null default now()
 );
+-- 13.6 El Superadministrador no es operativo: si quedó como responsable de un pendiente abierto, se le quita
+-- (vuelve a «reportado» si estaba solo asignado) y de las tareas del cronograma
+update reportes set responsable_id = null, estado = case when estado = 'asignado' then 'reportado' else estado end
+  where responsable_id in (select id from usuarios where rol = 'superadmin') and estado not in ('verificado', 'anulado');
+update preventivos set responsable_id = null where responsable_id in (select id from usuarios where rol = 'superadmin');
+update planes set responsable_id = null where responsable_id in (select id from usuarios where rol = 'superadmin');
 `;
 
 export async function migrar(db) {

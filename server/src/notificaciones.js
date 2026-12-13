@@ -116,14 +116,27 @@ export function rutasNotificaciones(app, { db, vapid }) {
   app.get('/api/notificaciones', async (req) => {
     const tipos = GRUPOS_AVISO[req.query.grupo] || [...TIPOS_LISTA];
     const unidad = entero(req.query.unidad);
+    // 13.4 La lista y el contador salen de la misma consulta: «N sin leer» siempre coincide con lo que se ve. `noLeidas`
+    // (la campana) cuenta todo lo de la lista sin filtros; `noLeidasVista`, lo mismo pero con el tipo y la unidad elegidos.
     const { rows } = await db.query(
-      `select n.id, n.reporte_id, n.enlace, n.tipo, n.titulo, n.texto, n.leida, n.resuelta, n.creado, coalesce(n.actualizado, n.creado) as actualizado, n.veces,
-          un.sigla as unidad from notificaciones n left join unidades un on un.id = n.unidad_id
-        where n.usuario_id = $1 and n.tipo = any($2) and ($3::int is null or n.unidad_id = $3) and ($4::boolean is false or not n.leida)
-        order by n.leida, coalesce(n.actualizado, n.creado) desc limit 80`, [req.usuario.id, tipos, unidad, req.query.noLeidas === '1']);
-    const { rows: [c] } = await db.query('select count(*)::int as n from notificaciones where usuario_id = $1 and not leida and tipo = any($2)', [req.usuario.id, [...TIPOS_LISTA]]);
+      `with base as (
+         select n.*, (n.tipo = any($2) and ($3::int is null or n.unidad_id = $3)) as en_vista
+           from notificaciones n where n.usuario_id = $1 and n.tipo = any($5))
+       select b.id, b.reporte_id, b.enlace, b.tipo, b.titulo, b.texto, b.leida, b.resuelta, b.creado, coalesce(b.actualizado, b.creado) as actualizado, b.veces,
+          un.sigla as unidad, b.en_vista,
+          (select count(*)::int from base where not leida) as total_no_leidas,
+          (select count(*)::int from base where not leida and en_vista) as vista_no_leidas
+        from base b left join unidades un on un.id = b.unidad_id
+        where b.en_vista and ($4::boolean is false or not b.leida)
+        order by b.leida, coalesce(b.actualizado, b.creado) desc limit 80`, [req.usuario.id, tipos, unidad, req.query.noLeidas === '1', [...TIPOS_LISTA]]);
+    let c = rows[0] ? { n: rows[0].total_no_leidas, v: rows[0].vista_no_leidas } : null;
+    if (!c) {
+      const { rows: [x] } = await db.query(`select count(*) filter (where true)::int as n, count(*) filter (where tipo = any($3) and ($4::int is null or unidad_id = $4))::int as v
+        from notificaciones where usuario_id = $1 and not leida and tipo = any($2)`, [req.usuario.id, [...TIPOS_LISTA], tipos, unidad]);
+      c = x;
+    }
     const { rows: unidades } = await db.query(`select distinct un.id, un.sigla, un.nombre from notificaciones n join unidades un on un.id = n.unidad_id where n.usuario_id = $1 order by un.nombre`, [req.usuario.id]);
-    return { noLeidas: c.n, unidades, filas: rows.map((r) => ({ id: r.id, reporteId: r.reporte_id, enlace: r.enlace, tipo: r.tipo, titulo: r.titulo, texto: limpiarTexto(r.texto),
+    return { noLeidas: c.n, noLeidasVista: c.v, unidades, filas: rows.map((r) => ({ id: r.id, reporteId: r.reporte_id, enlace: r.enlace, tipo: r.tipo, titulo: r.titulo, texto: limpiarTexto(r.texto),
       leida: r.leida, resuelta: r.resuelta, creado: r.creado, actualizado: r.actualizado, veces: r.veces, unidad: r.unidad })) };
   });
 
