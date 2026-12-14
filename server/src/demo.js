@@ -26,7 +26,7 @@ const entre = (a, b) => a + azar() * (b - a);
 const uno = (l) => l[Math.floor(azar() * l.length)];
 const pesoDe = (pares) => { const t = pares.reduce((s, [, p]) => s + p, 0); let r = azar() * t; for (const [v, p] of pares) { if ((r -= p) <= 0) return v; } return pares[0][0]; };
 
-const DANOS = {
+export const DANOS = {
   'Plomería': ['Gotea la ducha', 'Sanitario tapado', 'Fuga en el lavamanos', 'Sin presión de agua', 'Sifón suelto'],
   'Eléctrico': ['No prende la luz', 'Toma corriente dañado', 'Breaker se dispara', 'Bombillo fundido'],
   'Aire acondicionado': ['El aire no enfría', 'El aire gotea', 'El aire hace ruido', 'Control del aire perdido'],
@@ -41,8 +41,7 @@ const DANOS = {
 const FOTO = { 'Plomería': 'plomeria', 'Eléctrico': 'electrico', 'Aire acondicionado': 'aire', 'Jacuzzi o sauna': 'jacuzzi', 'TV y señal': 'tv', 'Cerrajería': 'cerrajeria', 'Carpintería': 'cerrajeria', 'Pintura': 'pintura', 'Mobiliario': 'mobiliario' };
 const NOTAS = ['Cambié el empaque y probé', 'Reemplacé la pieza dañada', 'Ajusté y limpié; quedó funcionando', 'Cambié el repuesto y revisé la instalación', 'Reparado y probado con recepción'];
 
-async function copiarFoto(c, dirFotos, nombre, { reporteId, tipo, usuarioId, creado, comentarioId = null }) {
-  const sub = 'demo';
+export async function copiarFoto(c, dirFotos, nombre, { reporteId, tipo, usuarioId, creado, comentarioId = null, sub = 'demo' }) {
   fs.mkdirSync(path.join(dirFotos, sub), { recursive: true });
   const id = crypto.randomUUID();
   const archivo = `${sub}/${id}.jpg`, mini = `${sub}/${id}-m.jpg`;
@@ -61,7 +60,7 @@ async function hist(c, reporteId, accion, de, a, usuarioId, cuando, comentario =
  * Crea un pendiente con su historia completa hasta `final`.
  * p: { unidad, ubicacion, categoria, titulo, prioridad, creado, final, reporta, resp, fuera, reabrir, espera, nombreReportante }
  */
-async function pendiente(c, ctx, p) {
+export async function pendiente(c, ctx, p) {
   const { dirFotos, ahora } = ctx;
   const { rows: [pri] } = await c.query('select horas_objetivo from prioridades where codigo = $1', [p.prioridad]);
   const obj = Number(pri.horas_objetivo) * H;
@@ -72,7 +71,7 @@ async function pendiente(c, ctx, p) {
   await c.query('update reportes set creado = $2, actualizado = $2 where id = $1', [id, new Date(t0)]);
   await c.query('update bloqueos set desde = $2 where reporte_id = $1', [id, new Date(t0)]);
   await hist(c, id, 'reportar', null, 'reportado', p.reporta.id, t0);
-  await copiarFoto(c, dirFotos, `${FOTO[p.categoria.nombre] || 'otro'}-antes`, { reporteId: id, tipo: 'antes', usuarioId: p.reporta.id, creado: t0 });
+  await copiarFoto(c, dirFotos, `${FOTO[p.categoria.nombre] || 'otro'}-antes`, { reporteId: id, tipo: 'antes', usuarioId: p.reporta.id, creado: t0, sub: ctx.subFotos });
 
   const orden = ['reportado', 'asignado', 'en_proceso', 'terminado', 'verificado'];
   const meta = p.final === 'en_espera' ? 'en_proceso' : p.final === 'reabierto' ? 'terminado' : p.final === 'anulado' ? 'reportado' : p.final;
@@ -109,7 +108,7 @@ async function pendiente(c, ctx, p) {
     avanzar(p.solucion ?? entre(0.15, 1.2));
     const nota = uno(NOTAS);
     await hist(c, id, 'terminar', 'en_proceso', 'terminado', p.resp.id, t, nota);
-    await copiarFoto(c, dirFotos, `${FOTO[p.categoria.nombre] || 'otro'}-despues`, { reporteId: id, tipo: 'despues', usuarioId: p.resp.id, creado: t });
+    await copiarFoto(c, dirFotos, `${FOTO[p.categoria.nombre] || 'otro'}-despues`, { reporteId: id, tipo: 'despues', usuarioId: p.resp.id, creado: t, sub: ctx.subFotos });
     Object.assign(sets, { estado: 'terminado', terminado_en: new Date(t), nota_cierre: nota });
     if (p.materiales) {
       for (const m of p.materiales) await c.query('insert into materiales (reporte_id, descripcion, cantidad, valor_unitario, usuario_id, creado) values ($1,$2,$3,$4,$5,$6)', [id, m[0], m[1], m[2], p.resp.id, new Date(t)]);
@@ -122,7 +121,7 @@ async function pendiente(c, ctx, p) {
       else {
         t = tr + entre(2, 10) * H;
         await hist(c, id, 'terminar', 'reabierto', 'terminado', p.resp.id, t, 'Cambié la pieza completa');
-        await copiarFoto(c, dirFotos, `${FOTO[p.categoria.nombre] || 'otro'}-despues`, { reporteId: id, tipo: 'despues', usuarioId: p.resp.id, creado: t });
+        await copiarFoto(c, dirFotos, `${FOTO[p.categoria.nombre] || 'otro'}-despues`, { reporteId: id, tipo: 'despues', usuarioId: p.resp.id, creado: t, sub: ctx.subFotos });
         Object.assign(sets, { terminado_en: new Date(t) });
       }
     }

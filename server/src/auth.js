@@ -74,7 +74,8 @@ export function mensajeSesionCerrada(motivo, detalle = {}) {
 const SQL_USUARIO = `select u.id, u.usuario, u.cedula, u.nombre, u.cargo, u.rol, u.compartido, u.debe_cambiar_clave, u.todas_unidades, u.activo, u.nombres_frecuentes,
        u.telefono, u.avisos_whatsapp, u.permisos_mas, u.permisos_menos, u.suspendido, u.suspendido_hasta, u.suspension_motivo, u.dos_pasos, u.totp_secreto is not null as con_totp,
        u.proveedor_id, r.nombre as nombre_rol, r.permisos as permisos_rol, r.todas_unidades as rol_todas, r.solo_asignadas, r.bloqueado as rol_bloqueado, r.dos_pasos as rol_dos_pasos,
-       coalesce(array_agg(uu.unidad_id order by uu.unidad_id) filter (where uu.unidad_id is not null), '{}') as unidades
+       coalesce(array_agg(uu.unidad_id order by uu.unidad_id) filter (where uu.unidad_id is not null), '{}') as unidades, u.demostracion,
+       array(select id from unidades where demostracion order by id) as ids_demo, array(select id from unidades where not demostracion order by id) as ids_reales
   from usuarios u left join roles r on r.codigo = u.rol left join usuario_unidades uu on uu.usuario_id = u.id`;
 
 export async function cargarUsuario(db, where, valor) {
@@ -83,9 +84,15 @@ export async function cargarUsuario(db, where, valor) {
   if (!u) return null;
   const sup = u.rol === SUPERADMIN;
   const mas = u.permisos_mas || [], menos = u.permisos_menos || [];
+  // Presentación: el usuario de prueba solo ve sus unidades de prueba; los demás nunca las ven (ni con «todas las unidades»)
+  const demo = !!u.demostracion;
+  const todasReal = !demo && (sup || !!u.rol_todas || u.todas_unidades);
+  const hayDemo = u.ids_demo.length > 0;
+  const unidades = demo ? u.unidades.filter((x) => u.ids_demo.includes(x)) : todasReal && hayDemo ? u.ids_reales : u.unidades.filter((x) => !u.ids_demo.includes(x));
+  const todas = todasReal && !hayDemo;
   return {
     id: u.id, usuario: u.usuario, cedula: u.cedula, nombre: sup ? NOMBRE_SISTEMA : u.nombre, cargo: u.cargo, rol: u.rol, compartido: u.compartido, activo: u.activo,
-    debeCambiar: u.debe_cambiar_clave, todas: sup || !!u.rol_todas || u.todas_unidades, unidades: u.unidades, nombresFrecuentes: u.nombres_frecuentes || [],
+    debeCambiar: u.debe_cambiar_clave, todas, todasUnidades: todasReal, demo, unidades, nombresFrecuentes: u.nombres_frecuentes || [],
     telefono: u.telefono || null, avisosWhatsapp: !!u.avisos_whatsapp,
     nombreRol: sup ? NOMBRE_SISTEMA : u.nombre_rol || NOMBRE_ROL[u.rol] || u.rol,
     permisos: permisosEfectivos({ rol: u.rol, permisosRol: u.permisos_rol || [], mas, menos }),

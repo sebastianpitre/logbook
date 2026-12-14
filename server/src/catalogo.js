@@ -42,7 +42,7 @@ export function rutasCatalogo(app, { db, eventos, alfil = null }) {
       db.query('select * from prioridades order by orden'),
       leerUbicaciones(db, u),
       leerAjustes(db),
-      db.query('select id, nombre, sigla, grupo, campos, obligatorios, vida_util_anos, activa, orden from clases_activo order by orden, nombre'),
+      db.query('select id, nombre, sigla, grupo, campos, obligatorios, vida_util_anos, activa, orden from clases_activo where ($1 or not demostracion) order by orden, nombre', [!!u.demo]),
       db.query(`select valor from ajustes where clave = 'empresa'`),
     ]);
     const e = emp.rows[0]?.valor || {};
@@ -202,8 +202,9 @@ export function rutasCatalogo(app, { db, eventos, alfil = null }) {
       `select u.id, u.nombre, u.rol, coalesce(r.nombre, u.rol) as nombre_rol from usuarios u left join roles r on r.codigo = u.rol
         where u.activo and ${PERMISO_SQL(req.query.para === 'cronograma' ? 'cronograma.ejecutar' : 'pendientes.trabajar')} and u.rol <> 'contratista'
          and ($1::int is null or ${UNIDAD_SQL(1)})
-         and ($2::boolean or ${TODAS_SQL()} or exists (select 1 from usuario_unidades x where x.usuario_id = u.id and x.unidad_id = any($3)))
-       order by r.orden nulls last, u.nombre`, [unidadId, req.usuario.todas, req.usuario.unidades]);
+         and ($2::boolean or (${TODAS_SQL()} and not $4::boolean) or exists (select 1 from usuario_unidades x where x.usuario_id = u.id and x.unidad_id = any($3)))
+         and u.demostracion = $4::boolean
+       order by r.orden nulls last, u.nombre`, [unidadId, req.usuario.todas, req.usuario.unidades, !!req.usuario.demo]);
     // 7.6 Con Alfil conectado: quién está de turno hoy va primero
     const turnos = alfil ? await alfil.turnos() : null;
     if (!turnos) return rows;

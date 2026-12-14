@@ -65,7 +65,7 @@ function Menu({ alNavegar }) {
           <div className="persona-actual"><Icon n="persona" t={14} /><span>Usando: <strong>{usuario.persona || 'sin indicar'}</strong></span>
             <button onClick={() => { alNavegar?.(); window.dispatchEvent(new CustomEvent('logbook:elegir-persona')); }}>Cambiar</button></div>
         )}
-        <div className="rol">{nombreRol}{usuario.unidadesDetalle?.length && !usuario.todas ? ` · ${usuario.unidadesDetalle.map((u) => u.sigla).join(', ')}` : ''}</div>
+        <div className="rol">{nombreRol}{usuario.unidadesDetalle?.length && !usuario.todas && !usuario.todasUnidades ? ` · ${usuario.unidadesDetalle.map((u) => u.sigla).join(', ')}` : ''}</div>
         <div className="fila" style={{ marginTop: '.75rem' }}>
           <button className="btn btn-chico" onClick={() => setTema(tema === 'oscuro' ? 'claro' : 'oscuro')} aria-label={tema === 'oscuro' ? 'Usar tema claro' : 'Usar tema oscuro'}>
             <Icon n={tema === 'oscuro' ? 'sol' : 'luna'} t={15} />{tema === 'oscuro' ? 'Claro' : 'Oscuro'}
@@ -117,6 +117,7 @@ export default function Marco() {
       <aside className="barra"><Menu /></aside>
       <main className="principal">
         {!enLinea && <div className="sin-senal" role="status"><Icon n="sinsenal" t={16} />Sin señal: lo que reporte se guarda en el celular</div>}
+        {usuario.demo && <div className="banda-presentacion" role="note"><Icon n="info" t={16} />Modo presentación: datos de prueba. Nada de lo que haga aquí se ve en la operación real.</div>}
         <AvisoActualizarApp />
         <ColaSinSenal />
         <Outlet context={{ abrirMenu: () => setMas(true) }} />
@@ -173,7 +174,7 @@ function MenuMas({ onCerrar }) {
         <div className="hoja-mas-unidad">
           <span className="peq tenue">Unidad activa</span>
           <SelectorUnidad valor={unidadSel} onCambio={setUnidadSel} />
-          {!(usuario.unidadesDetalle?.length > 1 || usuario.todas) && <strong className="peq">{usuario.unidadesDetalle?.[0]?.nombre || ''}</strong>}
+          {!(usuario.unidadesDetalle?.length > 1 || usuario.todas || usuario.todasUnidades) && <strong className="peq">{usuario.unidadesDetalle?.[0]?.nombre || ''}</strong>}
         </div>
         {grupos.map((g) => {
           const items = visibles.filter((e) => e.g === g);

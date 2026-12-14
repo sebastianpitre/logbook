@@ -61,7 +61,7 @@ export function rutasMejoras(app, { db, notificar }) {
       where activo and certificacion_vence between $1::date and $2::date and aviso_certificacion_en is distinct from certificacion_vence
       returning id, nombre, certificacion, certificacion_vence`, [hoy, sumarDias(hoy, 30)]);
     if (!rows.length) return 0;
-    const { rows: a } = await db.query(`select id from usuarios where activo and rol in ('gerencia','jefe')`);
+    const { rows: a } = await db.query(`select id from usuarios where activo and not demostracion and rol in ('gerencia','jefe')`);
     for (const p of rows) {
       await notificar({ usuarios: a, tipo: 'certificacion', titulo: `Certificación por vencer: ${p.nombre}`,
         texto: `${p.certificacion || 'Certificación'} vence el ${formatoFecha(p.certificacion_vence)}. Pida la renovación antes de su próximo trabajo.`, enlace: '/configuracion/proveedores' });

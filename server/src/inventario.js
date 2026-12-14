@@ -142,6 +142,11 @@ const mapRepuesto = (r, existencias = []) => {
 export function rutasInventario(app, { db, eventos, dirFotos, notificar }) {
   const dirInv = path.join(dirFotos, 'inventario');
   const unidadesDe = (u) => (u.todas ? null : u.unidades);
+  // Presentación: los repuestos de la prueba solo los ve y mueve el usuario de prueba, y los reales solo los usuarios reales
+  async function exigirMismoMundo(u, repuestoId) {
+    const { rows: [x] } = await db.query('select demostracion from repuestos where id = $1', [repuestoId]);
+    if (x && x.demostracion !== !!u.demo) throw noEncontrado('El repuesto no existe.');
+  }
   const avisarCambio = (unidadId = null) => eventos.emitir({ tipo: 'inventario', unidadId });
 
   // ---------- Fotos de repuestos y herramientas
@@ -171,7 +176,7 @@ export function rutasInventario(app, { db, eventos, dirFotos, notificar }) {
     const u = req.usuario;
     if (!puedeVerRepuestos(u)) throw prohibido();
     const { rows } = await db.query(`select r.*, pv.nombre as proveedor from repuestos r left join proveedores pv on pv.id = r.proveedor_id
-      where ($1::boolean or r.activo) order by r.activo desc, r.nombre`, [req.query.todos === '1']);
+      where ($1::boolean or r.activo) and r.demostracion = $2 order by r.activo desc, r.nombre`, [req.query.todos === '1', !!u.demo]);
     const { rows: ex } = await db.query(`select e.repuesto_id, e.unidad_id, e.cantidad,
         coalesce((select sum(s.cantidad) from repuesto_reservas s where s.repuesto_id = e.repuesto_id and s.unidad_id = e.unidad_id and s.liberada is null), 0) as reservada
       from repuesto_existencias e where ($1::int[] is null or e.unidad_id = any($1))`, [unidadesDe(u)]);
@@ -195,11 +200,11 @@ export function rutasInventario(app, { db, eventos, dirFotos, notificar }) {
     if (b.existencia > 0) { if (!b.unidadId) throw invalido('Elija la unidad donde queda la existencia inicial.'); exigirUnidad(req, b.unidadId); }
     const r = await tx(db, async (c) => {
       const { rows: [x] } = await c.query(`insert into repuestos (nombre, categoria, unidad_medida, marca, proveedor_id, foto, ubicacion_bodega, minimo, valor_unitario,
-          compatibles_clases, compatibles_activos, existencia) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,0) returning *`,
+          compatibles_clases, compatibles_activos, existencia, demostracion) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,0,$12) returning *`,
       [b.nombre.trim(), t(b.categoria, 40), t(b.unidadMedida, 12) || 'und', t(b.marca, 80), b.proveedorId || null, fotoValida(b.foto), t(b.ubicacionBodega, 80), b.minimo || 0,
-        b.valorUnitario || 0, b.compatiblesClases || [], b.compatiblesActivos || []])
+        b.valorUnitario || 0, b.compatiblesClases || [], b.compatiblesActivos || [], !!u.demo])
         .catch((e) => { if (e.code === '23505') throw invalido(`Ya existe el repuesto «${b.nombre.trim()}».`); throw e; });
-      const { rows: [y] } = await c.query(`update repuestos set codigo = $2 where id = $1 returning *`, [x.id, codigoConsecutivo('REP', x.id)]);
+      const { rows: [y] } = await c.query(`update repuestos set codigo = $2 where id = $1 returning *`, [x.id, codigoConsecutivo(u.demo ? 'PRU-REP' : 'REP', x.id)]);
       if (b.existencia > 0) {
         await registrarMovimiento(c, { repuestoId: y.id, unidadId: b.unidadId, tipo: 'inicial', cantidad: b.existencia, costoUnitario: b.valorUnitario || 0,
           motivo: 'existencia inicial', usuarioId: u.id, nombre: nombreActor(u) });
@@ -215,6 +220,7 @@ export function rutasInventario(app, { db, eventos, dirFotos, notificar }) {
     if (!P.repuestos(req.usuario)) throw prohibido();
     const b = req.body;
     const has = (k) => Object.hasOwn(b, k);
+    await exigirMismoMundo(req.usuario, Number(req.params.id) || 0);
     const { rows: [r0] } = await db.query('select * from repuestos where id = $1', [Number(req.params.id) || 0]);
     if (!r0) throw noEncontrado('El repuesto no existe.');
     const { rows: [r] } = await db.query(`update repuestos set nombre = $2, categoria = $3, unidad_medida = $4, marca = $5, proveedor_id = $6, foto = $7, ubicacion_bodega = $8,
@@ -242,6 +248,8 @@ export function rutasInventario(app, { db, eventos, dirFotos, notificar }) {
     const b = req.body;
     const id = Number(req.params.id) || 0;
     exigirUnidad(req, b.unidadId);
+    if (b.destinoId) exigirUnidad(req, b.destinoId);
+    await exigirMismoMundo(u, id);
     const nombre = nombreActor(u);
     const r = await tx(db, async (c) => {
       if (b.tipo === 'entrada') {
@@ -275,6 +283,7 @@ export function rutasInventario(app, { db, eventos, dirFotos, notificar }) {
     if (!P.verRepuestos(u) && !P.repuestos(u)) throw prohibido();
     const unidad = entero(req.query.unidad);
     if (unidad) exigirUnidad(req, unidad);
+    await exigirMismoMundo(u, Number(req.params.id) || 0);
     const { rows: [r] } = await db.query('select * from repuestos where id = $1', [Number(req.params.id) || 0]);
     if (!r) throw noEncontrado('El repuesto no existe.');
     const { rows } = await db.query(`select m.*, coalesce(m.nombre_actor, us.nombre) as actor, un.sigla, ou.sigla as otra, rp.codigo as reporte, t.codigo as tarea, e.codigo as activo, pv.nombre as proveedor
@@ -316,6 +325,7 @@ export function rutasInventario(app, { db, eventos, dirFotos, notificar }) {
       if (!rp) throw noEncontrado('El pendiente no existe.');
       exigirUnidad(req, rp.unidad_id);
       if (['terminado', 'verificado', 'anulado'].includes(rp.estado)) throw invalido('Ese pendiente ya está cerrado.');
+      await exigirMismoMundo(u, b.repuestoId);
       const { rows: [x] } = await c.query(`select r.nombre, r.unidad_medida, coalesce((select cantidad from repuesto_existencias where repuesto_id = r.id and unidad_id = $2), 0) as hay,
           coalesce((select sum(cantidad) from repuesto_reservas where repuesto_id = r.id and unidad_id = $2 and liberada is null), 0) as reservada
         from repuestos r where r.id = $1 for update`, [b.repuestoId, rp.unidad_id]);
@@ -347,7 +357,7 @@ export function rutasInventario(app, { db, eventos, dirFotos, notificar }) {
     const { rows } = await db.query(`select r.id, r.codigo, r.nombre, r.categoria, r.unidad_medida, r.minimo, r.valor_unitario, r.marca, pv.nombre as proveedor,
         un.id as unidad_id, un.nombre as unidad, un.sigla, coalesce(e.cantidad, 0) as cantidad
       from repuestos r cross join unidades un left join repuesto_existencias e on e.repuesto_id = r.id and e.unidad_id = un.id left join proveedores pv on pv.id = r.proveedor_id
-      where r.activo and un.activa and r.minimo > 0 and coalesce(e.cantidad, 0) <= r.minimo and ($1::int is null or un.id = $1) and ($2::int[] is null or un.id = any($2))
+      where r.activo and un.activa and r.demostracion = un.demostracion and r.minimo > 0 and coalesce(e.cantidad, 0) <= r.minimo and ($1::int is null or un.id = $1) and ($2::int[] is null or un.id = any($2))
         and (e.repuesto_id is not null or exists (select 1 from repuesto_movimientos m where m.repuesto_id = r.id and m.unidad_id = un.id))
       order by un.nombre, r.categoria nulls last, r.nombre`, [unidad, unidadesDe(u)]);
     return rows.map((r) => {
@@ -487,8 +497,11 @@ export function rutasInventario(app, { db, eventos, dirFotos, notificar }) {
   const fecha = (v, campo) => { if (v == null || v === '') return null; if (!esFechaValida(v)) throw invalido(`Revise la ${campo}.`); return v; };
 
   async function crearHerramienta(c, b, u) {
-    const { rows: [n] } = await c.query(`select coalesce(max(nullif(substring(codigo from '^HER-0*([0-9]+)$'), '')::int), 0) + 1 as n from herramientas`);
-    const codigo = codigoConsecutivo('HER', n.n);
+    // Las herramientas de la presentación llevan su propia numeración (PRU-HER-0001) y no gastan números reales
+    const { rows: [d] } = await c.query('select demostracion from unidades where id = $1', [b.unidadId]);
+    const prefijo = d?.demostracion ? 'PRU-HER' : 'HER';
+    const { rows: [n] } = await c.query(`select coalesce(max(nullif(substring(codigo from $1), '')::int), 0) + 1 as n from herramientas`, [`^${prefijo}-0*([0-9]+)$`]);
+    const codigo = codigoConsecutivo(prefijo, n.n);
     const { rows: [h] } = await c.query(`insert into herramientas (codigo, nombre, tipo, marca, modelo, serie, unidad_id, bodega, fecha_compra, valor, foto, notas, ultima_calibracion, proxima_calibracion)
       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) returning *`,
     [codigo, b.nombre.trim(), b.tipo || 'manual', t(b.marca, 60), t(b.modelo, 60), t(b.serie, 60), b.unidadId, t(b.bodega, 80), fecha(b.fechaCompra, 'fecha de compra'),

@@ -541,7 +541,6 @@ create table if not exists repuestos (
   aviso_minimo_en timestamptz,
   creado timestamptz not null default now()
 );
-create unique index if not exists repuestos_nombre on repuestos(lower(nombre));
 create table if not exists repuesto_movimientos (
   id serial primary key,
   repuesto_id int not null references repuestos(id),
@@ -732,6 +731,14 @@ create table if not exists documentos_generados (
 update reportes set responsable_id = null, estado = case when estado = 'asignado' then 'reportado' else estado end
   where responsable_id in (select id from usuarios where rol = 'superadmin') and estado not in ('verificado', 'anulado');
 update preventivos set responsable_id = null where responsable_id in (select id from usuarios where rol = 'superadmin');
+-- Presentación: una unidad y un usuario de prueba aislados (solo se ven entre sí); los repuestos de la prueba, aparte
+alter table unidades add column if not exists demostracion boolean not null default false;
+alter table usuarios add column if not exists demostracion boolean not null default false;
+alter table repuestos add column if not exists demostracion boolean not null default false;
+alter table clases_activo add column if not exists demostracion boolean not null default false;
+-- El nombre del repuesto es único dentro de cada mundo (real o presentación): la prueba puede tener «Cable 12 AWG» aunque exista el real
+drop index if exists repuestos_nombre;
+create unique index if not exists repuestos_nombre_mundo on repuestos(lower(nombre), demostracion);
 update planes set responsable_id = null where responsable_id in (select id from usuarios where rol = 'superadmin');
 `;
 

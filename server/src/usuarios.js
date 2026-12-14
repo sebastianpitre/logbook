@@ -56,7 +56,7 @@ export function rutasUsuarios(app, { db, eventos, cerrarSesiones }) {
   });
   app.get('/api/roles', async (req) => {
     exigirSuper(req);
-    const { rows } = await db.query(`select r.*, (select count(*)::int from usuarios u where u.rol = r.codigo and u.activo) as n from roles r order by r.orden, r.nombre`);
+    const { rows } = await db.query(`select r.*, (select count(*)::int from usuarios u where u.rol = r.codigo and u.activo and not u.demostracion) as n from roles r order by r.orden, r.nombre`);
     return rows.map((r) => mapRol(r, r.n));
   });
   const esquemaRol = { type: 'object', additionalProperties: false, properties: {
@@ -120,7 +120,7 @@ export function rutasUsuarios(app, { db, eventos, cerrarSesiones }) {
               r.todas_unidades as rol_todas, (select count(*)::int from sesiones s where s.usuario_id = u.id and s.expira > now()) as sesiones,
               coalesce(array_agg(x.unidad_id order by x.unidad_id) filter (where x.unidad_id is not null), '{}') as unidades
          from usuarios u left join roles r on r.codigo = u.rol left join usuario_unidades x on x.usuario_id = u.id
-        where u.rol <> '${SUPERADMIN}' and ${where} group by u.id, r.codigo order by u.activo desc, u.nombre`, valores);
+        where u.rol <> '${SUPERADMIN}' and not u.demostracion and ${where} group by u.id, r.codigo order by u.activo desc, u.nombre`, valores);
     return rows.map((r) => {
       const mas = r.permisos_mas || [], menos = r.permisos_menos || [];
       const suspendido = r.suspendido && (!r.suspendido_hasta || new Date(r.suspendido_hasta) > new Date());
@@ -162,7 +162,7 @@ export function rutasUsuarios(app, { db, eventos, cerrarSesiones }) {
   /** Tope de usuarios por rol y por unidad (9.1.5), para que las cuentas de gestión no se compartan. */
   async function revisarTope(c, rol, unidades, excepto = 0) {
     if (rol.tope) {
-      const { rows: [x] } = await c.query('select count(*)::int as n from usuarios where rol = $1 and activo and id <> $2', [rol.codigo, excepto]);
+      const { rows: [x] } = await c.query('select count(*)::int as n from usuarios where rol = $1 and activo and not demostracion and id <> $2', [rol.codigo, excepto]);
       if (x.n >= rol.tope) throw invalido(`${rol.nombre} admite ${rol.tope === 1 ? 'un solo usuario' : `máximo ${rol.tope} usuarios`} activo${rol.tope === 1 ? '' : 's'}.`);
     }
     if (rol.tope_por_unidad) {
@@ -272,7 +272,7 @@ export function rutasUsuarios(app, { db, eventos, cerrarSesiones }) {
     exigirSuper(req);
     const { rows } = await db.query(`select a.id, a.accion, a.creado, a.dispositivo, a.ip, a.detalle, u.id as usuario_id, u.nombre, u.usuario
       from auditoria a join usuarios u on u.id = a.usuario_id
-      where a.accion in ('ingreso_dispositivo_nuevo', 'no_fui_yo') and a.creado > now() - interval '30 days' and u.rol <> 'superadmin'
+      where a.accion in ('ingreso_dispositivo_nuevo', 'no_fui_yo') and a.creado > now() - interval '30 days' and u.rol <> 'superadmin' and not u.demostracion
       order by a.id desc limit 50`);
     return rows.map((r) => ({ id: r.id, creado: r.creado, usuarioId: r.usuario_id, nombre: r.nombre, usuario: r.usuario,
       dispositivo: r.detalle?.dispositivo || r.dispositivo, ciudad: r.detalle?.ciudad || null, tipo: r.detalle?.tipo || null, ip: r.ip,

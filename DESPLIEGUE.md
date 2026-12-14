@@ -110,6 +110,7 @@ Los PDF y la página ya traen la letra Inter. Los Excel la piden por nombre: si 
 | `sudo ./logbook.sh clave 1065000111` | Nueva clave aleatoria para un usuario (deberá cambiarla al entrar) |
 | `sudo ./logbook.sh consola` | Consola de PostgreSQL |
 | `sudo ./logbook.sh puertos` | Igual que `sudo puertos` (mapa y control de puertos del servidor) |
+| `sudo ./logbook.sh presentacion` | Crea o deja como nueva la unidad de prueba «Motel Presentación» (PRU) con 20 habitaciones dotadas e historia de mantenimientos, y el usuario `presentacion` (imprime la clave; `--clave=MiClave2026` para elegirla). Todo queda aislado de la operación real. `--borrar` la quita |
 | `sudo ./logbook.sh limpiar-prueba` | Saca un respaldo y borra los pendientes de prueba ALD-0001 a ALD-0004 (o los códigos que se le den), con fotos e historial, y reinicia la numeración. `--activo=ALD-AA-0001` borra además ese activo de ejemplo |
 | `sudo ./logbook.sh superadmin` | Crea o recupera la cuenta oculta del Superadministrador: clave nueva y verificación en dos pasos desde cero |
 | `sudo ./logbook.sh apk` | Compila la app de Android firmada y la publica en `/descargas/logbook.apk` (ver abajo) |

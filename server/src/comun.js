@@ -43,7 +43,8 @@ export async function leerAjustes(db) {
 }
 
 /** El usuario (alias `a`) ve todas las unidades: por su rol o por su ficha. */
-export const TODAS_SQL = (a = 'u') => `(${a}.todas_unidades or exists (select 1 from roles rr where rr.codigo = ${a}.rol and rr.todas_unidades))`;
+// Un usuario de presentación nunca «ve todas»: solo sus unidades de prueba
+export const TODAS_SQL = (a = 'u') => `(not ${a}.demostracion and (${a}.todas_unidades or exists (select 1 from roles rr where rr.codigo = ${a}.rol and rr.todas_unidades)))`;
 /**
  * El usuario (alias `a`) tiene el permiso, con su rol sin bloquear y sin estar suspendido.
  * `permiso` sale siempre del catálogo del código (nunca de la petición).
@@ -54,7 +55,9 @@ export const PERMISO_SQL = (permiso, a = 'u') => {
     and exists (select 1 from roles rr where rr.codigo = ${a}.rol and not rr.bloqueado and ('${permiso}' = any(rr.permisos) or '${permiso}' = any(${a}.permisos_mas))))`;
 };
 /** Acceso del usuario (alias `a`) a la unidad del parámetro `$n`. */
-export const UNIDAD_SQL = (n, a = 'u') => `(${TODAS_SQL(a)} or exists (select 1 from usuario_unidades x where x.usuario_id = ${a}.id and x.unidad_id = $${n}))`;
+// «Todas las unidades» no incluye las de presentación: a esas solo llega quien está asignado a ellas
+export const UNIDAD_SQL = (n, a = 'u') => `((${TODAS_SQL(a)} and not exists (select 1 from unidades ud where ud.id = $${n} and ud.demostracion))
+  or exists (select 1 from usuario_unidades x where x.usuario_id = ${a}.id and x.unidad_id = $${n}))`;
 
 /** Usuarios activos con alguno de los roles y acceso a la unidad (nunca el Superadministrador). */
 export async function usuariosDeUnidad(db, unidadId, roles) {

@@ -85,7 +85,7 @@ export function Cuenta() {
     <div className="rejilla-informe">
       <section className="panel panel-cuerpo pila">
         <div><h2>{usuario.nombre}</h2><p className="tenue">{nombreRol} · usuario {usuario.usuario}{usuario.cedula ? ` · cédula ${usuario.cedula}` : ''}{usuario.compartido ? ' · cuenta compartida' : ''}</p>
-          <p className="peq suave" style={{ marginTop: 4 }}>{usuario.todas ? 'Todas las unidades' : usuario.unidadesDetalle?.map((u) => u.nombre).join(', ')}</p></div>
+          <p className="peq suave" style={{ marginTop: 4 }}>{usuario.todas || usuario.todasUnidades ? 'Todas las unidades' : usuario.unidadesDetalle?.map((u) => u.nombre).join(', ')}</p></div>
         <div className="fila envolver">
           <span className="negrita peq">Tema</span>
           <div className="segmentado">

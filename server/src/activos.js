@@ -199,9 +199,12 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
   // ---------- Clases de activo
   const mapClase = (r) => ({ id: r.id, nombre: r.nombre, sigla: r.sigla, grupo: r.grupo, campos: r.campos || [], obligatorios: r.obligatorios || [],
     vidaUtilAnos: r.vida_util_anos == null ? null : Number(r.vida_util_anos), activa: r.activa, orden: r.orden, activos: r.activos ?? undefined });
-  app.get('/api/clases-activo', async () => {
-    const { rows } = await db.query(`select ca.*, (select count(*) from equipos e where e.clase_id = ca.id and e.estado <> 'dado_de_baja')::int as activos
-      from clases_activo ca order by ca.activa desc, ca.orden, ca.nombre`);
+  app.get('/api/clases-activo', async (req) => {
+    // Las clases y los activos de la presentación no se cuentan ni se ven fuera de ella
+    const demo = !!req.usuario?.demo;
+    const { rows } = await db.query(`select ca.*, (select count(*) from equipos e where e.clase_id = ca.id and e.estado <> 'dado_de_baja'
+        and (e.unidad_id in (select id from unidades where demostracion)) = $1)::int as activos
+      from clases_activo ca where ($1 or not ca.demostracion) order by ca.activa desc, ca.orden, ca.nombre`, [demo]);
     return rows.map(mapClase);
   });
   const esquemaClase = { type: 'object', additionalProperties: false, properties: {
@@ -312,9 +315,10 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
     vidaUtilAnos: { type: ['number', 'null'], minimum: 0, maximum: 100 }, notas: { type: ['string', 'null'], maxLength: 1000 } } };
   const fecha = (v, nombre) => { if (v == null || v === '') return null; if (!esFechaValida(v)) throw invalido(`${nombre}: fecha inválida.`); return v; };
 
-  async function revisarSerie(c, serie, excepto = 0) {
+  async function revisarSerie(c, serie, excepto = 0, unidadSerie = null) {
     if (!serie) return;
-    const { rows: [d] } = await c.query(`select codigo from equipos where lower(serie) = lower($1) and id <> $2 limit 1`, [serie, excepto]);
+    const { rows: [d] } = await c.query(`select e.codigo from equipos e join unidades un on un.id = e.unidad_id where lower(e.serie) = lower($1) and e.id <> $2
+      and un.demostracion = coalesce((select demostracion from unidades where id = $3), false) limit 1`, [serie, excepto, unidadSerie ?? null]);
     if (d) throw invalido(`Ya existe un activo con la serie ${serie} (${d.codigo}).`);
   }
   async function revisarUbicacion(c, ubicacionId, unidadId) {
@@ -337,7 +341,7 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
     const nuevo = await tx(db, async (c) => {
       await revisarUbicacion(c, b.ubicacionId, b.unidadId);
       const serie = txt(b.serie, 60);
-      await revisarSerie(c, serie);
+      await revisarSerie(c, serie, 0, b.unidadId);
       const codigo = await nuevoCodigo(c, b.unidadId, clase.sigla);
       const { rows: [e] } = await c.query(`insert into equipos (unidad_id, ubicacion_id, clase_id, tipo, codigo, nombre, marca, modelo, serie, capacidad, voltaje, refrigerante,
           dimensiones, material, datos, proveedor_id, fecha_compra, factura, valor, garantia_hasta, vida_util_anos, notas, accesorios)
@@ -369,7 +373,7 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
       const unidadId = b.unidadId ?? r.unidad_id;
       const ubicacionId = has('ubicacionId') ? b.ubicacionId : r.ubicacion_id;
       const ub = await revisarUbicacion(c, ubicacionId, unidadId);
-      if (has('serie')) await revisarSerie(c, txt(b.serie, 60), r.id);
+      if (has('serie')) await revisarSerie(c, txt(b.serie, 60), r.id, unidadId);
       const v = (k, col, fn = txt) => (has(k) ? fn(b[k]) : r[col]);
       await c.query(`update equipos set unidad_id = $2, ubicacion_id = $3, clase_id = $4, tipo = $5, nombre = $6, marca = $7, modelo = $8, serie = $9, capacidad = $10,
           voltaje = $11, refrigerante = $12, dimensiones = $13, material = $14, datos = $15, proveedor_id = $16, fecha_compra = $17, factura = $18, valor = $19,
@@ -539,10 +543,10 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
     if (!t.encontrada) throw invalido(t.error);
     const [unidades, clases, ubicaciones, proveedores, series] = await Promise.all([
       db.query('select id, sigla, nombre from unidades where activa and ($1::boolean or id = any($2))', [u.todas, u.unidades]),
-      db.query('select id, nombre, sigla, campos, vida_util_anos from clases_activo where activa'),
+      db.query('select id, nombre, sigla, campos, vida_util_anos from clases_activo where activa and ($1 or not demostracion)', [!!u.demo]),
       db.query('select id, unidad_id, nombre, clase from ubicaciones where activa'),
       db.query('select id, nombre from proveedores where activo'),
-      db.query(`select lower(serie) as s from equipos where serie is not null and serie <> ''`),
+      db.query(`select lower(e.serie) as s from equipos e join unidades un on un.id = e.unidad_id where e.serie is not null and e.serie <> '' and un.demostracion = $1`, [!!u.demo]),
     ]);
     const v = validarActivos(t.datos, {
       unidades: unidades.rows, clases: clases.rows, ubicaciones: ubicaciones.rows.map((x) => ({ id: x.id, unidadId: x.unidad_id, nombre: x.nombre, clase: x.clase })),
