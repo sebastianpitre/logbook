@@ -200,6 +200,14 @@ describe('carga masiva y etiquetas', () => {
     // Se sube una foto al activo recién creado, como hace la web después de importar
     expect((await subirDoc(Ge, ok.creados[0].id, JPEG, 'foto', 'a.jpg')).statusCode).toBe(200);
   });
+  it('borrar habitaciones: solo las que nunca se usaron', async () => {
+    const r = (await c.pedir(Ge, 'GET', '/api/ubicaciones')).json();
+    const conHistoria = r.find((x) => x.nombre === '990');
+    expect((await c.pedir(Ge, 'DELETE', `/api/ubicaciones/${conHistoria.id}`)).json().error).toMatch(/no se puede borrar/);
+    const nueva = (await c.pedir(Ge, 'POST', '/api/ubicaciones', { unidadId: conHistoria.unidadId, clase: 'habitacion', nombre: '991' })).json();
+    expect((await c.pedir(Ge, 'DELETE', `/api/ubicaciones/${nueva.id}`)).statusCode).toBe(200);
+    expect((await c.pedir(Ge, 'GET', '/api/ubicaciones')).json().some((x) => x.id === nueva.id)).toBe(false);
+  });
   it('hoja de etiquetas en PDF', async () => {
     expect((await c.pedir(O, 'GET', `/api/activos/etiquetas.pdf?unidad=${ald.id}`)).statusCode).toBe(403);
     const r = await c.pedir(A, 'GET', `/api/activos/etiquetas.pdf?unidad=${ald.id}&ancho=5&alto=3`);

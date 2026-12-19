@@ -145,6 +145,24 @@ export function rutasCatalogo(app, { db, eventos, alfil = null }) {
     return mapUbicacion(rows[0]);
   });
 
+  // Borrar solo se puede si la habitación o el área nunca se usó (sin activos, pendientes ni historial).
+  // Si ya tiene historia, la base de datos lo impide y se ofrece desactivarla.
+  app.delete('/api/ubicaciones/:id', async (req) => {
+    if (!P.ubicaciones(req.usuario)) throw prohibido();
+    const { rows: [ub] } = await db.query('select * from ubicaciones where id = $1', [req.params.id]);
+    if (!ub) throw noEncontrado();
+    exigirUnidad(req, ub.unidad_id);
+    try {
+      await db.query('delete from ubicaciones where id = $1', [ub.id]);
+    } catch (e) {
+      if (e.code === '23503') throw invalido(`«${ub.nombre}» no se puede borrar porque tiene activos, pendientes o historial. Mueva sus activos a otra ubicación o desactívela.`);
+      throw e;
+    }
+    await auditar(db, req, 'ubicacion_borrada', { id: ub.id, nombre: ub.nombre, unidadId: ub.unidad_id });
+    avisarCambio();
+    return { ok: true };
+  });
+
   // ---------- Categorías
   const esquemaCategoria = { type: 'object', additionalProperties: false, properties: {
     nombre: { type: 'string', minLength: 2, maxLength: 50 }, icono: { enum: ICONOS_CATEGORIA }, activa: { type: 'boolean' }, orden: { type: 'integer' } } };

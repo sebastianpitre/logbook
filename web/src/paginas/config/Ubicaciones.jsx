@@ -1,10 +1,10 @@
-// Habitaciones y áreas por unidad. Se pueden agregar varias de una vez (101-120). Nada se borra: se desactiva.
+// Habitaciones y áreas por unidad. Se pueden agregar varias de una vez (101-120). Se puede borrar una que nunca se usó; si ya tiene historia, se desactiva.
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../../api.js';
 import { useApp } from '../../estado.jsx';
 import Icon from '../../ui/Icon.jsx';
-import { Modal, useAvisos } from '../../ui/componentes.jsx';
+import { Modal, useAvisos, useConfirmar } from '../../ui/componentes.jsx';
 
 /** «101-110, 201, 203» → ['101', …, '110', '201', '203'] */
 export function expandirNombres(texto) {
@@ -24,6 +24,7 @@ export default function Ubicaciones() {
   const [lista, setLista] = useState([]);
   const [agregar, setAgregar] = useState(null);
   const [editar, setEditar] = useState(null);
+  const [confirmar, nodoConfirmar] = useConfirmar();
   const cargar = () => unidadId && api.get(`/api/ubicaciones?unidad=${unidadId}`).then(setLista).catch((e) => avisar(e.message, 'error'));
   useEffect(() => { cargar(); }, [unidadId]); // eslint-disable-line react-hooks/exhaustive-deps
   const habitaciones = useMemo(() => lista.filter((u) => u.clase === 'habitacion'), [lista]);
@@ -41,6 +42,10 @@ export default function Ubicaciones() {
   const guardar = async (u) => {
     try { await api.put(`/api/ubicaciones/${u.id}`, { nombre: u.nombre, tipo: u.tipo || null, activa: u.activa }); setEditar(null); cargar(); cargarCatalogo(); avisar('Guardado.'); }
     catch (e) { avisar(e.message, 'error'); }
+  };
+  const borrar = async (u) => {
+    if (!(await confirmar(`Borrar ${u.clase === 'habitacion' ? 'la habitación' : 'el área'} «${u.nombre}»`, 'Solo se puede borrar si nunca tuvo activos, pendientes ni historial. Esto no se puede deshacer.', 'Borrar'))) return;
+    try { await api.del(`/api/ubicaciones/${u.id}`); setEditar(null); cargar(); cargarCatalogo(); avisar('Borrada.'); } catch (e) { avisar(e.message, 'error'); }
   };
 
   if (!catalogo.unidades.length) return <div className="banda info"><Icon n="info" />Primero cree una unidad en «Unidades».</div>;
@@ -65,6 +70,7 @@ export default function Ubicaciones() {
   );
   return (
     <>
+      {nodoConfirmar}
       <div className="fila envolver">
         <div className="chips">{catalogo.unidades.filter((u) => u.activa).map((u) => <button key={u.id} className="chip" aria-pressed={u.id === unidadId} onClick={() => setUnidadId(u.id)}>{u.nombre}</button>)}</div>
         {puede('qr') && <Link to={`/qr?unidad=${unidadId}`} className="btn btn-chico" style={{ marginLeft: 'auto' }}><Icon n="qr" t={16} />Códigos QR</Link>}
@@ -89,7 +95,7 @@ export default function Ubicaciones() {
       )}
       {editar && (
         <Modal titulo={`Editar ${editar.clase === 'habitacion' ? 'habitación' : 'área'}`} onCerrar={() => setEditar(null)}
-          pie={<><button className="btn" onClick={() => setEditar(null)}>Cancelar</button><button className="btn btn-primario" disabled={!editar.nombre.trim()} onClick={() => guardar(editar)}>Guardar</button></>}>
+          pie={<><button className="btn btn-peligro" style={{ marginRight: 'auto' }} onClick={() => borrar(editar)}>Borrar</button><button className="btn" onClick={() => setEditar(null)}>Cancelar</button><button className="btn btn-primario" disabled={!editar.nombre.trim()} onClick={() => guardar(editar)}>Guardar</button></>}>
           <label className="campo"><span>Nombre</span><input className="entrada" value={editar.nombre} onChange={(e) => setEditar({ ...editar, nombre: e.target.value })} maxLength={60} /></label>
           {editar.clase === 'habitacion' && (
             <label className="campo"><span>Tipo</span><input className="entrada" list="tipos-hab2" value={editar.tipo || ''} onChange={(e) => setEditar({ ...editar, tipo: e.target.value })} maxLength={40} />
