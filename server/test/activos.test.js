@@ -174,6 +174,32 @@ describe('carga masiva y etiquetas', () => {
     const otra = (await c.pedir(Ge, 'POST', '/api/activos/importar', { filas: ok })).json();
     expect(otra.resumen).toMatchObject({ nuevos: 0, omitidos: 2 });
   });
+  it('importación con fotos: estado, nombres de fotos y crear habitaciones, áreas y clases que falten', async () => {
+    const f = [
+      ['Unidad', 'Clase', 'Ubicación', 'Nombre', 'Serie', 'Estado', 'Fotos', 'Fotos de placa'],
+      ['ALD', 'Aire acondicionado', '990', 'Aire hab. 990', 'FOTO-1', 'En reparación', 'a.jpg; carpeta/b.JPG', 'placa-a.jpg'],
+      ['ALD', 'Teléfono fijo', 'Oficina de prueba', '', '', 'Operativo', '', ''],
+      ['ALD', 'Teléfono fijo', 'Oficina de prueba', '', '', 'Roto del todo', '', ''],
+    ];
+    const sin = (await c.pedir(Ge, 'POST', '/api/activos/importar', { filas: f })).json();
+    expect(sin.errores.map((e) => e.fila)).toEqual([2, 3, 4]); // sin pedirlo: ubicación y clase no existen
+    const sinPermiso = (await c.pedir(Ge, 'POST', '/api/activos/importar', { filas: f, crearFaltantes: true })).json();
+    expect(sinPermiso.errores.map((e) => e.fila)).toEqual([2, 3, 4]); // pedirlo sin el permiso delegado tampoco crea nada
+    await app.db.query(`update usuarios set permisos_mas = array['catalogo.ubicaciones', 'catalogo.clasesActivo'] where usuario = 'gerente.a'`);
+    const r = (await c.pedir(Ge, 'POST', '/api/activos/importar', { filas: f, crearFaltantes: true })).json();
+    expect(r.errores).toEqual([{ fila: 4, mensaje: expect.stringContaining('Estado') }]);
+    expect(r.registros[0]).toMatchObject({ estado: 'en_reparacion', fotos: ['a.jpg', 'b.JPG'], placas: ['placa-a.jpg'], ubicacionNueva: { nombre: '990', clase: 'habitacion' } });
+    expect(r.registros[1]).toMatchObject({ claseNueva: 'Teléfono fijo', ubicacionNueva: { nombre: 'Oficina de prueba', clase: 'area' } });
+    const ok = (await c.pedir(Ge, 'POST', '/api/activos/importar', { filas: f.slice(0, 3), crearFaltantes: true, confirmar: true })).json();
+    expect(ok.creados).toHaveLength(2);
+    expect(ok.creados[0]).toMatchObject({ fila: 2, fotos: ['a.jpg', 'b.JPG'], placas: ['placa-a.jpg'] });
+    expect(ok.creados[1].codigo).toMatch(/^ALD-TF-\d{4}$/);
+    const aire = (await c.pedir(Ge, 'GET', `/api/activos/${ok.creados[0].id}`)).json();
+    expect(aire.estado).toBe('en_reparacion');
+    expect(aire.ubicacion).toBe('990');
+    // Se sube una foto al activo recién creado, como hace la web después de importar
+    expect((await subirDoc(Ge, ok.creados[0].id, JPEG, 'foto', 'a.jpg')).statusCode).toBe(200);
+  });
   it('hoja de etiquetas en PDF', async () => {
     expect((await c.pedir(O, 'GET', `/api/activos/etiquetas.pdf?unidad=${ald.id}`)).statusCode).toBe(403);
     const r = await c.pedir(A, 'GET', `/api/activos/etiquetas.pdf?unidad=${ald.id}&ancho=5&alto=3`);

@@ -226,7 +226,23 @@ export const COLUMNAS_ACTIVOS = {
   factura: ['factura', 'numero de factura', 'no de factura'], proveedor: ['proveedor'],
   garantiaHasta: ['garantia', 'garantia hasta', 'fin de la garantia', 'fin garantia'], vidaUtilAnos: ['vida util', 'vida util (anos)', 'vida util anos'],
   notas: ['notas', 'observaciones'],
+  estado: ['estado', 'estado del activo'],
+  fotos: ['fotos', 'foto', 'archivos de fotos'],
+  placas: ['fotos de placa', 'foto de placa', 'placa', 'placas'],
 };
+
+const ESTADO_TEXTO = { operativo: 'operativo', bueno: 'operativo', 'en reparacion': 'en_reparacion', reparacion: 'en_reparacion', danado: 'en_reparacion', 'no sirve': 'en_reparacion',
+  'fuera de servicio': 'fuera_de_servicio' };
+/** Lista de nombres de archivo de una celda («a.jpg; b.jpg»): solo el nombre, sin carpetas, máximo 12. */
+export const listaFotos = (v) => [...new Set(String(v ?? '').split(/[;,\n]+/).map((x) => x.trim().split(/[\\/]/).pop()).filter(Boolean))].slice(0, 12);
+/** Sigla nueva (2 a 4 letras) para una clase creada desde la importación, sin chocar con las que ya existen. */
+export function siglaNueva(nombre, usadas) {
+  const letras = normalizar(nombre).toUpperCase().replace(/[^A-Z0-9 ]/g, '').split(' ').filter(Boolean);
+  const base = letras.length > 1 ? letras.map((w) => w[0]).join('').slice(0, 3) : (letras[0] || 'CL').slice(0, 3);
+  const cands = [base.padEnd(2, 'X'), (letras.join('') + 'XXXX').slice(0, 3), (letras.join('') + 'XXXX').slice(0, 4)];
+  for (let i = 1; i < 100; i++) cands.push(`${base.slice(0, 2).padEnd(2, 'X')}${i}`);
+  return cands.find((c) => siglaClaseValida(c) && !usadas.has(c));
+}
 
 /** Lee la hoja «Activos»: busca los títulos en las primeras filas. */
 export function leerTablaActivos(filas) {
@@ -270,14 +286,28 @@ export function validarActivos(filas, ctx) {
     const e = (mensaje) => errores.push({ fila: x.fila, mensaje });
     const u = buscarUnidad(x.unidad);
     if (!u) { e(`Unidad «${x.unidad}» no existe. Use la sigla (ej. ALD).`); continue; }
-    const clase = buscarClase(x.clase);
-    if (!clase) { e(`Clase «${x.clase}» no existe. Revise la lista de clases.`); continue; }
-    let ubicacionId = null;
+    let clase = buscarClase(x.clase), claseNueva = null;
+    if (!clase) {
+      if (!ctx.crearClases || vacio(x.clase)) { e(`Clase «${x.clase}» no existe. Revise la lista de clases.`); continue; }
+      claseNueva = String(x.clase).trim().slice(0, 60);
+      clase = { id: null, nombre: claseNueva };
+      avisos.push({ fila: x.fila, mensaje: `La clase «${claseNueva}» no existe: se creará.` });
+    }
+    let ubicacionId = null, ubicacionNueva = null;
     if (!vacio(x.ubicacion)) {
-      const n = normalizar(x.ubicacion).replace(/^(habitacion|hab\.?|hab) /, '');
+      const n = normalizar(x.ubicacion).replace(/^(habitacion|hab\.?|hab) #?/, '');
       const ub = ctx.ubicaciones.find((y) => y.unidadId === u.id && normalizar(y.nombre) === n);
-      if (!ub) { e(`La ubicación «${x.ubicacion}» no existe en ${u.sigla}.`); continue; }
-      ubicacionId = ub.id;
+      if (ub) ubicacionId = ub.id;
+      else if (ctx.crearUbicaciones) {
+        const nombre = String(x.ubicacion).trim().replace(/^(habitaci[oó]n|hab\.?) *#? */i, '').slice(0, 60);
+        ubicacionNueva = { nombre, clase: /^\d+[a-z]?$/i.test(nombre) ? 'habitacion' : 'area' };
+        avisos.push({ fila: x.fila, mensaje: `${ubicacionNueva.clase === 'habitacion' ? 'La habitación' : 'El área'} «${nombre}» no existe en ${u.sigla}: se creará.` });
+      } else { e(`La ubicación «${x.ubicacion}» no existe en ${u.sigla}.`); continue; }
+    }
+    let estado = 'operativo';
+    if (!vacio(x.estado)) {
+      estado = ESTADO_TEXTO[normalizar(x.estado)] || ESTADOS_ACTIVO.find((k) => k === normalizar(x.estado).replace(/ /g, '_'));
+      if (!estado || estado === 'dado_de_baja') { e(`Estado «${x.estado}» no válido. Use: Operativo, En reparación o Fuera de servicio.`); continue; }
     }
     const serie = vacio(x.serie) ? null : String(x.serie).trim();
     if (serie) {
@@ -306,7 +336,8 @@ export function validarActivos(filas, ctx) {
     }
     const t = (k, max = 120) => (vacio(x[k]) ? null : String(x[k]).trim().slice(0, max));
     registros.push({
-      fila: x.fila, unidadId: u.id, unidad: u.sigla, claseId: clase.id, clase: clase.nombre, ubicacionId,
+      fila: x.fila, unidadId: u.id, unidad: u.sigla, claseId: clase.id, clase: clase.nombre, claseNueva, ubicacionId, ubicacionNueva, estado,
+      fotos: listaFotos(x.fotos), placas: listaFotos(x.placas),
       nombre: t('nombre') || `${clase.nombre}${x.ubicacion ? ` ${String(x.ubicacion).trim()}` : ''}`,
       marca: t('marca'), modelo: t('modelo'), serie, capacidad: t('capacidad', 60), voltaje: t('voltaje', 40), refrigerante: t('refrigerante', 40),
       dimensiones: t('dimensiones', 60), material: t('material', 60), fechaCompra: fechas.fechaCompra, garantiaHasta: fechas.garantiaHasta,

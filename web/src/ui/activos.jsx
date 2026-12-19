@@ -8,6 +8,7 @@ import { BotonDocumento } from './documentos.jsx';
 import { Modal, normalizar, pesos, useAvisos } from './componentes.jsx';
 import { comprimirFoto } from './fotos.js';
 import { crearXlsx, leerXlsx, descargar } from './xlsx.js';
+import { unzipSync } from 'fflate';
 import { CAMPOS_BASE, NOMBRE_ESTADO_ACTIVO, NOMBRE_DOCUMENTO, NOMBRE_GRUPO, GRUPOS_ACTIVO, TAMANOS_ETIQUETA, nombreObligatorio } from '@logica/activos.js';
 import { hoyBogota } from '@logica/fechas.js';
 import { plural } from '@logica/texto.js';
@@ -344,7 +345,22 @@ export function DialogoEtiquetas({ inicial = {}, onCerrar }) {
 }
 
 const COLS_PLANTILLA = ['Unidad', 'Clase', 'Ubicación', 'Nombre', 'Marca', 'Modelo', 'Serie', 'Capacidad', 'Voltaje', 'Refrigerante', 'Dimensiones', 'Material',
-  'Fecha de compra', 'Valor', 'Factura', 'Proveedor', 'Garantía hasta', 'Vida útil (años)', 'Notas'];
+  'Fecha de compra', 'Valor', 'Factura', 'Proveedor', 'Garantía hasta', 'Vida útil (años)', 'Notas', 'Estado', 'Fotos', 'Fotos de placa'];
+
+const ES_FOTO = /\.(jpe?g|png|heic|heif|webp)$/i;
+const base = (ruta) => ruta.split('/').pop();
+/** Abre un .zip con el Excel y las fotos: devuelve { libroArchivo, fotos: Map(nombre en minúsculas → Blob) }. */
+async function abrirPaquete(archivo) {
+  let z;
+  try { z = unzipSync(new Uint8Array(await archivo.arrayBuffer()), { filter: (f) => !f.name.startsWith('__MACOSX/') && !base(f.name).startsWith('.') }); }
+  catch { throw new Error('El archivo .zip está dañado o no se pudo abrir.'); }
+  const nombres = Object.keys(z);
+  const xlsx = nombres.find((n) => /\.xlsx$/i.test(n));
+  if (!xlsx) throw new Error('El .zip no trae el Excel (.xlsx) con la lista de activos.');
+  const fotos = new Map();
+  for (const n of nombres) if (ES_FOTO.test(n)) fotos.set(base(n).toLowerCase(), new Blob([z[n]], { type: /\.png$/i.test(n) ? 'image/png' : 'image/jpeg' }));
+  return { libroArchivo: new Blob([z[xlsx]]), fotos };
+}
 
 /** Carga masiva desde Excel: plantilla, vista previa con errores por fila y confirmación. */
 export function ImportarActivos({ onCerrar, onListo }) {
@@ -363,31 +379,71 @@ export function ImportarActivos({ onCerrar, onListo }) {
       { nombre: 'Ubicaciones', filas: [['Unidad', 'Ubicación'], ...catalogo.ubicaciones.filter((x) => x.activa).map((x) => [catalogo.unidades.find((y) => y.id === x.unidadId)?.sigla, x.nombre])] },
     ]), 'plantilla-activos-logbook.xlsx');
   };
+  const [fotos, setFotos] = useState(null);
+  const [crearFaltantes, setCrearFaltantes] = useState(true);
+  const [progreso, setProgreso] = useState(null);
+  const revisar = (f, crear = crearFaltantes) => api.post('/api/activos/importar', { filas: f, crearFaltantes: crear });
   const elegir = async (archivo) => {
     if (!archivo) return;
-    setOcupado(true); setVista(null);
+    setOcupado(true); setVista(null); setFotos(null);
     try {
-      const libro = await leerXlsx(archivo);
+      let libroArchivo = archivo, mapa = null;
+      if (/\.zip$/i.test(archivo.name)) ({ libroArchivo, fotos: mapa } = await abrirPaquete(archivo));
+      const libro = await leerXlsx(libroArchivo);
       const hoja = libro.find((h) => normalizar(h.nombre) === 'activos') || libro[0];
       if (!hoja) throw new Error('El archivo no tiene hojas.');
-      setFilas(hoja.filas);
-      setVista(await api.post('/api/activos/importar', { filas: hoja.filas }));
+      setFilas(hoja.filas); setFotos(mapa);
+      setVista(await revisar(hoja.filas));
     } catch (e) { avisar(e.message, 'error'); } finally { setOcupado(false); }
   };
+  const cambiarCrear = async (v) => {
+    setCrearFaltantes(v);
+    if (!filas) return;
+    setOcupado(true);
+    try { setVista(await revisar(filas, v)); } catch (e) { avisar(e.message, 'error'); } finally { setOcupado(false); }
+  };
+  // Fotos que el Excel nombra y no vienen en el .zip (o que se nombran sin enviar el .zip)
+  const fotosFaltantes = useMemo(() => {
+    if (!vista?.registros) return [];
+    const nombradas = vista.registros.flatMap((x) => [...(x.fotos || []), ...(x.placas || [])]);
+    return nombradas.filter((n) => !fotos?.has(n.toLowerCase()));
+  }, [vista, fotos]);
+  const totalFotos = useMemo(() => (vista?.registros || []).reduce((s, x) => s + (x.fotos?.length || 0) + (x.placas?.length || 0), 0) - fotosFaltantes.length, [vista, fotosFaltantes]);
   const confirmar = async () => {
     setOcupado(true);
-    try { const r = await api.post('/api/activos/importar', { filas, confirmar: true }); avisar(`Se importaron ${plural(r.creados.length, 'activo', 'activos')}.`); onListo(r); } catch (e) { avisar(e.message, 'error'); setOcupado(false); }
+    try {
+      const r = await api.post('/api/activos/importar', { filas, confirmar: true, crearFaltantes });
+      // Después de crear los activos se suben sus fotos, una por una (se reducen a 1600 px y se les quitan los datos EXIF)
+      let subidas = 0, fallidas = 0;
+      const tareas = fotos ? r.creados.flatMap((c) => [...(c.fotos || []).map((n) => [c, n, 'foto']), ...(c.placas || []).map((n) => [c, n, 'placa'])])
+        .filter(([, n]) => fotos.has(n.toLowerCase())) : [];
+      for (const [i, [c, n, tipo]] of tareas.entries()) {
+        setProgreso({ hechas: i, total: tareas.length });
+        try {
+          const blob = fotos.get(n.toLowerCase());
+          const { archivo } = await comprimirFoto(new File([blob], n, { type: blob.type }));
+          await api.documento(c.id, { archivo, tipo, nombre: tipo === 'placa' ? 'Placa' : 'Foto' });
+          subidas++;
+        } catch { fallidas++; }
+      }
+      setProgreso(null);
+      avisar(`Se importaron ${plural(r.creados.length, 'activo', 'activos')}${tareas.length ? ` con ${plural(subidas, 'foto', 'fotos')}` : ''}.${fallidas ? ` ${plural(fallidas, 'foto no se pudo subir', 'fotos no se pudieron subir')}.` : ''}`, fallidas ? 'error' : undefined);
+      onListo(r);
+    } catch (e) { avisar(e.message, 'error'); setOcupado(false); setProgreso(null); }
   };
   const total = useMemo(() => vista?.registros?.reduce((s, x) => s + (Number(x.valor) || 0), 0) || 0, [vista]);
   return (
-    <Modal ancho titulo="Importar activos desde Excel" descripcion="Una fila por activo. Las series no se repiten: las que ya existen se omiten." onCerrar={onCerrar}
-      pie={<><button className="btn" onClick={onCerrar}>Cerrar</button>{vista && <button className="btn btn-primario" disabled={ocupado || vista.errores.length > 0 || !vista.registros.length} onClick={confirmar}>
-        <Icon n="check" />Importar {plural(vista.registros.length, 'activo', 'activos')}</button>}</>}>
+    <Modal ancho titulo="Importar activos" descripcion="Excel con una fila por activo, o un .zip con el Excel y sus fotos. Las series no se repiten: las que ya existen se omiten." onCerrar={onCerrar} sinCerrar={!!progreso}
+      pie={<><button className="btn" disabled={!!progreso} onClick={onCerrar}>Cerrar</button>{vista && <button className="btn btn-primario" disabled={ocupado || vista.errores.length > 0 || !vista.registros.length} onClick={confirmar}>
+        <Icon n="check" />{progreso ? `Subiendo fotos ${progreso.hechas} de ${progreso.total}…` : `Importar ${plural(vista.registros.length, 'activo', 'activos')}`}</button>}</>}>
       <div className="fila envolver">
         <button className="btn" onClick={plantilla}><Icon n="descargar" />Descargar plantilla</button>
-        <label className="btn btn-primario"><Icon n="subir" />{ocupado ? 'Leyendo…' : 'Elegir archivo'}<input type="file" accept=".xlsx" hidden onChange={(e) => elegir(e.target.files?.[0])} /></label>
+        <label className="btn btn-primario"><Icon n="subir" />{ocupado ? 'Leyendo…' : 'Elegir archivo'}<input type="file" accept=".xlsx,.zip" hidden onChange={(e) => elegir(e.target.files?.[0])} /></label>
       </div>
-      <p className="tenue peq">Columnas mínimas: Unidad (sigla) y Clase. La ubicación es el número de la habitación o el nombre del área. Fechas en AAAA-MM-DD o DD/MM/AAAA.</p>
+      <p className="tenue peq">Columnas mínimas: Unidad (sigla) y Clase. La ubicación es el número de la habitación o el nombre del área. Fechas en AAAA-MM-DD o DD/MM/AAAA.
+        Estado: Operativo, En reparación o Fuera de servicio. Para cargar fotos, ponga el Excel y las fotos en un .zip y escriba en «Fotos» y «Fotos de placa» los nombres de los archivos separados por punto y coma.</p>
+      <label className="fila"><input type="checkbox" checked={crearFaltantes} disabled={ocupado} onChange={(e) => cambiarCrear(e.target.checked)} />Crear las habitaciones, áreas y clases que no existan</label>
+      {progreso && <div className="banda alerta" style={{ fontWeight: 400 }}>Subiendo fotos {progreso.hechas} de {progreso.total}. No cierre esta ventana.</div>}
       {vista && (
         <div className="pila">
           <div className="fila envolver">
@@ -395,15 +451,19 @@ export function ImportarActivos({ onCerrar, onListo }) {
             {vista.errores.length > 0 && <span className="pill estado-reabierto">{plural(vista.errores.length, 'fila con error', 'filas con error')}</span>}
             {vista.avisos.length > 0 && <span className="pill">{plural(vista.avisos.length, 'aviso', 'avisos')}</span>}
             {total > 0 && <span className="pill">Valor total {pesos(total)}</span>}
+            {totalFotos > 0 && <span className="pill">{plural(totalFotos, 'foto', 'fotos')}</span>}
+            {fotosFaltantes.length > 0 && <span className="pill estado-reabierto">{plural(fotosFaltantes.length, 'foto no encontrada', 'fotos no encontradas')}</span>}
           </div>
+          {fotosFaltantes.length > 0 && <div className="banda alerta" style={{ fontWeight: 400 }}>{fotos ? 'No vienen en el .zip' : 'Para subir fotos elija el .zip, no solo el Excel. Faltan'}: {fotosFaltantes.slice(0, 8).join(', ')}{fotosFaltantes.length > 8 ? '…' : ''}. Los activos se crean igual, sin esas fotos.</div>}
           {[...vista.errores.map((e) => ({ ...e, error: true })), ...vista.avisos].sort((a, b) => a.fila - b.fila).slice(0, 80).map((e, i) => (
             <div key={i} className={`banda ${e.error ? 'peligro' : 'alerta'}`} style={{ fontWeight: 400 }}><strong>Fila {e.fila}</strong>{e.mensaje}</div>
           ))}
           {vista.registros.length > 0 && (
             <div className="tabla-envoltura"><table className="tabla">
-              <thead><tr><th>Fila</th><th>Clase</th><th>Nombre</th><th>Ubicación</th><th>Serie</th><th>Marca</th></tr></thead>
-              <tbody>{vista.registros.slice(0, 60).map((x) => <tr key={x.fila}><td>{x.fila}</td><td>{x.clase}</td><td>{x.nombre}</td>
-                <td>{catalogo.ubicaciones.find((u) => u.id === x.ubicacionId)?.nombre || '—'}</td><td>{x.serie || '—'}</td><td>{x.marca || '—'}</td></tr>)}</tbody>
+              <thead><tr><th>Fila</th><th>Clase</th><th>Nombre</th><th>Ubicación</th><th>Serie</th><th>Marca</th><th>Estado</th><th>Fotos</th></tr></thead>
+              <tbody>{vista.registros.slice(0, 60).map((x) => <tr key={x.fila}><td>{x.fila}</td><td>{x.clase}{x.claseNueva ? ' (nueva)' : ''}</td><td>{x.nombre}</td>
+                <td>{catalogo.ubicaciones.find((u) => u.id === x.ubicacionId)?.nombre || (x.ubicacionNueva ? `${x.ubicacionNueva.nombre} (nueva)` : '—')}</td><td>{x.serie || '—'}</td><td>{x.marca || '—'}</td>
+                <td>{NOMBRE_ESTADO_ACTIVO[x.estado] || '—'}</td><td>{(x.fotos?.length || 0) + (x.placas?.length || 0) || '—'}</td></tr>)}</tbody>
             </table></div>
           )}
         </div>

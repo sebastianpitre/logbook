@@ -66,7 +66,7 @@ export default function Activos() {
       <Cabecera titulo="Activos" sub={lista ? `${plural(filas.length, 'activo', 'activos')}${conFaltas ? ` · ${plural(conFaltas, 'con datos por completar', 'con datos por completar')}` : ''}` : ' '}>
         <SelectorUnidad valor={unidadSel} onCambio={setUnidadSel} compacto />
         {puede('etiquetasActivo') && <button className="btn btn-icono" onClick={() => setEtiquetas(true)} title="Etiquetas QR" aria-label="Etiquetas QR"><Icon n="qr" /></button>}
-        {puede('crearActivos') && <button className="btn btn-icono solo-escritorio" onClick={() => setImportar(true)} title="Importar Excel" aria-label="Importar Excel"><Icon n="subir" /></button>}
+        {puede('crearActivos') && <button className="btn btn-icono solo-escritorio" onClick={() => setImportar(true)} title="Importar activos (Excel o .zip con fotos)" aria-label="Importar activos"><Icon n="subir" /></button>}
         {puede('crearActivos') && <button className="btn btn-primario" onClick={() => setNuevo(true)}><Icon n="mas" /><span className="solo-escritorio">Nuevo activo</span></button>}
       </Cabecera>
       <div className="contenido">
@@ -94,7 +94,7 @@ export default function Activos() {
         )}
         {!lista ? <Cargando /> : !filas.length ? (
           <div className="panel"><Vacio icono="activo" titulo="Sin activos" texto="Registre aires, colchones, muebles, tanques y extintores (uno por uno o con la plantilla de Excel) para llevar su hoja de vida y pegarles su QR."
-            accion={puede('crearActivos') ? <div className="fila envolver" style={{ justifyContent: 'center' }}><button className="btn btn-primario" onClick={() => setNuevo(true)}><Icon n="mas" />Nuevo activo</button><button className="btn" onClick={() => setImportar(true)}><Icon n="subir" />Importar Excel</button></div> : null} /></div>
+            accion={puede('crearActivos') ? <div className="fila envolver" style={{ justifyContent: 'center' }}><button className="btn btn-primario" onClick={() => setNuevo(true)}><Icon n="mas" />Nuevo activo</button><button className="btn" onClick={() => setImportar(true)}><Icon n="subir" />Importar activos</button></div> : null} /></div>
         ) : (
           <>
             {f.ubicaciones.length > 0 && <GruposUbicacion filas={filas} />}

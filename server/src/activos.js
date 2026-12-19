@@ -16,7 +16,7 @@ import { P } from './logic/permisos.js';
 import { normalizar } from './logic/importar.js';
 import {
   CLASES_INICIALES, ESTADOS_ACTIVO, GRUPOS_ACTIVO, NOMBRE_ESTADO_ACTIVO, TIPOS_DOCUMENTO, codigoActivo, faltantes, indicadoresActivo,
-  limpiarDatosClase, siglaClaseValida, validarCampos, leerTablaActivos, validarActivos, CAMPOS_BASE,
+  limpiarDatosClase, siglaClaseValida, validarCampos, leerTablaActivos, validarActivos, CAMPOS_BASE, siglaNueva,
 } from './logic/activos.js';
 import { pdfEtiquetas } from './pdf.js';
 import { repuestosDeActivo } from './inventario.js';
@@ -480,7 +480,8 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
     if (b.length > 5 && b.subarray(0, 5).toString() === '%PDF-') return { mime: 'application/pdf', ext: 'pdf' };
     return null;
   };
-  app.post('/api/activos/:id/documentos', { config: { rateLimit: { max: 120, timeWindow: '10 minutes' } } }, async (req) => {
+  // La importación con fotos sube cientos de fotos seguidas: por eso el límite es amplio
+  app.post('/api/activos/:id/documentos', { config: { rateLimit: { max: 1500, timeWindow: '10 minutes' } } }, async (req) => {
     const u = req.usuario;
     if (!P.documentosActivo(u)) throw prohibido();
     const r = await cargar(req, Number(req.params.id) || 0);
@@ -535,7 +536,7 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
 
   // ---------- Carga masiva desde Excel (plantilla con la hoja «Activos»)
   app.post('/api/activos/importar', { bodyLimit: 6 * 1024 * 1024, schema: { body: { type: 'object', required: ['filas'], additionalProperties: false, properties: {
-    filas: { type: 'array', maxItems: 6000 }, confirmar: { type: 'boolean' } } } } }, async (req) => {
+    filas: { type: 'array', maxItems: 6000 }, confirmar: { type: 'boolean' }, crearFaltantes: { type: 'boolean' } } } } }, async (req) => {
     const u = req.usuario;
     if (!P.crearActivos(u)) throw prohibido();
     const filas = req.body.filas.map((f) => (Array.isArray(f) ? f.slice(0, 40).map((v) => (v == null ? '' : String(v).slice(0, 300))) : []));
@@ -551,12 +552,39 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
     const v = validarActivos(t.datos, {
       unidades: unidades.rows, clases: clases.rows, ubicaciones: ubicaciones.rows.map((x) => ({ id: x.id, unidadId: x.unidad_id, nombre: x.nombre, clase: x.clase })),
       proveedores: proveedores.rows, seriesExistentes: new Set(series.rows.map((x) => normalizar(x.s))),
+      crearUbicaciones: !!req.body.crearFaltantes && P.ubicaciones(u), crearClases: !!req.body.crearFaltantes && P.clasesActivo(u),
     });
     const resumen = { nuevos: v.registros.length, errores: v.errores.length, omitidos: v.avisos.filter((a) => /se omite/.test(a.mensaje)).length };
     if (!req.body.confirmar) return { ...v, resumen };
     if (v.errores.length) throw invalido('Corrija los errores del archivo antes de importar.');
     const creados = [];
     await tx(db, async (c) => {
+      // Habitaciones, áreas y clases que no existían (solo si se pidió y el usuario tiene ese permiso)
+      const ubNuevas = new Map(), claseNuevas = new Map();
+      const { rows: siglas } = await c.query('select sigla from clases_activo');
+      const usadas = new Set(siglas.map((x) => x.sigla));
+      for (const x of v.registros) {
+        if (x.ubicacionNueva) {
+          const k = `${x.unidadId}|${normalizar(x.ubicacionNueva.nombre)}`;
+          if (!ubNuevas.has(k)) {
+            const { rows: [ub] } = await c.query(`insert into ubicaciones (unidad_id, clase, nombre) values ($1, $2, $3)
+              on conflict (unidad_id, clase, lower(nombre)) do update set activa = true returning id`, [x.unidadId, x.ubicacionNueva.clase, x.ubicacionNueva.nombre]);
+            ubNuevas.set(k, ub.id);
+          }
+          x.ubicacionId = ubNuevas.get(k);
+        }
+        if (x.claseNueva) {
+          const k = normalizar(x.claseNueva);
+          if (!claseNuevas.has(k)) {
+            const sigla = siglaNueva(x.claseNueva, usadas);
+            usadas.add(sigla);
+            const { rows: [cl] } = await c.query(`insert into clases_activo (nombre, sigla, grupo, orden) values ($1, $2, 'otros', 900) returning id, nombre, sigla, vida_util_anos`, [x.claseNueva, sigla]);
+            clases.rows.push(cl);
+            claseNuevas.set(k, cl.id);
+          }
+          x.claseId = claseNuevas.get(k);
+        }
+      }
       for (const x of v.registros) {
         const clase = clases.rows.find((k) => k.id === x.claseId);
         const codigo = await nuevoCodigo(c, x.unidadId, clase.sigla);
@@ -566,7 +594,11 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
         [x.unidadId, x.ubicacionId, clase.id, clase.nombre, codigo, x.nombre, x.marca, x.modelo, x.serie, x.capacidad, x.voltaje, x.refrigerante, x.dimensiones, x.material,
           x.proveedorId, x.fechaCompra, x.factura, x.valor, x.garantiaHasta, x.vidaUtilAnos ?? (clase.vida_util_anos == null ? null : Number(clase.vida_util_anos)), x.notas]);
         await registrarHistorial(c, { equipoId: e.id, tipo: 'creado', descripcion: `Importado desde Excel como ${codigo}`, usuarioId: u.id });
-        creados.push({ id: e.id, codigo, nombre: x.nombre });
+        if (x.estado && x.estado !== 'operativo') {
+          await c.query('update equipos set estado = $2 where id = $1', [e.id, x.estado]);
+          await registrarHistorial(c, { equipoId: e.id, tipo: 'estado', descripcion: `Estado inicial: ${NOMBRE_ESTADO_ACTIVO[x.estado]}`, datos: { estado: x.estado }, usuarioId: u.id });
+        }
+        creados.push({ id: e.id, codigo, nombre: x.nombre, fila: x.fila, fotos: x.fotos, placas: x.placas });
       }
     });
     await auditar(db, req, 'activos_importados', { cantidad: creados.length });
