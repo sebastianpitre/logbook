@@ -66,7 +66,7 @@ export default function Activos() {
       <Cabecera titulo="Activos" sub={lista ? `${plural(filas.length, 'activo', 'activos')}${conFaltas ? ` · ${plural(conFaltas, 'con datos por completar', 'con datos por completar')}` : ''}` : ' '}>
         <SelectorUnidad valor={unidadSel} onCambio={setUnidadSel} compacto />
         {puede('etiquetasActivo') && <button className="btn btn-icono" onClick={() => setEtiquetas(true)} title="Etiquetas QR" aria-label="Etiquetas QR"><Icon n="qr" /></button>}
-        {puede('crearActivos') && <button className="btn btn-icono solo-escritorio" onClick={() => setImportar(true)} title="Importar activos (Excel o .zip con fotos)" aria-label="Importar activos"><Icon n="subir" /></button>}
+        {puede('crearActivos') && <button className="btn btn-icono" onClick={() => setImportar(true)} title="Importar activos (Excel o .zip con fotos)" aria-label="Importar activos"><Icon n="subir" /></button>}
         {puede('crearActivos') && <button className="btn btn-primario" onClick={() => setNuevo(true)}><Icon n="mas" /><span className="solo-escritorio">Nuevo activo</span></button>}
       </Cabecera>
       <div className="contenido">

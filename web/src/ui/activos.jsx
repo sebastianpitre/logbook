@@ -388,7 +388,9 @@ export function ImportarActivos({ onCerrar, onListo }) {
     setOcupado(true); setVista(null); setFotos(null);
     try {
       let libroArchivo = archivo, mapa = null;
-      if (/\.zip$/i.test(archivo.name)) ({ libroArchivo, fotos: mapa } = await abrirPaquete(archivo));
+      // En el celular el archivo puede llegar sin la extensión .zip (WhatsApp, Drive): se reconoce también por el tipo
+      const esZip = /\.zip$/i.test(archivo.name) || /zip/i.test(archivo.type) || !/\.xlsx$/i.test(archivo.name);
+      if (esZip) ({ libroArchivo, fotos: mapa } = await abrirPaquete(archivo));
       const libro = await leerXlsx(libroArchivo);
       const hoja = libro.find((h) => normalizar(h.nombre) === 'activos') || libro[0];
       if (!hoja) throw new Error('El archivo no tiene hojas.');
@@ -438,7 +440,7 @@ export function ImportarActivos({ onCerrar, onListo }) {
         <Icon n="check" />{progreso ? `Subiendo fotos ${progreso.hechas} de ${progreso.total}…` : `Importar ${plural(vista.registros.length, 'activo', 'activos')}`}</button>}</>}>
       <div className="fila envolver">
         <button className="btn" onClick={plantilla}><Icon n="descargar" />Descargar plantilla</button>
-        <label className="btn btn-primario"><Icon n="subir" />{ocupado ? 'Leyendo…' : 'Elegir archivo'}<input type="file" accept=".xlsx,.zip" hidden onChange={(e) => elegir(e.target.files?.[0])} /></label>
+        <label className="btn btn-primario"><Icon n="subir" />{ocupado ? 'Leyendo…' : 'Elegir archivo'}<input type="file" accept=".xlsx,.zip,application/zip,application/x-zip-compressed,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden onChange={(e) => elegir(e.target.files?.[0])} /></label>
       </div>
       <p className="tenue peq">Columnas mínimas: Unidad (sigla) y Clase. La ubicación es el número de la habitación o el nombre del área. Fechas en AAAA-MM-DD o DD/MM/AAAA.
         Estado: Operativo, En reparación o Fuera de servicio. Para cargar fotos, ponga el Excel y las fotos en un .zip y escriba en «Fotos» y «Fotos de placa» los nombres de los archivos separados por punto y coma.</p>
