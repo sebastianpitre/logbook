@@ -172,7 +172,33 @@ describe('carga masiva y etiquetas', () => {
     const r = (await c.pedir(Ge, 'POST', '/api/activos/importar', { filas: ok, confirmar: true })).json();
     expect(r.creados.map((x) => x.codigo)).toEqual(['ALD-AA-0003', 'ALD-AA-0004']);
     const otra = (await c.pedir(Ge, 'POST', '/api/activos/importar', { filas: ok })).json();
-    expect(otra.resumen).toMatchObject({ nuevos: 0, omitidos: 2 });
+    // La fila con nombre se reconoce como el mismo activo (se actualiza); la otra, sin nombre, se omite por la serie
+    expect(otra.resumen).toMatchObject({ nuevos: 0, omitidos: 1, actualizados: 1 });
+    expect(otra.registros[0]).toMatchObject({ actualizarId: r.creados[1].id, codigo: 'ALD-AA-0004' });
+    const sinActualizar = (await c.pedir(Ge, 'POST', '/api/activos/importar', { filas: ok, actualizar: false })).json();
+    expect(sinActualizar.resumen).toMatchObject({ nuevos: 0, omitidos: 2, actualizados: 0 });
+  });
+  it('completar activos ya cargados: por nombre y habitación, o por código, sin borrar lo que no trae la fila', async () => {
+    const f = [
+      ['Unidad', 'Clase', 'Ubicación', 'Nombre', 'Marca', 'Modelo', 'Notas', 'Fotos'],
+      ['ALD', 'Aire acondicionado', '101', 'Aire sin datos 101', '', '', 'Sin fotos', ''],
+    ];
+    const nuevo = (await c.pedir(Ge, 'POST', '/api/activos/importar', { filas: f, confirmar: true })).json().creados[0];
+    const completar = [f[0],
+      ['ALD', 'Aire acondicionado', 'Hab. 101', 'aire sin datos 101', 'FríoMax', 'FM-12', '', 'x.jpg'],
+      ['ALD', 'Aire acondicionado', '101', 'Otro aire 101', '', '', '', '']];
+    const v = (await c.pedir(Ge, 'POST', '/api/activos/importar', { filas: completar })).json();
+    expect(v.resumen).toMatchObject({ nuevos: 1, actualizados: 1 });
+    const r = (await c.pedir(Ge, 'POST', '/api/activos/importar', { filas: completar.slice(0, 2), confirmar: true })).json();
+    expect(r.creados).toEqual([expect.objectContaining({ id: nuevo.id, actualizado: true, fotos: ['x.jpg'] })]);
+    const a = (await c.pedir(Ge, 'GET', `/api/activos/${nuevo.id}`)).json();
+    expect(a).toMatchObject({ marca: 'FríoMax', modelo: 'FM-12', notas: 'Sin fotos' });
+    // Por código: cambia las notas aunque el nombre sea otro
+    const porCodigo = [['Código', 'Unidad', 'Clase', 'Nombre', 'Notas'], [nuevo.codigo, 'ALD', 'Aire acondicionado', 'Nombre distinto', 'Revisado'], ['ALD-AA-9999', 'ALD', 'Aire acondicionado', '', '']];
+    const pc = (await c.pedir(Ge, 'POST', '/api/activos/importar', { filas: porCodigo })).json();
+    expect(pc.errores).toEqual([{ fila: 3, mensaje: expect.stringContaining('ALD-AA-9999') }]);
+    await c.pedir(Ge, 'POST', '/api/activos/importar', { filas: porCodigo.slice(0, 2), confirmar: true });
+    expect((await c.pedir(Ge, 'GET', `/api/activos/${nuevo.id}`)).json()).toMatchObject({ notas: 'Revisado', marca: 'FríoMax', nombre: 'Aire sin datos 101' });
   });
   it('importación con fotos: estado, nombres de fotos y crear habitaciones, áreas y clases que falten', async () => {
     const f = [

@@ -381,8 +381,9 @@ export function ImportarActivos({ onCerrar, onListo }) {
   };
   const [fotos, setFotos] = useState(null);
   const [crearFaltantes, setCrearFaltantes] = useState(true);
+  const [actualizar, setActualizar] = useState(true);
   const [progreso, setProgreso] = useState(null);
-  const revisar = (f, crear = crearFaltantes) => api.post('/api/activos/importar', { filas: f, crearFaltantes: crear });
+  const revisar = (f, crear = crearFaltantes, act = actualizar) => api.post('/api/activos/importar', { filas: f, crearFaltantes: crear, actualizar: act });
   const elegir = async (archivo) => {
     if (!archivo) return;
     setOcupado(true); setVista(null); setFotos(null);
@@ -404,6 +405,12 @@ export function ImportarActivos({ onCerrar, onListo }) {
     setOcupado(true);
     try { setVista(await revisar(filas, v)); } catch (e) { avisar(e.message, 'error'); } finally { setOcupado(false); }
   };
+  const cambiarActualizar = async (v) => {
+    setActualizar(v);
+    if (!filas) return;
+    setOcupado(true);
+    try { setVista(await revisar(filas, crearFaltantes, v)); } catch (e) { avisar(e.message, 'error'); } finally { setOcupado(false); }
+  };
   // Fotos que el Excel nombra y no vienen en el .zip (o que se nombran sin enviar el .zip)
   const fotosFaltantes = useMemo(() => {
     if (!vista?.registros) return [];
@@ -414,7 +421,7 @@ export function ImportarActivos({ onCerrar, onListo }) {
   const confirmar = async () => {
     setOcupado(true);
     try {
-      const r = await api.post('/api/activos/importar', { filas, confirmar: true, crearFaltantes });
+      const r = await api.post('/api/activos/importar', { filas, confirmar: true, crearFaltantes, actualizar });
       // Después de crear los activos se suben sus fotos, una por una (se reducen a 1600 px y se les quitan los datos EXIF)
       let subidas = 0, fallidas = 0;
       const tareas = fotos ? r.creados.flatMap((c) => [...(c.fotos || []).map((n) => [c, n, 'foto']), ...(c.placas || []).map((n) => [c, n, 'placa'])])
@@ -429,7 +436,8 @@ export function ImportarActivos({ onCerrar, onListo }) {
         } catch { fallidas++; }
       }
       setProgreso(null);
-      avisar(`Se importaron ${plural(r.creados.length, 'activo', 'activos')}${tareas.length ? ` con ${plural(subidas, 'foto', 'fotos')}` : ''}.${fallidas ? ` ${plural(fallidas, 'foto no se pudo subir', 'fotos no se pudieron subir')}.` : ''}`, fallidas ? 'error' : undefined);
+      const nAct = r.creados.filter((c) => c.actualizado).length, nNue = r.creados.length - nAct;
+      avisar(`${[nNue && `Se importaron ${plural(nNue, 'activo', 'activos')}`, nAct && `${nNue ? 'se' : 'Se'} actualizaron ${plural(nAct, 'activo', 'activos')}`].filter(Boolean).join(' y ')}${tareas.length ? ` con ${plural(subidas, 'foto', 'fotos')}` : ''}.${fallidas ? ` ${plural(fallidas, 'foto no se pudo subir', 'fotos no se pudieron subir')}.` : ''}`, fallidas ? 'error' : undefined);
       onListo(r);
     } catch (e) { avisar(e.message, 'error'); setOcupado(false); setProgreso(null); }
   };
@@ -437,33 +445,35 @@ export function ImportarActivos({ onCerrar, onListo }) {
   return (
     <Modal ancho titulo="Importar activos" descripcion="Excel con una fila por activo, o un .zip con el Excel y sus fotos. Las series no se repiten: las que ya existen se omiten." onCerrar={onCerrar} sinCerrar={!!progreso}
       pie={<><button className="btn" disabled={!!progreso} onClick={onCerrar}>Cerrar</button>{vista && <button className="btn btn-primario" disabled={ocupado || vista.errores.length > 0 || !vista.registros.length} onClick={confirmar}>
-        <Icon n="check" />{progreso ? `Subiendo fotos ${progreso.hechas} de ${progreso.total}…` : `Importar ${plural(vista.registros.length, 'activo', 'activos')}`}</button>}</>}>
+        <Icon n="check" />{progreso ? `Subiendo fotos ${progreso.hechas} de ${progreso.total}…` : `${vista.registros.every((x) => x.actualizarId) ? 'Actualizar' : 'Importar'} ${plural(vista.registros.length, 'activo', 'activos')}`}</button>}</>}>
       <div className="fila envolver">
         <button className="btn" onClick={plantilla}><Icon n="descargar" />Descargar plantilla</button>
         <label className="btn btn-primario"><Icon n="subir" />{ocupado ? 'Leyendo…' : 'Elegir archivo'}<input type="file" accept=".xlsx,.zip,application/zip,application/x-zip-compressed,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden onChange={(e) => elegir(e.target.files?.[0])} /></label>
       </div>
       <p className="tenue peq">Columnas mínimas: Unidad (sigla) y Clase. La ubicación es el número de la habitación o el nombre del área. Fechas en AAAA-MM-DD o DD/MM/AAAA.
-        Estado: Operativo, En reparación o Fuera de servicio. Para cargar fotos, ponga el Excel y las fotos en un .zip y escriba en «Fotos» y «Fotos de placa» los nombres de los archivos separados por punto y coma.</p>
+        Estado: Operativo, En reparación o Fuera de servicio. Para cargar fotos, ponga el Excel y las fotos en un .zip y escriba en «Fotos» y «Fotos de placa» los nombres de los archivos separados por punto y coma. Para completar activos ya cargados, use el mismo nombre y habitación, o la columna «Código».</p>
+      <label className="fila"><input type="checkbox" checked={actualizar} disabled={ocupado} onChange={(e) => cambiarActualizar(e.target.checked)} />Si el activo ya existe (mismo código, o mismo nombre en la misma habitación o área), actualizar sus datos y agregarle las fotos en vez de crear otro</label>
       <label className="fila"><input type="checkbox" checked={crearFaltantes} disabled={ocupado} onChange={(e) => cambiarCrear(e.target.checked)} />Crear las habitaciones, áreas y clases que no existan</label>
       {progreso && <div className="banda alerta" style={{ fontWeight: 400 }}>Subiendo fotos {progreso.hechas} de {progreso.total}. No cierre esta ventana.</div>}
       {vista && (
         <div className="pila">
           <div className="fila envolver">
-            <span className="pill estado-terminado">{plural(vista.registros.length, 'activo nuevo', 'activos nuevos')}</span>
+            <span className="pill estado-terminado">{plural(vista.registros.filter((x) => !x.actualizarId).length, 'activo nuevo', 'activos nuevos')}</span>
+            {vista.registros.some((x) => x.actualizarId) && <span className="pill">{plural(vista.registros.filter((x) => x.actualizarId).length, 'para actualizar', 'para actualizar')}</span>}
             {vista.errores.length > 0 && <span className="pill estado-reabierto">{plural(vista.errores.length, 'fila con error', 'filas con error')}</span>}
             {vista.avisos.length > 0 && <span className="pill">{plural(vista.avisos.length, 'aviso', 'avisos')}</span>}
             {total > 0 && <span className="pill">Valor total {pesos(total)}</span>}
             {totalFotos > 0 && <span className="pill">{plural(totalFotos, 'foto', 'fotos')}</span>}
             {fotosFaltantes.length > 0 && <span className="pill estado-reabierto">{plural(fotosFaltantes.length, 'foto no encontrada', 'fotos no encontradas')}</span>}
           </div>
-          {fotosFaltantes.length > 0 && <div className="banda alerta" style={{ fontWeight: 400 }}>{fotos ? 'No vienen en el .zip' : 'Para subir fotos elija el .zip, no solo el Excel. Faltan'}: {fotosFaltantes.slice(0, 8).join(', ')}{fotosFaltantes.length > 8 ? '…' : ''}. Los activos se crean igual, sin esas fotos.</div>}
+          {fotosFaltantes.length > 0 && <div className="banda alerta" style={{ fontWeight: 400 }}>{fotos ? 'No vienen en el .zip' : 'Para subir fotos elija el .zip, no solo el Excel. Faltan'}: {fotosFaltantes.slice(0, 8).join(', ')}{fotosFaltantes.length > 8 ? '…' : ''}. Los activos se guardan igual, sin esas fotos.</div>}
           {[...vista.errores.map((e) => ({ ...e, error: true })), ...vista.avisos].sort((a, b) => a.fila - b.fila).slice(0, 80).map((e, i) => (
             <div key={i} className={`banda ${e.error ? 'peligro' : 'alerta'}`} style={{ fontWeight: 400 }}><strong>Fila {e.fila}</strong>{e.mensaje}</div>
           ))}
           {vista.registros.length > 0 && (
             <div className="tabla-envoltura"><table className="tabla">
-              <thead><tr><th>Fila</th><th>Clase</th><th>Nombre</th><th>Ubicación</th><th>Serie</th><th>Marca</th><th>Estado</th><th>Fotos</th></tr></thead>
-              <tbody>{vista.registros.slice(0, 60).map((x) => <tr key={x.fila}><td>{x.fila}</td><td>{x.clase}{x.claseNueva ? ' (nueva)' : ''}</td><td>{x.nombre}</td>
+              <thead><tr><th>Fila</th><th>Acción</th><th>Clase</th><th>Nombre</th><th>Ubicación</th><th>Serie</th><th>Marca</th><th>Estado</th><th>Fotos</th></tr></thead>
+              <tbody>{vista.registros.slice(0, 60).map((x) => <tr key={x.fila}><td>{x.fila}</td><td>{x.actualizarId ? `Actualiza ${x.codigo}` : 'Nuevo'}</td><td>{x.clase}{x.claseNueva ? ' (nueva)' : ''}</td><td>{x.nombre}</td>
                 <td>{catalogo.ubicaciones.find((u) => u.id === x.ubicacionId)?.nombre || (x.ubicacionNueva ? `${x.ubicacionNueva.nombre} (nueva)` : '—')}</td><td>{x.serie || '—'}</td><td>{x.marca || '—'}</td>
                 <td>{NOMBRE_ESTADO_ACTIVO[x.estado] || '—'}</td><td>{(x.fotos?.length || 0) + (x.placas?.length || 0) || '—'}</td></tr>)}</tbody>
             </table></div>

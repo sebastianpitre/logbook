@@ -536,25 +536,28 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
 
   // ---------- Carga masiva desde Excel (plantilla con la hoja «Activos»)
   app.post('/api/activos/importar', { bodyLimit: 6 * 1024 * 1024, schema: { body: { type: 'object', required: ['filas'], additionalProperties: false, properties: {
-    filas: { type: 'array', maxItems: 6000 }, confirmar: { type: 'boolean' }, crearFaltantes: { type: 'boolean' } } } } }, async (req) => {
+    filas: { type: 'array', maxItems: 6000 }, confirmar: { type: 'boolean' }, crearFaltantes: { type: 'boolean' }, actualizar: { type: 'boolean' } } } } }, async (req) => {
     const u = req.usuario;
     if (!P.crearActivos(u)) throw prohibido();
     const filas = req.body.filas.map((f) => (Array.isArray(f) ? f.slice(0, 40).map((v) => (v == null ? '' : String(v).slice(0, 300))) : []));
     const t = leerTablaActivos(filas);
     if (!t.encontrada) throw invalido(t.error);
-    const [unidades, clases, ubicaciones, proveedores, series] = await Promise.all([
+    const [unidades, clases, ubicaciones, proveedores, series, existentes] = await Promise.all([
       db.query('select id, sigla, nombre from unidades where activa and ($1::boolean or id = any($2))', [u.todas, u.unidades]),
       db.query('select id, nombre, sigla, campos, vida_util_anos from clases_activo where activa and ($1 or not demostracion)', [!!u.demo]),
       db.query('select id, unidad_id, nombre, clase from ubicaciones where activa'),
       db.query('select id, nombre from proveedores where activo'),
       db.query(`select lower(e.serie) as s from equipos e join unidades un on un.id = e.unidad_id where e.serie is not null and e.serie <> '' and un.demostracion = $1`, [!!u.demo]),
+      db.query(`select id, unidad_id, ubicacion_id, nombre, codigo, serie from equipos where estado <> 'dado_de_baja' and ($1::boolean or unidad_id = any($2))`, [u.todas, u.unidades]),
     ]);
     const v = validarActivos(t.datos, {
       unidades: unidades.rows, clases: clases.rows, ubicaciones: ubicaciones.rows.map((x) => ({ id: x.id, unidadId: x.unidad_id, nombre: x.nombre, clase: x.clase })),
-      proveedores: proveedores.rows, seriesExistentes: new Set(series.rows.map((x) => normalizar(x.s))),
+      proveedores: proveedores.rows, seriesExistentes: new Set(series.rows.map((x) => normalizar(x.s))), actualizar: req.body.actualizar !== false,
+      existentes: existentes.rows.map((x) => ({ id: x.id, unidadId: x.unidad_id, ubicacionId: x.ubicacion_id, nombre: x.nombre, codigo: x.codigo, serie: x.serie })),
       crearUbicaciones: !!req.body.crearFaltantes && P.ubicaciones(u), crearClases: !!req.body.crearFaltantes && P.clasesActivo(u),
     });
-    const resumen = { nuevos: v.registros.length, errores: v.errores.length, omitidos: v.avisos.filter((a) => /se omite/.test(a.mensaje)).length };
+    const nAct = v.registros.filter((x) => x.actualizarId).length;
+    const resumen = { nuevos: v.registros.length - nAct, actualizados: nAct, errores: v.errores.length, omitidos: v.avisos.filter((a) => /se omite/.test(a.mensaje)).length };
     if (!req.body.confirmar) return { ...v, resumen };
     if (v.errores.length) throw invalido('Corrija los errores del archivo antes de importar.');
     const creados = [];
@@ -586,6 +589,18 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
         }
       }
       for (const x of v.registros) {
+        if (x.actualizarId) {
+          // Solo se llenan o cambian los datos que trae la fila; lo vacío se deja como estaba. Las fotos se agregan.
+          await c.query(`update equipos set marca = coalesce($2, marca), modelo = coalesce($3, modelo), serie = coalesce($4, serie), capacidad = coalesce($5, capacidad),
+              voltaje = coalesce($6, voltaje), refrigerante = coalesce($7, refrigerante), dimensiones = coalesce($8, dimensiones), material = coalesce($9, material),
+              proveedor_id = coalesce($10, proveedor_id), fecha_compra = coalesce($11, fecha_compra), factura = coalesce($12, factura), valor = coalesce($13, valor),
+              garantia_hasta = coalesce($14, garantia_hasta), vida_util_anos = coalesce($15, vida_util_anos), notas = coalesce($16, notas) where id = $1`,
+          [x.actualizarId, x.marca, x.modelo, x.serie, x.capacidad, x.voltaje, x.refrigerante, x.dimensiones, x.material, x.proveedorId, x.fechaCompra, x.factura, x.valor,
+            x.garantiaHasta, x.vidaUtilAnos, x.notas]);
+          await registrarHistorial(c, { equipoId: x.actualizarId, tipo: 'editado', descripcion: 'Datos actualizados desde Excel', usuarioId: u.id, nombre: nombreActor(u) });
+          creados.push({ id: x.actualizarId, codigo: x.codigo, nombre: x.nombre, fila: x.fila, fotos: x.fotos, placas: x.placas, actualizado: true });
+          continue;
+        }
         const clase = clases.rows.find((k) => k.id === x.claseId);
         const codigo = await nuevoCodigo(c, x.unidadId, clase.sigla);
         const { rows: [e] } = await c.query(`insert into equipos (unidad_id, ubicacion_id, clase_id, tipo, codigo, nombre, marca, modelo, serie, capacidad, voltaje, refrigerante,
@@ -601,7 +616,7 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
         creados.push({ id: e.id, codigo, nombre: x.nombre, fila: x.fila, fotos: x.fotos, placas: x.placas });
       }
     });
-    await auditar(db, req, 'activos_importados', { cantidad: creados.length });
+    await auditar(db, req, 'activos_importados', { cantidad: creados.length - nAct, actualizados: nAct });
     for (const id of new Set(v.registros.map((x) => x.unidadId))) avisoCambio(id);
     return { ...v, resumen, importado: true, creados };
   });

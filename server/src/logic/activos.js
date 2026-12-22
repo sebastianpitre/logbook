@@ -215,6 +215,7 @@ export function indicadoresActivo({ reportes = [], mantenimientos = [], estados 
 
 /** Columnas de la hoja «Activos» de la plantilla de Excel (cualquiera de los nombres sirve). */
 export const COLUMNAS_ACTIVOS = {
+  codigo: ['codigo', 'codigo interno', 'codigo del activo'],
   unidad: ['unidad', 'motel', 'sigla', 'unidad de negocio'],
   clase: ['clase', 'tipo', 'tipo de activo', 'clase de activo'],
   ubicacion: ['ubicacion', 'habitacion', 'habitacion o area', 'area', 'lugar'],
@@ -271,7 +272,10 @@ export function leerTablaActivos(filas) {
 /**
  * Valida las filas de activos.
  * ctx: { unidades: [{id, sigla, nombre}], clases: [{id, nombre, sigla}], ubicaciones: [{id, unidadId, nombre, clase}],
- *        proveedores: [{id, nombre}], seriesExistentes: Set(serie normalizada) }
+ *        proveedores: [{id, nombre}], seriesExistentes: Set(serie normalizada),
+ *        existentes: [{id, unidadId, ubicacionId, nombre, codigo, serie}], actualizar: boolean }
+ * Una fila con «Código», o (si actualizar) con el mismo nombre en la misma ubicación que un activo que ya existe,
+ * actualiza ese activo en vez de crear otro: lleva actualizarId.
  * Devuelve { registros, errores, avisos }.
  */
 export function validarActivos(filas, ctx) {
@@ -309,8 +313,18 @@ export function validarActivos(filas, ctx) {
       estado = ESTADO_TEXTO[normalizar(x.estado)] || ESTADOS_ACTIVO.find((k) => k === normalizar(x.estado).replace(/ /g, '_'));
       if (!estado || estado === 'dado_de_baja') { e(`Estado «${x.estado}» no válido. Use: Operativo, En reparación o Fuera de servicio.`); continue; }
     }
+    // ¿Es un activo que ya existe? Por código, o por el mismo nombre en la misma habitación o área.
+    const nombreFila = vacio(x.nombre) ? null : String(x.nombre).trim().slice(0, 120);
+    let existente = null;
+    if (!vacio(x.codigo)) {
+      existente = (ctx.existentes || []).find((y) => y.unidadId === u.id && normalizar(y.codigo) === normalizar(x.codigo));
+      if (!existente) { e(`El código ${x.codigo} no existe en ${u.sigla}.`); continue; }
+    } else if (ctx.actualizar && nombreFila && ubicacionId) {
+      existente = (ctx.existentes || []).find((y) => y.unidadId === u.id && y.ubicacionId === ubicacionId && normalizar(y.nombre) === normalizar(nombreFila)) || null;
+    }
     const serie = vacio(x.serie) ? null : String(x.serie).trim();
-    if (serie) {
+    const propia = existente?.serie && serie && normalizar(existente.serie) === normalizar(serie);
+    if (serie && !propia) {
       const k = normalizar(serie);
       if (series.has(k)) { e(`La serie ${serie} está repetida en el archivo.`); continue; }
       if (ctx.seriesExistentes?.has(k)) { avisos.push({ fila: x.fila, mensaje: `La serie ${serie} ya está registrada: se omite.` }); continue; }
@@ -336,6 +350,7 @@ export function validarActivos(filas, ctx) {
     }
     const t = (k, max = 120) => (vacio(x[k]) ? null : String(x[k]).trim().slice(0, max));
     registros.push({
+      ...(existente ? { actualizarId: existente.id, codigo: existente.codigo } : {}),
       fila: x.fila, unidadId: u.id, unidad: u.sigla, claseId: clase.id, clase: clase.nombre, claseNueva, ubicacionId, ubicacionNueva, estado,
       fotos: listaFotos(x.fotos), placas: listaFotos(x.placas),
       nombre: t('nombre') || `${clase.nombre}${x.ubicacion ? ` ${String(x.ubicacion).trim()}` : ''}`,
