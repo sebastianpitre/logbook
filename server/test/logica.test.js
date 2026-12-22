@@ -7,6 +7,7 @@ import { leerTabla, rolDesdeTexto, validarImportacion } from '../src/logic/impor
 import { quitarMetadatos, tieneExif, esJpeg } from '../src/logic/jpeg.js';
 import { cedulaValida, codigoReporte, ESTADOS, PRIORIDADES_INICIALES, siglaValida, usuarioValido, limpiarUsuario } from '../src/logic/constantes.js';
 import { plural, dispositivo } from '../src/logic/texto.js';
+import { validarActivos } from '../src/logic/activos.js';
 import { veUnidad, P, OPERATIVOS, permisosEfectivos, permisosPorDefecto, CLAVES } from '../src/logic/permisos.js';
 
 const H = 3600e3;
@@ -365,5 +366,20 @@ describe('usuarios, textos y reloj en espera (fase 1 de mejoras)', () => {
     expect(semaforo(fin).estado).toBe('cumplido');
     expect(cumplio(fin)).toBe(true);
     expect(tiempoPropio(fin)).toBe(3 * H);
+  });
+});
+
+describe('importar activos: unidad por nombre', () => {
+  const ctx = (nombre) => ({ unidades: [{ id: 7, sigla: 'AVE', nombre }], clases: [], ubicaciones: [], crearClases: true, crearUbicaciones: true, seriesExistentes: new Set() });
+  const fila = (unidad) => [{ fila: 2, unidad, clase: 'TV', ubicacion: 'Recepción', nombre: 'TV Recepción' }];
+  it('acepta la sigla, el nombre y el nombre sin «Motel» u «Hotel»', () => {
+    for (const [nombre, escrito] of [['Motel Avenida', 'Avenida'], ['Hotel Avenida', 'Avenida'], ['Hotel Avenida', 'Motel Avenida'], ['Motel Avenida', 'AVE']]) {
+      const r = validarActivos(fila(escrito), ctx(nombre));
+      expect(r.errores).toEqual([]);
+      expect(r.registros[0].unidadId).toBe(7);
+    }
+  });
+  it('no confunde unidades distintas', () => {
+    expect(validarActivos(fila('Aladdin'), ctx('Motel Avenida')).errores.length).toBe(1);
   });
 });

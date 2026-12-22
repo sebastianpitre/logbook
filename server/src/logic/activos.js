@@ -277,8 +277,11 @@ export function leerTablaActivos(filas) {
 export function validarActivos(filas, ctx) {
   const errores = [], avisos = [], registros = [];
   const buscarUnidad = (t) => {
+    // «Avenida», «Motel Avenida» y «Hotel Avenida» encuentran la misma unidad, aunque en Logbook se llame de otra forma.
+    const sinPrefijo = (x) => normalizar(x).replace(/^(motel|hotel) /, '');
     const n = normalizar(t);
-    return ctx.unidades.find((u) => normalizar(u.sigla) === n || normalizar(u.nombre) === n || normalizar(u.nombre).replace(/^motel /, '') === n) || null;
+    return ctx.unidades.find((u) => normalizar(u.sigla) === n || normalizar(u.nombre) === n)
+      || ctx.unidades.find((u) => sinPrefijo(u.nombre) === sinPrefijo(t)) || null;
   };
   const buscarClase = (t) => ctx.clases.find((c) => normalizar(c.nombre) === normalizar(t) || normalizar(c.sigla) === normalizar(t)) || null;
   const series = new Set();
