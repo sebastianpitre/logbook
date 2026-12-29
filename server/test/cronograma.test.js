@@ -70,6 +70,8 @@ describe('planes y tareas', () => {
   let plan, plantilla, tarea;
   const hoy = hoyBogota();
   const anio = Number(hoy.slice(0, 4));
+  // El plan empieza dentro de 3 días: a fin de año su primera tarea ya es del año siguiente
+  const anioPlan = Number(sumarDias(hoy, 3).slice(0, 4));
   it('hay plantillas iniciales; solo gerencia y jefe crean planes', async () => {
     const ps = (await c.pedir(J, 'GET', '/api/plantillas')).json();
     expect(ps.map((p) => p.codigo)).toContain('FMT-MTO-AA-01');
@@ -81,7 +83,7 @@ describe('planes y tareas', () => {
     const r = await c.pedir(J, 'POST', '/api/planes', base);
     expect(r.statusCode, r.body).toBe(200);
     plan = r.json().id;
-    const cr = (await c.pedir(O, 'GET', `/api/cronograma?unidad=${ald.id}&anio=${anio}`)).json();
+    const cr = (await c.pedir(O, 'GET', `/api/cronograma?unidad=${ald.id}&anio=${anioPlan}`)).json();
     expect(cr.planes[0]).toMatchObject({ nombre: 'Aires', nActivos: 3, nombreFrecuencia: 'Trimestral' });
     expect(cr.tareas[0]).toMatchObject({ nombre: expect.stringMatching(/^Aires – Trimestre 1 – Motel Aladdin$/), estadoVisible: 'programada', total: 3 });
     expect(cr.versiones[0].version).toBeGreaterThanOrEqual(1);
@@ -141,7 +143,7 @@ describe('planes y tareas', () => {
     const h = (await c.pedir(J, 'GET', `/api/activos/${aires[0]}`)).json();
     expect(h.historial.find((x) => x.tipo === 'cronograma')).toMatchObject({ descripcion: expect.stringMatching(/^Aires – Trimestre 1/), costo: 15000, datos: { resultado: 'realizado' } });
     expect(h.indicadores.costoMantenimientos).toBe(15000);
-    const cr = (await c.pedir(J, 'GET', `/api/cronograma?unidad=${ald.id}&anio=${anio}`)).json();
+    const cr = (await c.pedir(J, 'GET', `/api/cronograma?unidad=${ald.id}&anio=${sumarDias(hoy, 5).slice(0, 4)}`)).json();
     expect(cr.tareas.find((t) => t.id === tarea)).toMatchObject({ estado: 'verificada', marcados: 3, costo: 15000 });
   });
   it('responsable externo: pide el certificado para terminar', async () => {
@@ -202,7 +204,7 @@ describe('planes y tareas', () => {
   it('desactivar el plan cancela las tareas futuras que nadie ha tocado', async () => {
     expect((await c.pedir(J, 'PUT', `/api/planes/${plan}`, { activo: false })).statusCode).toBe(200);
     const cr = (await c.pedir(J, 'GET', `/api/cronograma?unidad=${ald.id}&anio=${anio + 1}`)).json();
-    expect(cr.tareas.filter((t) => t.planId === plan)).toHaveLength(0);
+    expect(cr.tareas.filter((t) => t.planId === plan && t.id !== tarea)).toHaveLength(0); // la ya ejecutada se conserva
     expect((await c.pedir(J, 'GET', `/api/tareas/${tarea}`)).json().estado).toBe('verificada');
   });
 });

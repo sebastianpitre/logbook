@@ -1,0 +1,49 @@
+# Logbook: guía para Claude
+
+Mantenimiento de moteles: daños, activos, cronograma e inventario. Fastify 5 + PostgreSQL 16 (`server/`), React 18 + Vite como PWA (`web/`), app Android (`android/`), Docker Compose detrás del nginx del sistema (127.0.0.1:8083 por defecto). Marca: **Ocloudev**. Todo en español de Colombia (interfaz, commits, comentarios).
+
+Este archivo es el mapa: alcanza para empezar sin leer todo el repositorio.
+
+## Cómo trabajar gastando poco
+
+- **No lea el README completo (53 KB)**: es el historial de lo entregado. Busque con `grep -n "tema" README.md` y lea solo ese tramo.
+- En archivos de más de 400 líneas, primero `grep -n`, después lea el tramo.
+- **Verificar todo**: `herramientas/verificar.sh`. Instala lo que falte, enciende PostgreSQL, corre pruebas, lint y compilación y muestra solo el resumen y los errores.
+- Mientras se trabaja: `herramientas/verificar.sh pruebas <archivo>` (ej. `pruebas activos`). Todo completo, una vez, antes de subir.
+- Un pedido grande se convierte primero en lista de tareas, sin saltarse ninguna parte del documento.
+
+## Mapa
+
+| Tema | Servidor (`server/src/`) | Web (`web/src/`) |
+|---|---|---|
+| Pendientes, flujo de estados, costos | `reportes.js`, `logic/flujo.js`, `logic/tiempos.js` | `paginas/Tablero.jsx`, `Reportar.jsx`, `Detalle.jsx`, `MisTareas.jsx` |
+| Activos, clases, QR, importación | `activos.js`, `logic/activos.js`, `logic/importar.js` | `paginas/Activos.jsx`, `Activo.jsx`, `ui/activos.jsx` |
+| Cronograma y ejecución por activo | `cronograma.js`, `logic/cronograma.js` | `paginas/Cronograma.jsx`, `Tarea.jsx`, `ui/cronograma.jsx` |
+| Preventivo y lista de chequeo | `extras.js` | `paginas/Preventivo.jsx`, `Chequeo.jsx` |
+| Repuestos y herramientas | `inventario.js`, `logic/inventario.js` | `paginas/Herramientas.jsx` |
+| Unidades, ubicaciones, categorías | `catalogo.js` | `paginas/Configuracion.jsx`, `paginas/config/` |
+| Usuarios, roles, permisos | `usuarios.js`, `auth.js`, `logic/permisos.js` | `paginas/config/` |
+| PDF y formatos de control | `pdf.js`, `formatos.js`, `hojas.js`, `empresa.js` | `ui/documentos.jsx` |
+| Informes | `informes.js`, `logic/indicadores.js` | `paginas/Informes.jsx` |
+| Avisos: campanita, push, WhatsApp, correo | `notificaciones.js`, `whatsapp.js`, `correo.js`, `tareas.js` (cada minuto) | `pwa.js` |
+| Sin señal | | `ui/cola.js` |
+| Turnos de Alfil | `alfil.js` | |
+
+«Avenida» es el Hotel Avenida, otra unidad de Operaciones 4M.
+
+## Reglas que no se rompen
+
+- Migraciones en `server/src/db.js`: idempotentes y **solo agregan**. Nunca borran datos.
+- Permisos por rol y por unidad **validados en el servidor**, no solo escondidos en la pantalla.
+- Toda escritura lleva la cabecera `x-logbook: 1` (CSRF). La lógica pura va en `server/src/logic/` y la web la importa como `@logica/…`: no se duplica.
+- Nunca subir datos reales del cliente (nombres, cédulas, salarios, Excel). Pruebas y demo, solo con datos ficticios.
+- En el servidor, **nunca** `docker compose down -v`, ni otro contenedor en 80/443, ni `default_server` en nginx.
+- Fechas dd/mm/aaaa en pantalla; revisar en 1366 px y en celular.
+
+## Al terminar
+
+1. `herramientas/verificar.sh` sin fallos.
+2. Si algo no estaba claro, tomar la decisión más razonable y anotarla en el README.
+3. Si cambió la estructura (módulo nuevo, regla nueva), actualizar este archivo. Mantenerlo corto: aquí no va el historial.
+4. Commit en español (qué y por qué) y push a `master`.
+5. Entregar un solo comando: `cd ~/logbook && sudo ./logbook.sh actualizar`, y recordar Ctrl+Shift+R.
