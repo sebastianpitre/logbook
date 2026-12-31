@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import { tx } from './db.js';
 import { invalido, noEncontrado, prohibido, exigirUnidad, nombreActor } from './auth.js';
 import { auditar } from './auditoria.js';
+import { enviarFoto } from './miniaturas.js';
 import { entero, leerAjustes, leerEmpresa, urlPublica, usuariosDeUnidad } from './comun.js';
 import { esJpeg, quitarMetadatos } from './logic/jpeg.js';
 import { esFechaValida, formatoFecha, hoyBogota, sumarDias, inicioDia, finDia } from './logic/fechas.js';
@@ -146,7 +147,7 @@ export function rutasInventario(app, { db, eventos, dirFotos, notificar, avisarV
   // Presentación: los repuestos de la prueba solo los ve y mueve el usuario de prueba, y los reales solo los usuarios reales
   async function exigirMismoMundo(u, repuestoId) {
     const { rows: [x] } = await db.query('select demostracion from repuestos where id = $1', [repuestoId]);
-    if (x && x.demostracion !== !!u.demo) throw noEncontrado('El repuesto no existe.');
+    if (x && x.demostracion !== !!u.demo) throw noEncontrado('El repuesto no existe o fue eliminado.');
   }
   const avisarCambio = (unidadId = null) => eventos.emitir({ tipo: 'inventario', unidadId });
 
@@ -167,6 +168,7 @@ export function rutasInventario(app, { db, eventos, dirFotos, notificar, avisarV
     if (!P.verRepuestos(req.usuario) && !P.materiales(req.usuario) && !P.verHerramientas(req.usuario)) throw prohibido();
     const n = path.basename(String(req.params.archivo));
     if (!/^[0-9a-f-]{36}\.jpg$/.test(n)) throw noEncontrado('La foto no existe.');
+    if (req.query.m === '1') return enviarFoto(reply, dirFotos, `inventario/${n}`);
     try { const b = await fsp.readFile(path.join(dirInv, n)); return reply.type('image/jpeg').header('Cache-Control', 'private, max-age=31536000, immutable').send(b); } catch { throw noEncontrado('La foto no existe.'); }
   });
   const fotoValida = (f) => (f == null || f === '' ? null : /^inventario\/[0-9a-f-]{36}\.jpg$/.test(f) ? f : (() => { throw invalido('Foto inválida.'); })());
@@ -223,7 +225,7 @@ export function rutasInventario(app, { db, eventos, dirFotos, notificar, avisarV
     const has = (k) => Object.hasOwn(b, k);
     await exigirMismoMundo(req.usuario, Number(req.params.id) || 0);
     const { rows: [r0] } = await db.query('select * from repuestos where id = $1', [Number(req.params.id) || 0]);
-    if (!r0) throw noEncontrado('El repuesto no existe.');
+    if (!r0) throw noEncontrado('El repuesto no existe o fue eliminado.');
     const { rows: [r] } = await db.query(`update repuestos set nombre = $2, categoria = $3, unidad_medida = $4, marca = $5, proveedor_id = $6, foto = $7, ubicacion_bodega = $8,
         minimo = $9, valor_unitario = $10, compatibles_clases = $11, compatibles_activos = $12, activo = $13 where id = $1 returning *`,
     [r0.id, has('nombre') ? b.nombre.trim() : r0.nombre, has('categoria') ? t(b.categoria, 40) : r0.categoria, has('unidadMedida') ? t(b.unidadMedida, 12) || 'und' : r0.unidad_medida,
@@ -290,7 +292,7 @@ export function rutasInventario(app, { db, eventos, dirFotos, notificar, avisarV
     if (unidad) exigirUnidad(req, unidad);
     await exigirMismoMundo(u, Number(req.params.id) || 0);
     const { rows: [r] } = await db.query('select * from repuestos where id = $1', [Number(req.params.id) || 0]);
-    if (!r) throw noEncontrado('El repuesto no existe.');
+    if (!r) throw noEncontrado('El repuesto no existe o fue eliminado.');
     const { rows } = await db.query(`select m.*, coalesce(m.nombre_actor, us.nombre) as actor, un.sigla, ou.sigla as otra, rp.codigo as reporte, t.codigo as tarea, e.codigo as activo, pv.nombre as proveedor
       from repuesto_movimientos m left join usuarios us on us.id = m.usuario_id left join unidades un on un.id = m.unidad_id left join unidades ou on ou.id = m.otra_unidad_id
         left join reportes rp on rp.id = m.reporte_id left join tareas_programadas t on t.id = m.tarea_id left join equipos e on e.id = m.equipo_id left join proveedores pv on pv.id = m.proveedor_id
@@ -327,7 +329,7 @@ export function rutasInventario(app, { db, eventos, dirFotos, notificar, avisarV
     const b = req.body;
     const res = await tx(db, async (c) => {
       const { rows: [rp] } = await c.query('select id, unidad_id, estado, codigo from reportes where id = $1', [Number(req.params.id) || 0]);
-      if (!rp) throw noEncontrado('El pendiente no existe.');
+      if (!rp) throw noEncontrado('El pendiente no existe o fue eliminado.');
       exigirUnidad(req, rp.unidad_id);
       if (['terminado', 'verificado', 'anulado'].includes(rp.estado)) throw invalido('Ese pendiente ya está cerrado.');
       await exigirMismoMundo(u, b.repuestoId);
@@ -458,7 +460,7 @@ export function rutasInventario(app, { db, eventos, dirFotos, notificar, avisarV
   const cargarH = async (req, ref) => {
     const porCodigo = !/^\d+$/.test(String(ref));
     const { rows: [h] } = await db.query(`${SQL_HERR} where ${porCodigo ? 'upper(h.codigo) = upper($1)' : 'h.id = $1'}`, [porCodigo ? String(ref) : Number(ref)]);
-    if (!h) throw noEncontrado('La herramienta no existe.');
+    if (!h) throw noEncontrado('La herramienta no existe o fue eliminada.');
     exigirUnidad(req, h.unidad_id);
     return h;
   };

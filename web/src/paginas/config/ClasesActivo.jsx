@@ -2,9 +2,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../api.js';
 import { useApp } from '../../estado.jsx';
-import { BotonNuevo } from '../../ui/piezas.jsx';
+import { BotonNuevo, MenuPuntos } from '../../ui/piezas.jsx';
 import Icon from '../../ui/Icon.jsx';
-import { Cargando, Modal, useAvisos } from '../../ui/componentes.jsx';
+import { Cargando, Modal, useAvisos, useConfirmar } from '../../ui/componentes.jsx';
 import { CAMPOS_BASE, GRUPOS_ACTIVO, NOMBRE_GRUPO, TIPOS_CAMPO, claveDesdeNombre } from '@logica/activos.js';
 import { plural } from '@logica/texto.js';
 
@@ -15,6 +15,7 @@ export default function ClasesActivo() {
   const avisar = useAvisos();
   const [lista, setLista] = useState(null);
   const [editar, setEditar] = useState(null);
+  const [unir, setUnir] = useState(null);
   const cargar = useCallback(() => api.get('/api/clases-activo').then(setLista).catch((e) => avisar(e.message, 'error')), [avisar]);
   useEffect(() => { cargar(); }, [cargar]);
   const guardar = async (d) => {
@@ -31,7 +32,7 @@ export default function ClasesActivo() {
       <div className="panel-cab"><div><h2>Clases de activo</h2><p>Cada clase define sus campos propios y los datos importantes que el sistema exige completar. La sigla forma el código (ALD-<strong>AA</strong>-0012).</p></div>
         <BotonNuevo t="Nueva clase" onClick={() => setEditar({ nombre: '', sigla: '', grupo: 'equipos', vidaUtilAnos: '', campos: [], obligatorios: ['marca'], activa: true })} /></div>
       {!lista ? <Cargando /> : GRUPOS_ACTIVO.map((g) => {
-        const l = lista.filter((c) => c.grupo === g);
+        const l = lista.filter((c) => c.grupo === g).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
         if (!l.length) return null;
         return (
           <div key={g} className="panel-cuerpo" style={{ borderTop: '1px solid var(--linea)' }}>
@@ -43,15 +44,80 @@ export default function ClasesActivo() {
                   <span className="crece"><strong>{c.nombre}</strong>
                     <span className="tenue peq" style={{ display: 'block' }}>{c.campos.length ? `Campos propios: ${c.campos.map((x) => x.nombre).join(', ')}` : 'Sin campos propios'}{c.vidaUtilAnos ? ` · vida útil ${c.vidaUtilAnos} años` : ''}</span>
                     <span className="tenue mini" style={{ display: 'block' }}>{plural(c.activos || 0, 'activo', 'activos')}</span></span>
-                  <button className="btn btn-chico" onClick={() => setEditar({ ...c, vidaUtilAnos: c.vidaUtilAnos ?? '' })}><Icon n="editar" t={15} />Editar</button>
+                  <MenuPuntos className="btn btn-icono btn-fantasma" titulo={`Opciones de ${c.nombre}`} opciones={[{ t: 'Editar', i: 'editar', onClick: () => setEditar({ ...c, vidaUtilAnos: c.vidaUtilAnos ?? '' }) },
+                    c.activa && { t: 'Unir con otra clase', i: 'traslado', onClick: () => setUnir(c) }]} />
                 </li>
               ))}
             </ul>
           </div>
         );
       })}
+      <Marcas />
+      {unir && <UnirClase clase={unir} lista={lista} onCerrar={() => setUnir(null)} onListo={() => { setUnir(null); cargar(); cargarCatalogo(); }} />}
       {editar && <FormClase d0={editar} onCerrar={() => setEditar(null)} onGuardar={guardar} />}
     </section>
+  );
+}
+
+/** §11.5 Dos clases que son lo mismo: los activos pasan a la que queda y la otra se desactiva. */
+function UnirClase({ clase, lista, onCerrar, onListo }) {
+  const avisar = useAvisos();
+  const [con, setCon] = useState('');
+  const [ocupado, setOcupado] = useState(false);
+  const otras = lista.filter((c) => c.activa && c.id !== clase.id).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+  const destino = otras.find((c) => c.id === Number(con));
+  const unir = async () => {
+    setOcupado(true);
+    try { await api.post(`/api/clases-activo/${clase.id}/unir`, { con: destino.id }); avisar(`«${clase.nombre}» quedó unida con «${destino.nombre}».`); onListo(); } catch (e) { avisar(e.message, 'error'); setOcupado(false); }
+  };
+  return (
+    <Modal titulo={`Unir «${clase.nombre}» con otra clase`} onCerrar={onCerrar}
+      pie={<><button className="btn" onClick={onCerrar}>Cancelar</button><button className="btn btn-primario" disabled={!destino || ocupado} onClick={unir}>Unir</button></>}>
+      <label className="campo"><span>Clase que queda</span>
+        <select className="entrada" value={con} onChange={(e) => setCon(e.target.value)}><option value="">Elija la clase</option>{otras.map((c) => <option key={c.id} value={c.id}>{c.nombre} ({c.sigla}) · {plural(c.activos || 0, 'activo', 'activos')}</option>)}</select></label>
+      {destino && <p className="peq suave">{plural(clase.activos || 0, 'activo pasa', 'activos pasan')} a «{destino.nombre}» con su historia y sus datos. Conservan el código que ya tienen pegado. «{clase.nombre}» queda desactivada.</p>}
+    </Modal>
+  );
+}
+
+/** §11.6 Marcas: una sola forma de escribir cada una. Muestra primero las que se parecen. */
+function Marcas() {
+  const avisar = useAvisos();
+  const [confirmar, nodo] = useConfirmar();
+  const [m, setM] = useState(null);
+  const [editar, setEditar] = useState(null);
+  const cargar = useCallback(() => api.get('/api/marcas').then(setM).catch(() => setM({ marcas: [], parecidas: [] })), []);
+  useEffect(() => { cargar(); }, [cargar]);
+  if (!m) return null;
+  const de = (n) => m.marcas.find((x) => x.nombre === n)?.activos || 0;
+  const mandar = async (cuerpo, texto) => { try { await api.post('/api/marcas/unir', cuerpo); avisar(texto); setEditar(null); cargar(); } catch (e) { avisar(e.message, 'error'); } };
+  const unir = async (sobra, queda) => {
+    if (await confirmar(`Unir «${sobra}» con «${queda}»`, `${plural(de(sobra), 'activo queda', 'activos quedan')} con la marca «${queda}».`, 'Unir')) mandar({ de: sobra, a: queda }, `Ahora todos dicen «${queda}».`);
+  };
+  const existe = editar && m.marcas.some((x) => x.nombre !== editar.de && x.nombre.toLowerCase() === editar.a.trim().toLowerCase());
+  return (
+    <div className="panel-cuerpo pila-chica" style={{ borderTop: '1px solid var(--linea)' }}>
+      {nodo}
+      <h3>Marcas <span className="tenue peq">({m.marcas.length})</span></h3>
+      {m.parecidas.map(([a, b]) => (
+        <div key={`${a}|${b}`} className="banda alerta marcas-parecidas"><Icon n="alerta" /><span className="crece">«{a}» ({de(a)}) y «{b}» ({de(b)}) se parecen. ¿Son la misma?</span>
+          <span className="fila envolver"><button className="btn btn-chico" onClick={() => unir(a, b)}>Dejar «{b}»</button><button className="btn btn-chico" onClick={() => unir(b, a)}>Dejar «{a}»</button></span></div>
+      ))}
+      <details className="grupo-permisos"><summary><strong className="crece">Ver todas las marcas</strong><Icon n="der" t={16} /></summary>
+        <ul className="lista-simple">
+          {m.marcas.map((x) => <li key={x.nombre}><span className="crece">{x.nombre}</span><span className="tenue peq">{plural(x.activos, 'activo', 'activos')}</span>
+            <button className="btn btn-chico btn-icono" onClick={() => setEditar({ de: x.nombre, a: x.nombre })} aria-label={`Corregir ${x.nombre}`}><Icon n="editar" t={15} /></button></li>)}
+          {!m.marcas.length && <li className="tenue">Todavía no hay marcas.</li>}
+        </ul></details>
+      {editar && (
+        <Modal titulo={`Corregir la marca «${editar.de}»`} onCerrar={() => setEditar(null)}
+          pie={<><button className="btn" onClick={() => setEditar(null)}>Cancelar</button><button className="btn btn-primario" disabled={editar.a.trim().length < 2 || editar.a.trim() === editar.de}
+            onClick={() => mandar({ de: editar.de, a: editar.a.trim(), renombrar: !existe }, 'Marca corregida.')}>{existe ? 'Unir' : 'Guardar'}</button></>}>
+          <label className="campo"><span>Cómo se debe escribir</span><input className="entrada" value={editar.a} onChange={(e) => setEditar({ ...editar, a: e.target.value })} maxLength={60} />
+            <small>{existe ? 'Esa marca ya existe: se unen en una sola.' : `Cambia en ${plural(de(editar.de), 'activo', 'activos')}.`}</small></label>
+        </Modal>
+      )}
+    </div>
   );
 }
 

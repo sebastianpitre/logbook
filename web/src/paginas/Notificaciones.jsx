@@ -14,7 +14,7 @@ import { fechaBogota, hace, hoyBogota, sumarDias } from '@logica/fechas.js';
 import { estadoPush, activarPush } from '../pwa.js';
 
 const ICONO = { muy_urgente: 'alerta', asignado: 'persona', terminado: 'check', vencido: 'reloj', reabierto: 'deshacer', sin_asignar: 'personas', compromiso: 'pausa',
-  tarea_proxima: 'calendario', tarea_vencida: 'calendario', tarea_terminada: 'check', repuesto_bajo: 'caja', herramienta_sin_devolver: 'martillo', calibracion: 'medidor', usuario_bloqueado: 'candado' };
+  tarea_proxima: 'calendario', tarea_vencida: 'calendario', tarea_terminada: 'check', repuesto_bajo: 'caja', herramienta_sin_devolver: 'martillo', calibracion: 'medidor', usuario_bloqueado: 'candado', error_app: 'alerta', respaldo: 'nube' };
 const GRUPOS = [['', 'Todos'], ['pendientes', 'Pendientes'], ['cronograma', 'Cronograma'], ['inventario', 'Repuestos y herramientas']];
 
 /** El título llega empezando por el motel (así se ve en el celular); aquí el motel ya va aparte, con su color. */

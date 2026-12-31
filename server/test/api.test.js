@@ -107,7 +107,7 @@ describe('seguridad e ingreso', () => {
     const f = (await c.pedir(G, 'GET', '/api/auditoria?accion=ingreso_dispositivo_nuevo')).json().filas[0];
     expect(f.ip).toBeTruthy();
     expect(f.dispositivo).toBe('iPhone · Safari');
-    expect(f.detalle.dispositivo).toBe('iPhone · Safari');
+    expect(f.dispositivo).toBe('iPhone · Safari');
   });
   it('desactivar un usuario le quita el acceso al instante', async () => {
     const r = await c.pedir(G, 'POST', '/api/usuarios', { usuario: 'temporal', nombre: 'Temporal Prueba', rol: 'recepcion', unidades: [ald.id] });

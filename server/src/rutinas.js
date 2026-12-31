@@ -71,7 +71,7 @@ export function rutasRutinas(app, { db, eventos }) {
 
   async function cargar(req) {
     const r = await leerRutina(db, Number(req.params.id) || 0);
-    if (!r) throw noEncontrado('La rutina no existe.');
+    if (!r) throw noEncontrado('La rutina no existe o fue eliminada.');
     exigirUnidad(req, r.unidadId);
     return r;
   }

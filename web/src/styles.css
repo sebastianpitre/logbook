@@ -1202,3 +1202,93 @@ button.indicador:hover .valor { text-decoration: underline; }
 @media (max-width: 959px) { body:has(:is(.modal-pie, .barra-accion)) .avisos { bottom: auto; top: calc(env(safe-area-inset-top) + 64px); } }
 @media (max-width: 420px) { .avisos { max-width: calc(100vw - 24px); } }
 .lista-simple .crece .pill { white-space: normal; }
+
+/* ===== §11 y §13 Fase 3 ===== */
+.celda-elegir { width: 44px; padding: 0 !important; }
+.celda-elegir label { display: grid; place-items: center; min-width: 44px; min-height: 44px; cursor: pointer; }
+.celda-elegir input, .activo-fila.eligiendo > input, .tarjeta-elegir > input { width: 20px; height: 20px; accent-color: var(--acento); cursor: pointer; flex: none; }
+.tabla tr.elegida td, .activo-fila.elegida { background: color-mix(in srgb, var(--acento) 12%, var(--panel)); }
+.activo-fila.eligiendo { grid-template-columns: 24px 44px 1fr; cursor: pointer; }
+.activo-fila.eligiendo .pills { grid-column: 3; justify-content: flex-start; }
+.tarjeta-elegir { display: flex; align-items: center; gap: .6rem; cursor: pointer; min-width: 0; }
+.tarjeta-elegir > .crece { min-width: 0; pointer-events: none; }
+.tarjeta-elegir.elegida .tarjeta { outline: 2px solid var(--acento); outline-offset: -2px; }
+.barra-seleccion .barra-nota { display: flex; justify-content: space-between; align-items: center; gap: .75rem; min-height: 32px; }
+.contenido[aria-busy='true'] .tabla-envoltura, .contenido[aria-busy='true'] .activo-fila { opacity: .55; }
+.boton-foto { justify-content: flex-start; min-height: 48px; }
+.boton-foto img { width: 36px; height: 36px; border-radius: var(--r-s); object-fit: cover; }
+.boton-foto:focus-within { outline: 2px solid var(--acento); outline-offset: 2px; }
+.mas-datos { border-top: 1px solid var(--linea); padding-top: .4rem; }
+.mas-datos summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 600; color: var(--acento-tinta); }
+.mas-datos summary::before { content: '+'; display: inline-block; width: 1.2em; font-size: 20px; line-height: 1; }
+.mas-datos[open] summary::before { content: '–'; }
+/* §11.2 Pendiente: una columna en el celular (con el orden de siempre) y dos en el computador */
+.contenido.detalle { max-width: 760px; }
+.detalle-lado { display: contents; }
+.detalle-parte { display: flex; flex-direction: column; gap: .9rem; min-width: 0; }
+.p1 { order: 1; } .p2 { order: 2; } .p3 { order: 3; } .p4 { order: 4; } .detalle .barra-accion { order: 5; }
+@media (min-width: 1000px) {
+  .contenido.detalle { max-width: 1240px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.75rem; align-items: start; }
+  .detalle-lado { display: flex; flex-direction: column; gap: 1.1rem; min-width: 0; }
+  .contenido.detalle .galeria.grande button { aspect-ratio: 16 / 10; max-height: 340px; width: 100%; }
+}
+
+/* §11.3 Informe: primero el resumen de los moteles */
+.resumen-moteles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: .7rem; }
+.motel-resumen { display: grid; gap: .3rem; text-align: left; font: inherit; color: var(--tinta); background: var(--panel); border: 1px solid var(--linea); border-left: 5px solid var(--um); border-radius: var(--r); padding: .75rem .9rem; cursor: pointer; }
+.motel-resumen:hover { border-color: var(--um); }
+.motel-resumen-nombre { color: var(--um); font-size: 14px; }
+.motel-resumen-cifras { display: flex; flex-wrap: wrap; gap: .1rem .9rem; align-items: baseline; }
+.motel-resumen-cifras b { font-size: 24px; }
+.motel-resumen-linea { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 .6rem; font-size: 14px; }
+.cambio { font-size: 12px; color: var(--tinta-2); white-space: nowrap; }
+.cambio.texto-bien { color: var(--bien); } .cambio.texto-alta { color: var(--alta); }
+.indicador .cambio { white-space: normal; }
+
+/* §11.7 Auditoría: en el celular cada registro es una tarjeta */
+.filtros-auditoria { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .6rem; align-items: end; }
+.filtros-auditoria .campo { margin: 0; min-width: 0; } .filtros-auditoria .entrada { width: 100%; min-width: 0; }
+.aud-que > * { display: block; } .aud-fecha, .aud-motel { white-space: nowrap; }
+@media (max-width: 700px) {
+  .filtros-auditoria { grid-template-columns: 1fr 1fr; }
+  .tabla-auditoria thead { display: none; }
+  .tabla-auditoria, .tabla-auditoria tbody { display: block; min-width: 0; width: 100%; }
+  .tabla-auditoria tr { display: grid; grid-template-columns: 1fr auto; gap: .15rem .6rem; padding: .7rem .9rem; border-bottom: 1px solid var(--linea); }
+  .tabla-auditoria td { display: block; border: 0; padding: 0; overflow-wrap: anywhere; }
+  .tabla-auditoria :is(.aud-que, .aud-donde) { grid-column: 1 / -1; }
+  .tabla-auditoria .aud-quien { order: -2; font-weight: 600; } .tabla-auditoria .aud-fecha { order: -1; font-size: 12px; color: var(--tinta-2); }
+  .tabla-auditoria .aud-motel { grid-column: 1 / -1; }
+}
+/* §11.8 Permisos en grupos, con interruptores; lo distinto al rol, marcado */
+.grupo-permisos { border: 1px solid var(--linea); border-radius: var(--r-s); }
+.grupo-permisos > summary { display: flex; align-items: center; gap: .6rem; min-height: 48px; padding: .3rem .8rem; cursor: pointer; list-style: none; }
+.grupo-permisos > summary::-webkit-details-marker { display: none; }
+.grupo-permisos > summary > svg { transition: transform var(--t); flex: none; } .grupo-permisos[open] > summary > svg { transform: rotate(90deg); }
+.grupo-permisos > .lista-simple { padding: 0 .8rem; }
+.permisos-switches { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: .2rem .8rem; padding: 0 .5rem .6rem; }
+.permisos-switches .interruptor.compacto { justify-content: space-between; border-radius: var(--r-s); padding: .2rem .4rem; font-weight: 400; }
+.permisos-switches .interruptor small { display: block; font-size: 12px; font-weight: 600; }
+.moteles-sin-usuarios, .marcas-parecidas { flex-wrap: wrap; }
+.moteles-sin-usuarios > .crece, .marcas-parecidas > .crece { flex: 1 1 220px; min-width: 0; }
+/* §13 Estado del sistema */
+.estado-sistema > .crece > *, .error-app > .crece > * { display: block; }
+.error-app { align-items: flex-start; } .error-app strong { overflow-wrap: anywhere; } .error-app summary { cursor: pointer; padding: .3rem 0; }
+.pila-error { font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; background: var(--casilla); padding: .6rem; border-radius: var(--r-s); }
+/* §11.10 Códigos QR: con el menú y el título de siempre; la hoja es blanca porque es lo que se imprime */
+.hoja-qr { border-radius: var(--r); width: 100%; }
+.hoja-qr .qr-ficha { border-top: 8px solid var(--color-motel); }
+.hoja-qr { page: etiquetas; }
+@page etiquetas { size: letter; margin: 10mm; }
+.qr-motel { font-size: 14px; font-weight: 600; text-transform: uppercase; color: #fff; background: var(--color-motel); border-radius: 6px; padding: 2px 8px; margin-bottom: 6px; }
+.qr-nota { font-size: 12px; color: #4B5B63; }
+@media (max-width: 700px) { .hoja-qr { padding: 10px; } .hoja-qr .qr-hoja { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); } .hoja-qr .qr-ficha svg { width: 120px; height: 120px; } }
+@media print {
+  .marco > .barra, .abajo, .cabecera, .barra-accion, .sin-senal { display: none !important; }
+  .marco, .marco > .principal, .contenido-qr { display: block !important; margin: 0 !important; padding: 0 !important; max-width: none !important; }
+  .hoja-qr { border-radius: 0; padding: 0; } .hoja-qr .qr-hoja { grid-template-columns: repeat(3, 1fr); gap: 8px; } .hoja-qr .qr-ficha { padding: 6px 8px; } .hoja-qr .qr-ficha svg { width: 128px; height: 128px; }
+}
+@media (max-width: 700px) { .campo-que { grid-column: 1 / -1; } .error-app { flex-wrap: wrap; } .error-app > .crece { flex: 1 1 calc(100% - 40px); min-width: 0; } .error-app > .btn { margin-left: auto; } }
+/* §11 En la tarjeta nada se corta: si no cabe, el responsable pasa a otro renglón */
+.tarjeta .linea4 { flex-wrap: wrap; gap: .1rem .6rem; }
+.tarjeta .linea4 .cortar { max-width: 100%; }
+.tarjeta .linea4 .tiempo { white-space: normal; flex: 0 1 auto; min-width: 0; }

@@ -24,6 +24,8 @@ import { rutasEmpresa } from './empresa.js';
 import { rutasHojas } from './hojas.js';
 import { rutasCompras } from './compras.js';
 import { rutasBuscar } from './buscar.js';
+import { avisarRespaldos, crearRegistroErrores, rutasErrores } from './erroresApp.js';
+import { hoyBogota } from './logic/fechas.js';
 import { rutasInventario } from './inventario.js';
 import { rutasMejoras } from './mejoras.js';
 import { rutasUsuarios, sembrarRoles } from './usuarios.js';
@@ -33,6 +35,15 @@ import { crearClienteAlfil } from './alfil.js';
 import { rutasFormatos } from './formatos.js';
 import { veUnidad } from './logic/permisos.js';
 import { CATEGORIAS_INICIALES, PRIORIDADES_INICIALES, AJUSTES_POR_DEFECTO, NOMBRE_SISTEMA, limpiarUsuario } from './logic/constantes.js';
+
+/**
+ * §13 Qué puede cargar la página: solo lo de Logbook. `wasm-unsafe-eval` y los `blob:` son para el lector de placas, las fotos
+ * recién tomadas y los PDF; los estilos en línea son los del color de cada motel.
+ */
+const CSP = ["default-src 'self'", "script-src 'self' 'wasm-unsafe-eval'", "worker-src 'self' blob:", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "font-src 'self' data:",
+  "connect-src 'self' data: blob:", "frame-src 'self' blob:", "object-src 'self' blob:", "media-src 'self' blob:", "manifest-src 'self'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'"].join('; ');
+/** Cámara y micrófono (dictado) solo para Logbook; lo demás, cerrado. */
+const PERMISOS_NAVEGADOR = 'camera=(self), microphone=(self), publickey-credentials-get=(self), publickey-credentials-create=(self), fullscreen=(self), clipboard-write=(self), geolocation=(), payment=(), usb=(), serial=(), midi=(), display-capture=()';
 
 /** Datos iniciales: categorías, prioridades, ajustes y el usuario de gerencia. No toca lo que ya existe. */
 export async function sembrar(db, log, { usuario, clave }) {
@@ -79,6 +90,7 @@ export async function crearApp({
   const { notificar, agregarCanal } = crearNotificador({ db, eventos, log: app.log, vapid: claves, push });
   const canalWhatsapp = crearCanalWhatsapp({ db, log: app.log, ...whatsapp });
   if (canalWhatsapp) agregarCanal(canalWhatsapp);
+  const errores = crearRegistroErrores({ db, log: app.log, notificar });
   const alfil = crearClienteAlfil({ ...alfilCfg, log: app.log });
 
   app.decorate('db', db);
@@ -94,6 +106,10 @@ export async function crearApp({
     reply.header('X-Content-Type-Options', 'nosniff');
     reply.header('Referrer-Policy', 'same-origin');
     reply.header('X-Frame-Options', 'DENY');
+    reply.header('Permissions-Policy', PERMISOS_NAVEGADOR);
+    // Un año solo por HTTPS. Sin includeSubDomains: los demás sistemas del dominio deciden lo suyo
+    if (seguro) reply.header('Strict-Transport-Security', 'max-age=31536000');
+    if (!req.url.startsWith('/api/')) reply.header('Content-Security-Policy', CSP);
     if (req.url.startsWith('/api/') && !reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'no-store');
     // El service worker y el manifiesto nunca se guardan en caché: así las actualizaciones llegan enseguida
     if (/^\/(sw\.js|manifest\.webmanifest)(\?|$)/.test(req.url)) reply.header('Cache-Control', 'no-cache');
@@ -106,6 +122,7 @@ export async function crearApp({
       return reply.code(err.statusCode).send({ error: err.statusCode === 413 ? 'El archivo es demasiado grande.' : err.message, ...(err.codigo && { codigo: err.codigo }) });
     }
     req.log.error(err);
+    errores.registrar({ origen: 'servidor', mensaje: `${req.method} ${req.routeOptions?.url || ''}: ${err.message}`, pila: err.stack, pantalla: req.routeOptions?.url, usuarioId: req.usuario?.id, ua: req.headers['user-agent'] });
     return reply.code(500).send({ error: 'Ocurrió un error inesperado. Intente de nuevo.' });
   });
 
@@ -130,6 +147,7 @@ export async function crearApp({
   const { avisarVuelta } = rutasCompras(app, { db, eventos, notificar, leerReporte, resolverAvisos });
   const inventario = rutasInventario(app, { db, eventos, dirFotos, notificar, avisarVuelta });
   rutasBuscar(app, { db });
+  rutasErrores(app, { db, errores });
   rutasHojas(app, { db, dirFotos });
   app.get('/api/integraciones', async () => ({ whatsapp: !!canalWhatsapp, alfil: !!alfil }));
 
@@ -146,6 +164,7 @@ export async function crearApp({
       async () => ({ garantias: await activos.avisarGarantias() }),
       () => cronograma.tareasDelCronograma(),
       async () => ({ certificaciones: await mejoras.avisarCertificaciones(), chequeos: await mejoras.avisarChequeos(), ...(await inventario.avisos()) }),
+      async () => ({ respaldos: await avisarRespaldos(db, notificar, hoyBogota()) }),
     ] });
   app.decorate('tareas', programadas);
   app.decorate('cronograma', cronograma);

@@ -85,6 +85,32 @@ export function BarraAccion({ children, nota = null }) {
   return <div className="barra-accion">{nota && <p className="barra-nota">{nota}</p>}<div className="barra-accion-fila">{children}</div></div>;
 }
 
+/** §13 Al llegar al final de la lista se pide el resto. El botón queda por si el equipo no avisa. */
+export function CargarAlBajar({ onVer, ocupado = false, texto = 'Ver más' }) {
+  const ref = useRef(null);
+  const f = useRef(onVer);
+  f.current = onVer;
+  useEffect(() => {
+    if (typeof IntersectionObserver === 'undefined') return undefined;
+    const o = new IntersectionObserver((l) => { if (l.some((x) => x.isIntersecting)) f.current(); }, { rootMargin: '600px 0px' });
+    o.observe(ref.current);
+    return () => o.disconnect();
+  }, []);
+  return <button type="button" className="btn" ref={ref} onClick={onVer} disabled={ocupado} aria-busy={ocupado}>{ocupado ? <><i className="girando" aria-hidden="true" />Cargando…</> : texto}</button>;
+}
+
+/** §11 Barra de lo elegido en una lista: cuántos van, elegir todos y qué hacer con ellos. `principal` y `segunda`: { t, i, onClick }. */
+export function BarraSeleccion({ n, total, onTodos, onCerrar, principal, segunda = null }) {
+  const boton = (x, clase) => x && <button type="button" className={`btn ${clase}`} disabled={!n} onClick={x.onClick}><Icon n={x.i} />{x.t}</button>;
+  return (
+    <div className="barra-accion barra-seleccion" role="region" aria-label="Elegidos">
+      <p className="barra-nota"><strong aria-live="polite">{n ? `${n} ${n === 1 ? 'elegido' : 'elegidos'}` : 'Toque los que quiera elegir'}</strong>
+        {n < total && <button type="button" className="enlace" onClick={onTodos}>Elegir los {total}</button>}</p>
+      <div className="barra-accion-fila"><button type="button" className="btn btn-icono" onClick={onCerrar} aria-label="Dejar de elegir" title="Dejar de elegir"><Icon n="cerrar" /></button>{boton(segunda, '')}{boton(principal, 'btn-primario')}</div>
+    </div>
+  );
+}
+
 /** Botón principal de una lista («Nuevo proveedor»): en su sitio en el computador y fijo abajo en el celular. */
 export function BotonNuevo({ t, i = 'mas', onClick, a = null }) {
   const b = a ? <Link className="btn btn-primario" to={a}><Icon n={i} />{t}</Link> : <button type="button" className="btn btn-primario" onClick={onClick}><Icon n={i} />{t}</button>;

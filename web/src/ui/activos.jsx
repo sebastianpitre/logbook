@@ -12,13 +12,13 @@ import { useBorrador } from './borrador.js';
 import { comprimirFoto } from './fotos.js';
 import { crearXlsx, leerXlsx, descargar } from './xlsx.js';
 import { unzipSync } from 'fflate';
-import { CAMPOS_BASE, NOMBRE_ESTADO_ACTIVO, NOMBRE_DOCUMENTO, NOMBRE_GRUPO, GRUPOS_ACTIVO, TAMANOS_ETIQUETA, nombreObligatorio } from '@logica/activos.js';
+import { CAMPOS_BASE, camposDeClase, NOMBRE_ESTADO_ACTIVO, NOMBRE_DOCUMENTO, NOMBRE_GRUPO, GRUPOS_ACTIVO, TAMANOS_ETIQUETA, nombreObligatorio } from '@logica/activos.js';
 import { hoyBogota } from '@logica/fechas.js';
 import { plural } from '@logica/texto.js';
 
 export const lugarActivo = (a) => (!a?.ubicacion ? 'Sin ubicación fija' : a.ubicacionClase === 'habitacion' ? `Hab. ${a.ubicacion}` : a.ubicacion);
 export function MiniaturaActivo({ a, t = 22 }) {
-  return <span className="miniatura">{a.fotoId ? <img src={`/api/documentos/${a.fotoId}`} alt="" loading="lazy" /> : <Icon n={iconoClase(a.clase)} t={t} />}</span>;
+  return <span className="miniatura">{a.fotoId ? <img src={`/api/documentos/${a.fotoId}?m=1`} alt="" loading="lazy" decoding="async" /> : <Icon n={iconoClase(a.clase)} t={t} />}</span>;
 }
 export const PillEstadoActivo = ({ estado }) => <span className={`pill act-${estado}`}>{NOMBRE_ESTADO_ACTIVO[estado] || estado}</span>;
 
@@ -30,11 +30,12 @@ export function valorCampoClase(c, v) {
 }
 
 const vacioForm = (unidadId) => ({ unidadId, claseId: '', ubicacionId: null, nombre: '', marca: '', modelo: '', serie: '', capacidad: '', voltaje: '', refrigerante: '',
-  dimensiones: '', material: '', accesorios: '', proveedorId: null, fechaCompra: '', factura: '', valor: '', garantiaHasta: '', vidaUtilAnos: '', notas: '', datos: {} });
+  dimensiones: '', material: '', accesorios: '', proveedorId: null, fechaCompra: '', factura: '', valor: '', garantiaHasta: '', vidaUtilAnos: '', notas: '', porConfirmar: '', datos: {} });
 
 export function FormActivo({ d0, onCerrar, onListo }) {
-  const { catalogo, unidadesActivas } = useApp();
+  const { catalogo, unidadesActivas, puede } = useApp();
   const avisar = useAvisos();
+  const [foto, setFoto] = useState(null);
   const inicial = useState(() => ({ ...vacioForm(d0?.unidadId || (unidadesActivas.length === 1 ? unidadesActivas[0].id : '')), ...Object.fromEntries(Object.entries(d0 || {}).map(([k, v]) => [k, v ?? (k === 'datos' ? {} : '')])) }))[0];
   const [d, setD] = useState(inicial);
   // §16.4 Lo escrito queda en borrador mientras no se guarde
@@ -56,6 +57,7 @@ export function FormActivo({ d0, onCerrar, onListo }) {
     return <label className="campo">{etiqueta(k, c.nombre)}<input className="entrada" type={c.tipo === 'fecha' ? 'date' : c.tipo === 'numero' ? 'number' : 'text'} inputMode={c.tipo === 'numero' ? 'decimal' : undefined}
       value={d[k] ?? ''} onChange={(e) => set(k, e.target.value)} placeholder={c.ayuda || ''} {...extra} /></label>;
   };
+  const ponerFoto = async (archivo) => { if (archivo) try { setFoto(await comprimirFoto(archivo)); } catch (e) { avisar(e.message, 'error'); } };
   const valido = d.nombre.trim().length >= 2 && clase && d.unidadId;
   const guardar = async () => {
     setEnviando(true);
@@ -63,12 +65,14 @@ export function FormActivo({ d0, onCerrar, onListo }) {
     const n = (v) => (v === '' || v == null ? null : Number(v));
     const cuerpo = { unidadId: Number(d.unidadId), claseId: clase.id, ubicacionId: d.ubicacionId || null, nombre: d.nombre.trim(), marca: t(d.marca), modelo: t(d.modelo), serie: t(d.serie),
       capacidad: t(d.capacidad), voltaje: t(d.voltaje), refrigerante: t(d.refrigerante), dimensiones: t(d.dimensiones), material: t(d.material), accesorios: t(d.accesorios), proveedorId: d.proveedorId || null,
-      fechaCompra: t(d.fechaCompra), factura: t(d.factura), valor: n(d.valor), garantiaHasta: t(d.garantiaHasta), vidaUtilAnos: n(d.vidaUtilAnos), notas: t(d.notas),
+      fechaCompra: t(d.fechaCompra), factura: t(d.factura), valor: n(d.valor), garantiaHasta: t(d.garantiaHasta), vidaUtilAnos: n(d.vidaUtilAnos), notas: t(d.notas), porConfirmar: t(d.porConfirmar),
       datos: Object.fromEntries(Object.entries(d.datos || {}).filter(([, v]) => v !== '' && v != null)) };
     try {
       const r = d0?.id ? await api.put(`/api/activos/${d0.id}`, cuerpo) : await api.post('/api/activos', cuerpo);
       avisar(d0?.id ? 'Hoja de vida guardada.' : `Activo creado: ${r.codigo}.`);
       borrador.borrar();
+      // El activo ya quedó: si la foto no sube, se avisa y se puede agregar después
+      if (foto) await api.documento(r.id, { archivo: foto.archivo, tipo: 'foto', nombre: `Foto ${r.codigo}.jpg` }).catch((e) => avisar(`El activo quedó, pero la foto no subió: ${e.message}`, 'error'));
       onListo(r);
     } catch (e) { avisar(e.message, 'error'); setEnviando(false); }
   };
@@ -82,57 +86,112 @@ export function FormActivo({ d0, onCerrar, onListo }) {
     if (!x.nombre || x.nombre === antes) n.nombre = nombreSugerido(clases.find((c) => c.id === Number(n.claseId)), n.ubicacionId);
     return n;
   });
+  // §11.4 Primero qué es, dónde está y su foto; después, solo los datos de esa clase. El resto queda en «Más datos».
+  const deLaClase = camposDeClase(clase);
+  const principales = CAMPOS_BASE.filter((c) => c.clave !== 'proveedorId' && (deLaClase.includes(c.clave) || (d0?.id && c.grupo === 'tecnicos' && inicial[c.clave] !== '')));
+  const resto = CAMPOS_BASE.filter((c) => c.clave !== 'proveedorId' && !principales.includes(c));
+  const EXTRA = { vidaUtilAnos: { min: 0, max: 100, step: 0.5, placeholder: clase?.vidaUtilAnos ? `${clase.vidaUtilAnos} (de la clase)` : '' }, valor: { min: 0, step: 1000 }, marca: { list: 'marcas-conocidas', maxLength: 60, autoComplete: 'off' } };
+  const uno = (c) => <div key={c.clave}>{campo(c.clave, EXTRA[c.clave] || { maxLength: 60 })}</div>;
+  const proveedor = (
+    <label className="campo">{etiqueta('proveedorId', 'Proveedor')}
+      <select className="entrada" value={d.proveedorId ?? ''} onChange={(e) => set('proveedorId', e.target.value ? Number(e.target.value) : null)}>
+        <option value="">—</option>{(proveedores || []).map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}</select></label>
+  );
+  const listoInicio = !!clase && !!d.unidadId;
   return (
-    <Modal ancho titulo={d0?.id ? `Editar ${d0.codigo}` : 'Nuevo activo'} descripcion={d0?.id ? 'El código interno y el QR no cambian.' : 'El código interno (ej. ALD-AA-0012) se asigna solo al guardar.'} onCerrar={onCerrar} sucio={cambio}
+    <Modal ancho titulo={d0?.id ? `Editar ${d0.codigo}` : d0?.copiaDe ? `Duplicar ${d0.copiaDe}` : 'Nuevo activo'} onCerrar={onCerrar} sucio={cambio || !!foto}
+      descripcion={d0?.id ? 'El código interno y el QR no cambian.' : d0?.copiaDe ? 'Quedan los mismos datos, menos el lugar, la serie y las fotos. Recibe un código y un QR nuevos.' : 'El código interno (ej. ALD-AA-0012) se asigna solo al guardar.'}
       nota={d0?.id ? null : 'Lo que escribió queda como borrador en este equipo y puede seguir después.'}
       pie={<><button className="btn" onClick={onCerrar}>Cancelar</button><button className="btn btn-primario" disabled={!valido || enviando} onClick={guardar}>{enviando ? 'Guardando…' : 'Guardar'}</button></>}>
       {pendiente && !cambio && (
         <div className="banda info" style={{ flexWrap: 'wrap' }}><Icon n="editar" /><span className="crece">Quedó un activo sin guardar{pendiente.nombre ? `: «${pendiente.nombre}»` : ''}.</span>
-          <button className="btn btn-chico btn-primario" onClick={() => { setD(pendiente); setPendiente(null); }}>Seguir con ese</button><button className="btn btn-chico" onClick={() => { borrador.borrar(); setPendiente(null); }}>Descartar</button></div>
+          <button className="btn btn-primario" onClick={() => { setD(pendiente); setPendiente(null); }}>Seguir con ese</button><button className="btn" onClick={() => { borrador.borrar(); setPendiente(null); }}>Descartar</button></div>
       )}
-      <div className="grupo-datos"><h3>Identificación</h3>
+      <ListaMarcas />
+      <div className="grupo-datos"><h3>{d0?.id ? 'Identificación' : '1. Qué es y dónde está'}</h3>
         <div className="rejilla-campos">
           <label className="campo"><span>Clase</span>
-            <select className="entrada" value={d.claseId} onChange={(e) => actualizarNombre({ claseId: Number(e.target.value), datos: {} })} disabled={!!d0?.id && false}>
+            <select className="entrada" value={d.claseId} onChange={(e) => actualizarNombre({ claseId: Number(e.target.value), datos: {} })}>
               <option value="">Elegir…</option>
-              {GRUPOS_ACTIVO.map((g) => <optgroup key={g} label={NOMBRE_GRUPO[g]}>{clases.filter((c) => c.grupo === g).map((c) => <option key={c.id} value={c.id}>{c.nombre} ({c.sigla})</option>)}</optgroup>)}
+              {GRUPOS_ACTIVO.map((g) => <optgroup key={g} label={NOMBRE_GRUPO[g]}>{clases.filter((c) => c.grupo === g).map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}</optgroup>)}
             </select></label>
           {unidadesActivas.length > 1 && <label className="campo"><span>Motel</span>
             <select className="entrada" value={d.unidadId} onChange={(e) => setD({ ...d, unidadId: Number(e.target.value) || '', ubicacionId: null })} disabled={!!d0?.id}>
               <option value="">Elegir…</option>
               {unidadesActivas.map((u) => <option key={u.id} value={u.id}>{u.nombre}</option>)}</select></label>}
           <div className="campo"><span>Habitación o área</span><SelectorUbicacion unidadId={d.unidadId || null} libre={!d0?.id} valor={d.ubicacionId} onCambio={(v, u) => actualizarNombre({ ubicacionId: v, ...(u ? { unidadId: u.unidadId } : {}) })} /></div>
-          <label className="campo"><span>Nombre descriptivo</span><input className="entrada" value={d.nombre} onChange={(e) => set('nombre', e.target.value)} maxLength={80} placeholder="Aire hab. 101" /></label>
+          {!d0?.id && puede('documentosActivo') && (
+            <div className="campo"><span>Foto</span>
+              <label className={`btn boton-foto ${foto ? 'con-foto' : ''}`}>{foto ? <img src={foto.vista} alt="Foto del activo" /> : <Icon n="camara" />}{foto ? 'Cambiar la foto' : 'Tomar o elegir foto'}
+                <input type="file" accept="image/*" className="oculto-visual" onChange={(e) => { ponerFoto(e.target.files?.[0]); e.target.value = ''; }} /></label></div>
+          )}
         </div>
       </div>
-      <div className="grupo-datos"><h3>Datos técnicos</h3>
-        <div className="rejilla-campos">{['marca', 'modelo', 'serie', 'capacidad', 'voltaje', 'refrigerante', 'dimensiones', 'material'].map((k) => <div key={k}>{campo(k, { maxLength: 60 })}</div>)}</div>
-        <label className="campo" style={{ marginTop: 8 }}><span>Accesorios</span><input className="entrada" value={d.accesorios || ''} onChange={(e) => set('accesorios', e.target.value)} maxLength={300} placeholder="Control remoto, soporte, base…" /></label>
-      </div>
-      {clase?.campos?.length > 0 && (
-        <div className="grupo-datos"><h3>Datos de {clase.nombre.toLowerCase()}</h3>
+      {!listoInicio ? <p className="tenue">Elija la clase{d.unidadId ? '' : ' y el lugar'} para ver los datos que se piden.</p> : (<>
+        <div className="grupo-datos"><h3>{d0?.id ? `Datos de ${clase.nombre.toLowerCase()}` : `2. Datos de ${clase.nombre.toLowerCase()}`}</h3>
           <div className="rejilla-campos campos-clase">
-            {clase.campos.map((c) => (
+            <label className="campo"><span>Nombre</span><input className="entrada" value={d.nombre} onChange={(e) => set('nombre', e.target.value)} maxLength={80} placeholder="Aire hab. 101" /></label>
+            {principales.map(uno)}
+            {deLaClase.includes('proveedorId') && proveedor}
+            {(clase.campos || []).map((c) => (
               <label key={c.clave} className="campo">{etiqueta(`datos.${c.clave}`, `${c.nombre}${c.unidad ? ` (${c.unidad})` : ''}`)}
                 {c.tipo === 'lista' ? (
                   <select className="entrada" value={d.datos?.[c.clave] ?? ''} onChange={(e) => setDato(c.clave, e.target.value)}><option value="">—</option>{c.opciones.map((o) => <option key={o}>{o}</option>)}</select>
                 ) : <input className="entrada" type={c.tipo === 'fecha' ? 'date' : c.tipo === 'numero' ? 'number' : 'text'} value={d.datos?.[c.clave] ?? ''} onChange={(e) => setDato(c.clave, e.target.value)} />}
               </label>
             ))}
+            <label className="campo"><span>Dato por confirmar</span><input className="entrada" value={d.porConfirmar || ''} onChange={(e) => set('porConfirmar', e.target.value)} maxLength={300} placeholder="Ej.: la serie no se lee bien" /></label>
           </div>
+          {clase.obligatorios?.length > 0 && <p className="tenue peq">* Datos importantes de esta clase. Si faltan, la hoja de vida lo avisa.</p>}
         </div>
-      )}
-      <div className="grupo-datos"><h3>Compra y garantía</h3>
-        <div className="rejilla-campos">
-          <label className="campo">{etiqueta('proveedorId', 'Proveedor')}
-            <select className="entrada" value={d.proveedorId ?? ''} onChange={(e) => set('proveedorId', e.target.value ? Number(e.target.value) : null)}>
-              <option value="">—</option>{(proveedores || []).map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}</select></label>
-          {campo('fechaCompra')}{campo('factura', { maxLength: 60 })}{campo('valor', { min: 0, step: 1000 })}{campo('garantiaHasta')}
-          {campo('vidaUtilAnos', { min: 0, max: 100, step: 0.5, placeholder: clase?.vidaUtilAnos ? `${clase.vidaUtilAnos} (de la clase)` : '' })}
-        </div>
-      </div>
-      <label className="campo"><span>Notas</span><textarea className="entrada" rows={2} maxLength={1000} value={d.notas} onChange={(e) => set('notas', e.target.value)} /></label>
-      {clase?.obligatorios?.length > 0 && <p className="tenue peq">* Datos importantes de esta clase: {clase.obligatorios.map((k) => nombreObligatorio(k, clase)).join(', ')}. Si faltan, la hoja de vida lo avisa.</p>}
+        <details className="mas-datos" open={!!d0?.id && resto.some((c) => c.grupo === 'compra' && inicial[c.clave] !== '')}>
+          <summary>Más datos: compra, garantía y notas</summary>
+          <div className="rejilla-campos">
+            {!deLaClase.includes('proveedorId') && proveedor}{resto.map(uno)}
+            <label className="campo"><span>Accesorios</span><input className="entrada" value={d.accesorios || ''} onChange={(e) => set('accesorios', e.target.value)} maxLength={300} placeholder="Control remoto, soporte, base…" /></label>
+          </div>
+          <label className="campo" style={{ marginTop: 8 }}><span>Notas</span><textarea className="entrada" rows={2} maxLength={1000} value={d.notas} onChange={(e) => set('notas', e.target.value)} /></label>
+        </details>
+      </>)}
+    </Modal>
+  );
+}
+
+/** §11.6 Marcas ya usadas, para escribirlas siempre igual. Se piden una vez por formulario abierto. */
+function ListaMarcas() {
+  const [l, setL] = useState([]);
+  useEffect(() => { api.get('/api/marcas').then((r) => setL(r.marcas)).catch(() => {}); }, []);
+  return <datalist id="marcas-conocidas">{l.map((m) => <option key={m.nombre} value={m.nombre} />)}</datalist>;
+}
+
+/** §11.4 Cambiar la marca, la clase o el estado de los activos elegidos. */
+export function DialogoLoteActivos({ ids, onCerrar, onListo }) {
+  const { catalogo } = useApp();
+  const avisar = useAvisos();
+  const [campo, setCampo] = useState('marca');
+  const [valor, setValor] = useState('');
+  const [enviando, setEnviando] = useState(false);
+  const [omitidos, setOmitidos] = useState(null);
+  const enviar = async () => {
+    setEnviando(true);
+    try {
+      const r = await api.post('/api/activos/lote', { ids, campo, valor: campo === 'clase' ? Number(valor) : valor.trim() });
+      avisar(r.cambiados ? `${plural(r.cambiados, 'activo cambiado', 'activos cambiados')}.` : 'Ya estaban así.');
+      if (r.omitidos.length) { setOmitidos(r.omitidos); setEnviando(false); } else onListo();
+    } catch (e) { avisar(e.message, 'error'); setEnviando(false); }
+  };
+  if (omitidos) return <Modal titulo="Estos no se cambiaron" onCerrar={onListo} sinPreguntar pie={<button className="btn btn-primario" onClick={onListo}>Entendido</button>}><ul className="lista-simple">{omitidos.map((x, i) => <li key={i}><span className="crece"><strong>{x.codigo || 'Activo'}</strong> {x.motivo}</span></li>)}</ul></Modal>;
+  return (
+    <Modal titulo={`Cambiar ${plural(ids.length, 'activo', 'activos')}`} descripcion="Queda anotado en la hoja de vida de cada uno." onCerrar={onCerrar}
+      pie={<><button className="btn" onClick={onCerrar}>Cancelar</button><button className="btn btn-primario" disabled={!String(valor).trim() || enviando || ids.length > 500} onClick={enviar}>{enviando ? 'Guardando…' : `Cambiar ${ids.length}`}</button></>}>
+      <ListaMarcas />
+      <div className="segmentado" role="radiogroup" aria-label="Qué cambiar">{[['marca', 'Marca'], ['clase', 'Clase'], ['estado', 'Estado']].map(([k, t]) => <button key={k} role="radio" aria-checked={campo === k} aria-pressed={campo === k} onClick={() => { setCampo(k); setValor(''); }}>{t}</button>)}</div>
+      {campo === 'marca' ? <label className="campo"><span>Marca nueva</span><input className="entrada" list="marcas-conocidas" autoComplete="off" value={valor} maxLength={60} onChange={(e) => setValor(e.target.value)} /></label>
+        : campo === 'clase' ? <label className="campo"><span>Clase nueva</span><select className="entrada" value={valor} onChange={(e) => setValor(e.target.value)}><option value="">Elegir…</option>{catalogo.clasesActivo.filter((c) => c.activa).map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}</select></label>
+          : <label className="campo"><span>Estado nuevo</span><select className="entrada" value={valor} onChange={(e) => setValor(e.target.value)}><option value="">Elegir…</option>{['operativo', 'en_reparacion', 'fuera_de_servicio'].map((e) => <option key={e} value={e}>{NOMBRE_ESTADO_ACTIVO[e]}</option>)}</select></label>}
+      {campo === 'clase' && <p className="tenue peq">El código y el QR no cambian. Los datos propios de la clase anterior quedan en el historial.</p>}
+      {campo === 'estado' && <p className="tenue peq">La baja se hace uno por uno, porque pide motivo y foto.</p>}
+      {ids.length > 500 && <p className="texto-alta">Máximo 500 a la vez: elija menos.</p>}
     </Modal>
   );
 }

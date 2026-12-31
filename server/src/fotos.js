@@ -6,6 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { esJpeg, quitarMetadatos } from './logic/jpeg.js';
 import { invalido, noEncontrado, exigirUnidad, prohibido } from './auth.js';
+import { enviarFoto } from './miniaturas.js';
 
 export function rutasFotos(app, { db, dirFotos }) {
   app.post('/api/fotos', { config: { rateLimit: { max: 150, timeWindow: '10 minutes' } } }, async (req) => {
@@ -41,7 +42,9 @@ export function rutasFotos(app, { db, dirFotos }) {
     const f = rows[0];
     if (!f) throw noEncontrado('La foto no existe.');
     if (f.reporte_id == null && f.tarea_activo_id == null && f.rutina_id == null) { if (f.subido_por !== req.usuario.id) throw prohibido(); } else exigirUnidad(req, f.unidad_id);
-    const rel = req.query.m === '1' && f.miniatura ? f.miniatura : f.archivo;
+    // Las que se subieron sin versión pequeña la reciben la primera vez que se piden en una lista
+    if (req.query.m === '2' || (req.query.m === '1' && !f.miniatura)) return enviarFoto(reply, dirFotos, f.archivo, req.query.m);
+    const rel = req.query.m === '1' ? f.miniatura : f.archivo;
     const abs = path.resolve(dirFotos, rel);
     if (!abs.startsWith(path.resolve(dirFotos) + path.sep) || !fs.existsSync(abs)) throw noEncontrado('El archivo de la foto no está en el servidor.');
     reply.header('Cache-Control', 'private, max-age=604800, immutable').type('image/jpeg');

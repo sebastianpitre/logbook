@@ -6,7 +6,7 @@ import { tituloAviso, colorInicial } from './logic/unidades.js';
 
 /** 12.9 Tipos que se ven en la lista de Avisos (lo operativo). Los demás llegan solo al celular. */
 export const TIPOS_LISTA = new Set(['muy_urgente', 'asignado', 'vencido', 'sin_asignar', 'terminado', 'reabierto', 'compromiso',
-  'tarea_proxima', 'tarea_vencida', 'tarea_terminada', 'repuesto_bajo', 'herramienta_sin_devolver', 'calibracion', 'usuario_bloqueado']);
+  'tarea_proxima', 'tarea_vencida', 'tarea_terminada', 'repuesto_bajo', 'herramienta_sin_devolver', 'calibracion', 'usuario_bloqueado', 'error_app', 'respaldo']);
 /** Grupos del filtro por tipo. */
 export const GRUPOS_AVISO = {
   pendientes: ['muy_urgente', 'asignado', 'vencido', 'sin_asignar', 'terminado', 'reabierto', 'compromiso'],

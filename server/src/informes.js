@@ -1,7 +1,7 @@
 // Informes de gestión: los números los calcula la lógica pura (logic/indicadores.js) sobre los pendientes del rango.
 import { prohibido, invalido, exigirUnidad } from './auth.js';
 import { SQL_REPORTE, mapReporte, entero } from './comun.js';
-import { calcularIndicadores, pendientesDe } from './logic/indicadores.js';
+import { calcularIndicadores, pendientesDe, periodoAnterior } from './logic/indicadores.js';
 import { CERRADOS } from './logic/constantes.js';
 import { esFechaValida, finDia, hoyBogota, inicioDia, sumarDias } from './logic/fechas.js';
 import { P } from './logic/permisos.js';
@@ -9,12 +9,12 @@ import { cumplimientoRutinas } from './logic/rutinas.js';
 
 export function rutasInformes(app, { db }) {
   /** Los pendientes que entran en el informe con sus filtros (la misma consulta para los números y para la lista que los forma). */
-  async function leerInforme(req) {
+  async function leerInforme(req, rango = null) {
     const u = req.usuario;
     if (!P.informes(u)) throw prohibido();
     const q = req.query;
-    const hasta = esFechaValida(q.hasta) ? q.hasta : hoyBogota();
-    const desde = esFechaValida(q.desde) ? q.desde : sumarDias(hasta, -29);
+    const hasta = rango?.hasta || (esFechaValida(q.hasta) ? q.hasta : hoyBogota());
+    const desde = rango?.desde || (esFechaValida(q.desde) ? q.desde : sumarDias(hasta, -29));
     if (desde > hasta) throw invalido('La fecha inicial es posterior a la final.');
     if (inicioDia(hasta) - inicioDia(desde) > 3 * 366 * 864e5) throw invalido('El rango máximo es de tres años.');
     const unidad = entero(q.unidad);
@@ -85,6 +85,11 @@ export function rutasInformes(app, { db }) {
         where r.fecha >= $1 and r.fecha <= $2 and ($3::boolean or r.unidad_id = any($4)) and ($5::int is null or r.unidad_id = $5)`, [desde, hasta, u.todas, u.unidades, unidad]);
       indicadores.rutinas = cumplimientoRutinas(ru.map((x) => ({ titulo: x.titulo, estado: x.estado, unidadId: x.unidad_id, ubicacionId: x.ubicacion_id, unidad: x.unidad, ubicacion: x.ubicacion_clase === 'habitacion' ? `Hab. ${x.ubicacion}` : x.ubicacion })));
     } else indicadores.rutinas = null;
+    // §11.3 Lo mismo del periodo anterior, para saber si va mejor o peor. Solo lo que pasa en un periodo: abiertos y vencidos son la foto de hoy
+    const antes = periodoAnterior(desde, hasta);
+    const previo = calcularIndicadores({ reportes: (await leerInforme(req, antes)).reportes, prioridades, desde: antes.desde, hasta: antes.hasta, unidades });
+    const parte = (x) => ({ reportados: x.reportados, cerrados: x.cerrados, cumplimiento: x.cumplimiento, promedioSolucion: x.promedioSolucion });
+    indicadores.anterior = { ...antes, resumen: parte(previo.resumen), porMotel: Object.fromEntries(previo.comparativo.map((x) => [x.unidadId, parte(x)])) };
     // Sin «Ver costos y venta perdida» los informes no llevan plata
     if (!P.costos(u)) {
       indicadores.costos = null;

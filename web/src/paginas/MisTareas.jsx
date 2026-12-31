@@ -7,6 +7,7 @@ import { useApp, useEvento, useUnidadPantalla } from '../estado.jsx';
 import { Cabecera } from '../Marco.jsx';
 import { Cargando, Vacio } from '../ui/componentes.jsx';
 import { ListaTareas } from '../ui/tareas.jsx';
+import { guardarCopia, leerCopia } from '../ui/copia.js';
 import { useAcciones } from '../ui/acciones.jsx';
 import { ChipsMotel, FranjaMotel, GruposMotel } from '../ui/motel.jsx';
 import { DialogoRutina, TarjetaRutina } from '../ui/rutinas.jsx';
@@ -19,14 +20,14 @@ const VACIO = { mias: [], disponibles: [], porVerificar: [], porRevisar: [] };
 export default function MisTareas() {
   const { usuario, unidadesActivas } = useApp();
   const [unidadId, setUnidadId] = useUnidadPantalla();
-  const [d, setD] = useState(null);
+  const [d, setD] = useState(() => { const c = leerCopia(usuario.id, 'mis-tareas', ''); return c ? { ...VACIO, ...c.d } : null; });
   const [rutinas, setRutinas] = useState([]);
   const [hacer, setHacer] = useState(null);
   const [error, setError] = useState('');
   const cargar = useCallback(() => Promise.all([
-    api.get('/api/mis-tareas').then((x) => { setD({ ...VACIO, ...x }); setError(''); }).catch((e) => setError(e.message)),
+    api.get('/api/mis-tareas').then((x) => { setD({ ...VACIO, ...x }); setError(''); guardarCopia(usuario.id, 'mis-tareas', '', x); }).catch((e) => setError(e.message)),
     api.get('/api/rutinas/hoy').then(setRutinas).catch(() => {}),
-  ]), []);
+  ]), [usuario.id]);
   const indicadorJalar = useJalarParaActualizar(cargar);
   useEffect(() => { cargar(); }, [cargar]);
   useEvento((e) => !e || e.tipo === 'reporte' || e.tipo === 'rutina', cargar);

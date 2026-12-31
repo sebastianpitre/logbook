@@ -4,10 +4,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api.js';
-import { useEvento } from '../estado.jsx';
+import { useApp, useEvento } from '../estado.jsx';
 import { Cabecera } from '../Marco.jsx';
 import { NombreMotel } from '../ui/motel.jsx';
-import { Enlace, useVentana } from '../ui/ventana.jsx';
+import { Enlace, useAbrir, useVentana } from '../ui/ventana.jsx';
 import Icon from '../ui/Icon.jsx';
 import { Cargando, Indicador, PillEstado, Vacio, fechaHora, numero, pesos, useAvisos } from '../ui/componentes.jsx';
 import { abrirDocumento } from '../ui/documentos.jsx';
@@ -15,15 +15,22 @@ import { BarraAccion, Contacto, FilaEnlace, MenuPuntos } from '../ui/piezas.jsx'
 import { CodigoQR } from './CodigosQR.jsx';
 import { FormActivo, DialogoTraslado, DialogoEstado, DialogoBaja, DialogoMantenimiento, DialogoDocumento, DialogoEtiquetas, PillEstadoActivo, lugarActivo, valorCampoClase } from '../ui/activos.jsx';
 import { NOMBRE_DOCUMENTO } from '@logica/activos.js';
+import { alLiberar } from '../ui/historia.js';
 import { formatoFecha, hoyBogota } from '@logica/fechas.js';
 import { plural } from '@logica/texto.js';
 
 const ICONO_HISTORIAL = { cronograma: 'gantt', creado: 'mas', codigo: 'etiqueta', editado: 'editar', traslado: 'traslado', estado: 'bandera', baja: 'anular', mantenimiento: 'herramienta', documento: 'documento', dano: 'alerta' };
 
+/** §11.4 Los mismos datos sin lo que es único de cada equipo: código, serie, lugar, factura y fotos. */
+const copiaDe = (a) => ({ copiaDe: a.codigo, unidadId: a.unidadId, claseId: a.claseId, ubicacionId: null, nombre: a.nombre.replace(/\s+(hab\.|habitación)\s*\S+$/i, ''),
+  ...Object.fromEntries(['marca', 'modelo', 'capacidad', 'voltaje', 'refrigerante', 'dimensiones', 'material', 'accesorios', 'proveedorId', 'fechaCompra', 'valor', 'garantiaHasta', 'vidaUtilAnos'].map((k) => [k, a[k]])), datos: a.datos || {} });
+
 export default function Activo() {
   const { id, codigo } = useParams();
   const ref = codigo || id;
   const nav = useNavigate();
+  const { puede } = useApp();
+  const abrir = useAbrir();
   const avisar = useAvisos();
   const [a, setA] = useState(null);
   const [error, setError] = useState('');
@@ -49,6 +56,7 @@ export default function Activo() {
   const fotos = (a.documentos || []).filter((d) => d.mime.startsWith('image/'));
   const mas = [
     a.acciones.editar && { i: 'editar', t: 'Editar', onClick: () => setDialogo('editar') },
+    puede('crearActivos') && { i: 'copiar', t: 'Duplicar', onClick: () => setDialogo('duplicar') },
     a.acciones.trasladar && { i: 'traslado', t: 'Trasladar', onClick: () => setDialogo('traslado') },
     (a.acciones.estado || a.acciones.mantenimiento) && { i: 'bandera', t: 'Cambiar estado', onClick: () => setDialogo('estado') },
     a.acciones.documentos && { i: 'documento', t: 'Agregar foto o documento', onClick: () => setDialogo('documento') },
@@ -99,6 +107,7 @@ export default function Activo() {
               {a.faltantes?.length > 0 && <div className="banda alerta"><Icon n="info" /><span>Faltan datos importantes: {a.faltantes.join(', ')}.{a.acciones.editar && <> <button className="enlace" onClick={() => setDialogo('editar')}>Completar</button></>}</span></div>}
         </div>
 
+        {a.porConfirmar && <div className="banda alerta sec-resumen"><Icon n="info" /><span className="crece"><strong>Por confirmar:</strong> {a.porConfirmar}{a.acciones.editar && <> <button className="enlace" onClick={() => setDialogo('editar')}>Corregir</button></>}</span></div>}
         {a.tareasEnCurso?.length > 0 && a.acciones.mantenimiento && (
           <div className="banda info sec-resumen" style={{ flexWrap: 'wrap' }}><Icon n="gantt" /><span className="crece">Está en {a.tareasEnCurso.length === 1 ? 'una tarea programada' : 'tareas programadas'} sin marcar:</span>
             {a.tareasEnCurso.map((t) => <Link key={t.id} className="btn" to={`/cronograma/tarea/${t.id}?activo=${a.id}`}>Marcar en {t.nombre.split(' – ').slice(0, 2).join(' – ')}</Link>)}</div>
@@ -187,7 +196,7 @@ export default function Activo() {
                 <div className="documentos">
                   {a.documentos.map((d) => (
                     <a key={d.id} className="documento" href={`/api/documentos/${d.id}`} target="_blank" rel="noreferrer">
-                      <span className="vista">{d.mime.startsWith('image/') ? <img src={`/api/documentos/${d.id}`} alt="" loading="lazy" /> : <Icon n="documento" t={30} />}</span>
+                      <span className="vista">{d.mime.startsWith('image/') ? <img src={`/api/documentos/${d.id}?m=1`} alt="" loading="lazy" decoding="async" /> : <Icon n="documento" t={30} />}</span>
                       <span className="pie"><strong>{NOMBRE_DOCUMENTO[d.tipo] || d.tipo}</strong><span className="tenue" style={{ display: 'block' }}>{d.nombre || formatoFecha(d.creado)}</span></span>
                     </a>
                   ))}
@@ -200,7 +209,7 @@ export default function Activo() {
         </div>
         <aside className="hoja-lateral">
           <section className="panel panel-cuerpo pila-chica solo-escritorio">
-            {fotos[0] ? <img className="foto-activo" src={`/api/documentos/${fotos[0].id}`} alt={`Foto de ${a.nombre}`} /> : <div className="foto-activo vacia"><Icon n="camara" t={28} /><span className="tenue peq">Sin foto</span></div>}
+            {fotos[0] ? <a href={`/api/documentos/${fotos[0].id}`} target="_blank" rel="noreferrer" title="Ver la foto completa"><img className="foto-activo" src={`/api/documentos/${fotos[0].id}?m=2`} alt={`Foto de ${a.nombre}`} /></a> : <div className="foto-activo vacia"><Icon n="camara" t={28} /><span className="tenue peq">Sin foto</span></div>}
             <button className="qr-lateral" onClick={() => setDialogo('etiqueta')} title="Imprimir etiqueta" aria-label="Imprimir etiqueta QR">
               <CodigoQR texto={`${window.location.origin}/activo/${a.codigo}`} tam={104} /><span className="tenue peq">Etiqueta QR</span>
             </button>
@@ -226,6 +235,7 @@ export default function Activo() {
       {/* 13.5 Celular: acciones fijas abajo; lo menos usado va en «⋯» */}
       <div className="solo-movil"><BarraAccion>{botones}<MenuPuntos opciones={mas} /></BarraAccion></div>
       {dialogo === 'editar' && <FormActivo d0={a} onCerrar={cerrar} onListo={listo} />}
+      {dialogo === 'duplicar' && <FormActivo d0={copiaDe(a)} onCerrar={cerrar} onListo={(r) => { setDialogo(null); alLiberar(() => abrir(`/activos/${r.id}`)); }} />}
       {dialogo === 'traslado' && <DialogoTraslado activo={a} onCerrar={cerrar} onListo={listo} />}
       {dialogo === 'estado' && <DialogoEstado activo={a} onCerrar={cerrar} onListo={listo} />}
       {dialogo === 'baja' && <DialogoBaja activo={a} onCerrar={cerrar} onListo={listo} />}

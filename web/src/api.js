@@ -27,11 +27,34 @@ async function pedir(metodo, url, cuerpo, { formulario = null, signal } = {}) {
   return datos;
 }
 
+// §13 La misma consulta pedida dos veces a la vez se hace una sola. Al guardar algo o al llegar un cambio en vivo se olvida lo
+// que venía en camino, para no mostrar un dato de antes del cambio.
+const enCamino = new Map();
+export const olvidarEnCamino = () => enCamino.clear();
+function leer(url, { signal } = {}) {
+  let p = enCamino.get(url);
+  if (!p) {
+    p = pedir('GET', url);
+    enCamino.set(url, p);
+    const fin = () => { if (enCamino.get(url) === p) enCamino.delete(url); };
+    p.then(fin, fin);
+  }
+  if (!signal) return p;
+  // Quien se arrepiente deja de esperar; la consulta sigue por si otro la necesita
+  return new Promise((si, no) => {
+    const cancelar = () => no(new DOMException('Cancelada', 'AbortError'));
+    if (signal.aborted) { cancelar(); return; }
+    signal.addEventListener('abort', cancelar, { once: true });
+    p.then(si, no);
+  });
+}
+const escribir = (...a) => { enCamino.clear(); return pedir(...a).finally(olvidarEnCamino); };
+
 export const api = {
-  get: (u, opciones) => pedir('GET', u, undefined, opciones),
-  post: (u, c = {}) => pedir('POST', u, c),
-  put: (u, c = {}) => pedir('PUT', u, c),
-  del: (u) => pedir('DELETE', u),
+  get: leer,
+  post: (u, c = {}) => escribir('POST', u, c),
+  put: (u, c = {}) => escribir('PUT', u, c),
+  del: (u) => escribir('DELETE', u),
   /** Sube una foto ya comprimida (JPEG) con su miniatura. Devuelve { id }. */
   foto: ({ archivo, miniatura }) => {
     const f = new FormData();
@@ -51,11 +74,12 @@ export const api = {
     f.append('tipo', tipo);
     if (nombre) f.append('nombre', nombre);
     f.append('archivo', archivo, nombre || 'documento');
-    return pedir('POST', `/api/activos/${activoId}/documentos`, undefined, { formulario: f });
+    return escribir('POST', `/api/activos/${activoId}/documentos`, undefined, { formulario: f });
   },
 };
 
 /** ¿La consulta se canceló porque ya se pidió otra? */
 export const esCancelada = (e) => e?.name === 'AbortError';
 export const qs = (o) => new URLSearchParams(Object.entries(o).filter(([, v]) => v != null && v !== '' && v !== false)).toString();
-export const urlFoto = (id, mini = false) => `/api/fotos/${id}${mini ? '?m=1' : ''}`;
+/** `tam`: true o 1, la de las listas; 2, la de una ficha; sin él, la original (solo al ampliar). */
+export const urlFoto = (id, tam = false) => `/api/fotos/${id}${tam ? `?m=${Number(tam)}` : ''}`;

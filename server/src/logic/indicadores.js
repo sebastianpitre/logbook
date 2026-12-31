@@ -50,6 +50,21 @@ export function etiquetaSerie(clave, agrupacion) {
   return `${agrupacion === 'semana' ? 'Sem. ' : ''}${d}/${m}`;
 }
 
+/**
+ * §11.3 Con qué se compara el periodo: si es un mes (completo o en curso), con los mismos días del mes anterior; si no,
+ * con los mismos días justo antes. Devuelve { desde, hasta, mes } (`mes`: true si es el mes anterior).
+ */
+export function periodoAnterior(desde, hasta) {
+  if (desde.slice(0, 7) === hasta.slice(0, 7) && desde.endsWith('-01')) {
+    const d = sumarMeses(desde, -1), fin = sumarDias(desde, -1);
+    const completo = sumarDias(hasta, 1).endsWith('-01');
+    const mismo = `${d.slice(0, 7)}-${hasta.slice(8)}`;
+    return { desde: d, hasta: completo || mismo > fin ? fin : mismo, mes: true };
+  }
+  const dias = Math.round((inicioDia(hasta) - inicioDia(desde)) / DIA) + 1;
+  return { desde: sumarDias(desde, -dias), hasta: sumarDias(desde, -1), mes: false };
+}
+
 /** Rangos de antigüedad de lo pendiente, en días completos. */
 export const RANGOS_ANTIGUEDAD = [
   { clave: '0-1', nombre: '0 a 1 día', hasta: 1 },

@@ -243,6 +243,23 @@ Fase 2 (secciones 17, 3, 4, 5, 9 y 10), hecha. Decisiones:
 120. **Tema**: sigue el del celular, salvo que la persona elija claro u oscuro.
 121. **Descargas e importaciones**: quedaron en «⋯». En el celular, la vista Anual del cronograma no se ofrece.
 
+Fase 3 (secciones 11 y 13), hecha. Decisiones:
+
+122. **Activos (11.4)**: el computador muestra 50 y trae más al bajar, con una sola consulta. Varios a la vez cambian de marca, clase o estado; dar de baja sigue siendo uno por uno, porque pide motivo. «Duplicar» copia todo menos serie, placa, fotos y documentos. El código ya pegado no cambia aunque cambie la clase.
+123. **Clases repetidas (11.5)**: la actualización une Teléfono fijo con Teléfono, Cama con Base de cama y Archivador-gavetero con Archivador. Los activos pasan con su historia y la clase sobrante queda desactivada, no borrada. Otras se unen en Configuración › Clases de activo.
+124. **Nombres iguales (11.6)**: a las habitaciones se les quitan los ceros a la izquierda («05» → «5»). Si en el mismo motel existen las dos, no se unen solas: Configuración › Habitaciones y áreas avisa, porque hay que confirmar a cuál pertenece cada activo. Las marcas parecidas (Confortfresh y ComfortFresh) se proponen y una persona elige cuál queda; las que solo cambian en mayúsculas o espacios se unen solas. Lo que decía «lectura dudosa» dentro de la serie pasa a «Dato por confirmar».
+125. **Tablero (11.1)**: «Elegir varios» está en «⋯». Se asigna o se cambia la prioridad de los que la persona puede tocar; los demás se informan y no se cambian.
+126. **Informes (11.3)**: abren en «Este mes» (antes, 30 días) y se comparan con el mismo tramo del mes anterior; otro rango, con los días inmediatamente anteriores. Más reportados sale en rojo y más cerrados en verde.
+127. **Auditoría (11.7)**: el servidor ya no envía el detalle crudo, solo la frase. Una cuenta cuyo usuario era la cédula sale sin usuario.
+128. **Usuarios (11.8)**: «Sin usar hace 30 días» cuenta desde el último uso o, si nunca entró, desde su creación. El aviso de motel sin usuarios no cuenta a quienes ven todos los moteles.
+129. **«No tiene acceso a esta unidad» (11.9)**: le salía al Superadministrador al abrir un registro de los moteles de presentación o ya borrado. Ahora dice «No existe o fue eliminado».
+130. **Etiquetas QR (11.10)**: 12 por hoja carta, con el color del motel. La hoja se ve blanca también en tema oscuro, porque es lo que se imprime. Las ya pegadas siguen sirviendo.
+131. **Fotos en dos tamaños (13)**: 480 px en listas y 1.000 px en la ficha, en WebP; la original se abre al tocarla. Se crean la primera vez que se piden y no entran al respaldo.
+132. **Ver de inmediato (13)**: Tablero, Mis tareas y Activos muestran lo último visto en ese dispositivo mientras llega lo nuevo. Se borra al salir o al entrar otra persona.
+133. **Seguridad (13)**: HSTS de un año solo por HTTPS y sin subdominios, para no decidir por los demás sistemas de ocloudev.lat. La CSP no deja cargar nada de otros sitios.
+134. **Respaldos (13)**: el diario ya existía. El día 1 de cada mes a las 3:47 a. m. se restaura el último en una base aparte (`logbook_prueba`), se compara y se borra esa base. Se puede hacer cuando se quiera con `sudo ./logbook.sh probar-respaldo`. Si algo falla o se atrasa, el Superadministrador recibe un aviso.
+135. **Errores de la app (13)**: registro propio en Configuración › Estado del sistema, sin servicios de terceros. No guarda lo que la persona escribió; los repetidos se suman en uno.
+
 ## Desarrollo
 
 Requisitos: Node 22 y PostgreSQL 16.

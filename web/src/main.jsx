@@ -5,20 +5,27 @@ import './styles.css';
 import { ProveedorApp, useApp, temaInicial } from './estado.jsx';
 import { ProveedorAvisos, Cargando } from './ui/componentes.jsx';
 import Marco from './Marco.jsx';
-import Ingreso from './paginas/Ingreso.jsx';
-import CambiarClave from './paginas/CambiarClave.jsx';
-import Tablero from './paginas/Tablero.jsx';
-import Reportar from './paginas/Reportar.jsx';
-import Detalle from './paginas/Detalle.jsx';
 import { Ventana } from './ui/ventana.jsx';
 import { protegerSalida } from './ui/historia.js';
 import { registrarServicio } from './pwa.js';
 import { anotarVersionApk } from './ui/apk.jsx';
 import { iniciarDeslizables } from './ui/deslizables.js';
+import { Fallas, vigilarFallas } from './ui/fallas.jsx';
+
+// §13 Cada pantalla se descarga aparte. Las del trabajo diario van primero: la que se está abriendo, enseguida; Mis tareas,
+// Reportar y la ficha del pendiente, apenas carga la app (quedan guardadas para usarlas sin señal).
+const DIARIAS = { tablero: () => import('./paginas/Tablero.jsx'), misTareas: () => import('./paginas/MisTareas.jsx'), reportar: () => import('./paginas/Reportar.jsx'), detalle: () => import('./paginas/Detalle.jsx'), ingreso: () => import('./paginas/Ingreso.jsx') };
+const primera = { '/': 'tablero', '/mis-tareas': 'misTareas', '/reportar': 'reportar', '/ingresar': 'ingreso' }[location.pathname] || (location.pathname.startsWith('/pendiente/') ? 'detalle' : null);
+if (primera) DIARIAS[primera]().catch(() => {});
+const Ingreso = lazy(DIARIAS.ingreso);
+const CambiarClave = lazy(() => import('./paginas/CambiarClave.jsx'));
+const Tablero = lazy(DIARIAS.tablero);
+const Reportar = lazy(DIARIAS.reportar);
+const Detalle = lazy(DIARIAS.detalle);
+const MisTareas = lazy(DIARIAS.misTareas);
 
 const Completar = lazy(() => import('./paginas/Completar.jsx'));
 const Escanear = lazy(() => import('./paginas/Escanear.jsx'));
-const MisTareas = lazy(() => import('./paginas/MisTareas.jsx'));
 const Rutina = lazy(() => import('./paginas/Rutina.jsx'));
 const Entrar = lazy(() => import('./paginas/Entrar.jsx'));
 const Ubicacion = lazy(() => import('./paginas/Ubicacion.jsx'));
@@ -45,7 +52,8 @@ const Herramienta = lazy(() => import('./paginas/Herramientas.jsx').then((m) => 
 
 document.documentElement.dataset.tema = temaInicial();
 protegerSalida();
-registrarServicio();
+vigilarFallas();
+registrarServicio(() => Promise.all([DIARIAS.misTareas(), DIARIAS.reportar(), DIARIAS.detalle(), DIARIAS.tablero()]));
 anotarVersionApk();
 
 function Protegida({ children }) {
@@ -100,7 +108,6 @@ function App() {
         <Route path="/entrar" element={<Entrar />} />
         <Route path="/imprimir/informe" element={<Protegida><ImprimirInforme /></Protegida>} />
         <Route path="/imprimir/lista" element={<Protegida><ImprimirLista /></Protegida>} />
-        <Route path="/qr" element={<Protegida><CodigosQR /></Protegida>} />
         <Route path="/verificar/:tipo/:id/:firma" element={<Verificar />} />
         <Route element={<Protegida><Marco /></Protegida>}>
           <Route index element={<Inicio />} />
@@ -122,6 +129,7 @@ function App() {
           <Route path="informes/lista" element={<ListaInforme />} />
           <Route path="auditoria" element={<Auditoria />} />
           <Route path="preventivo" element={<Navigate to="/cronograma?vista=preventivos" replace />} />
+          <Route path="qr" element={<CodigosQR />} />
           <Route path="activos" element={<Activos />} />
           <Route path="activos/completar" element={<Completar />} />
           <Route path="activos/:id" element={<Activo />} />
@@ -146,7 +154,7 @@ createRoot(document.getElementById('raiz')).render(
     <BrowserRouter>
       <ProveedorAvisos>
         <ProveedorApp>
-          <App />
+          <Fallas><App /></Fallas>
         </ProveedorApp>
       </ProveedorAvisos>
     </BrowserRouter>

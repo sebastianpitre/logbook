@@ -1,5 +1,6 @@
 // Importación inicial desde Excel: habitaciones, áreas y usuarios.
 // La web lee el archivo y envía las filas; aquí se buscan las columnas por su texto y se validan.
+import { nombreHabitacion } from './nombres.js';
 import { ROLES, NOMBRE_ROL, cedulaValida, limpiarCedula, limpiarUsuario, usuarioValido } from './constantes.js';
 
 export const normalizar = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -85,7 +86,8 @@ export function validarImportacion({ habitaciones = [], areas = [], usuarios = [
 
   for (const [hoja, lista] of [['habitaciones', habitaciones], ['areas', areas]]) {
     const vistos = new Set();
-    for (const x of lista) {
+    for (const x0 of lista) {
+      const x = hoja === 'habitaciones' && x0.nombre ? { ...x0, nombre: nombreHabitacion(x0.nombre) } : x0;
       const u = buscarUnidad(x.unidad);
       if (!u) { errores.push({ hoja, fila: x.fila, mensaje: `Unidad «${x.unidad}» no existe. Use la sigla (ej. ALD).` }); continue; }
       if (!x.nombre) { errores.push({ hoja, fila: x.fila, mensaje: 'Falta el nombre o número.' }); continue; }

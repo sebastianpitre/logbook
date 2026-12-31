@@ -118,6 +118,7 @@ export function rutasUsuarios(app, { db, eventos, cerrarSesiones }) {
     const { rows } = await db.query(
       `select u.*, case when u.bloqueado_hasta > now() then u.bloqueado_hasta end as bloqueo_intentos, r.nombre as nombre_rol, r.permisos as permisos_rol,
               r.todas_unidades as rol_todas, (select count(*)::int from sesiones s where s.usuario_id = u.id and s.expira > now()) as sesiones,
+              greatest(u.ultimo_ingreso, (select max(s.ultima_actividad) from sesiones s where s.usuario_id = u.id)) as ultimo_uso,
               coalesce(array_agg(x.unidad_id order by x.unidad_id) filter (where x.unidad_id is not null), '{}') as unidades
          from usuarios u left join roles r on r.codigo = u.rol left join usuario_unidades x on x.usuario_id = u.id
         where u.rol <> '${SUPERADMIN}' and not u.demostracion and ${where} group by u.id, r.codigo order by u.activo desc, u.nombre`, valores);
@@ -127,7 +128,7 @@ export function rutasUsuarios(app, { db, eventos, cerrarSesiones }) {
       return {
         id: r.id, usuario: r.usuario, cedula: r.cedula, nombre: r.nombre, cargo: r.cargo, rol: r.rol, nombreRol: r.nombre_rol || NOMBRE_ROL[r.rol] || r.rol,
         activo: r.activo, compartido: r.compartido, debeCambiar: r.debe_cambiar_clave, todas: !!r.rol_todas || r.todas_unidades, todasPropia: r.todas_unidades,
-        unidades: r.unidades, ultimoIngreso: r.ultimo_ingreso, creado: r.creado, nombresFrecuentes: r.nombres_frecuentes || [], bloqueadoHasta: r.bloqueo_intentos,
+        unidades: r.unidades, ultimoIngreso: r.ultimo_ingreso, ultimoUso: r.ultimo_uso, creado: r.creado, nombresFrecuentes: r.nombres_frecuentes || [], bloqueadoHasta: r.bloqueo_intentos,
         suspendido, suspendidoHasta: suspendido ? r.suspendido_hasta : null, suspensionMotivo: suspendido ? r.suspension_motivo : null,
         permisosMas: mas, permisosMenos: menos, personalizados: mas.length > 0 || menos.length > 0,
         permisos: permisosEfectivos({ rol: r.rol, permisosRol: r.permisos_rol || [], mas, menos }),

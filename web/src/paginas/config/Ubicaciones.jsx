@@ -4,9 +4,10 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../../api.js';
 import { useApp } from '../../estado.jsx';
 import Icon from '../../ui/Icon.jsx';
-import { ChipsMotel, TituloMotel } from '../../ui/motel.jsx';
+import { ChipsMotel, NombreMotel, TituloMotel } from '../../ui/motel.jsx';
 import { Enlace } from '../../ui/ventana.jsx';
 import { buscador, textoBusqueda, textoLugar } from '@logica/busqueda.js';
+import { plural } from '@logica/texto.js';
 import { compararLugares } from '@logica/orden.js';
 import { Modal, useAvisos, useConfirmar } from '../../ui/componentes.jsx';
 
@@ -34,11 +35,13 @@ export default function Ubicaciones() {
     return catalogo.ubicaciones.filter((u) => cumple(textoBusqueda(un.get(u.unidadId)?.nombre, un.get(u.unidadId)?.sigla, textoLugar(u.clase, u.nombre), u.tipo))).sort((a, b) => a.unidadId - b.unidadId || compararLugares(a, b));
   }, [q, catalogo]);
   const [lista, setLista] = useState([]);
+  const [repetidas, setRepetidas] = useState([]);
   const [agregar, setAgregar] = useState(null);
   const [editar, setEditar] = useState(null);
   const [confirmar, nodoConfirmar] = useConfirmar();
   const cargar = () => unidadId && api.get(`/api/ubicaciones?unidad=${unidadId}`).then(setLista).catch((e) => avisar(e.message, 'error'));
   useEffect(() => { cargar(); }, [unidadId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { api.get('/api/ubicaciones/repetidas').then(setRepetidas).catch(() => {}); }, [lista]);
   const habitaciones = useMemo(() => lista.filter((u) => u.clase === 'habitacion').sort(compararLugares), [lista]);
   const areas = useMemo(() => lista.filter((u) => u.clase === 'area').sort(compararLugares), [lista]);
 
@@ -98,6 +101,11 @@ export default function Ubicaciones() {
           {!hallados.length && <li className="tenue">Ninguna habitación o área coincide.</li>}
         </ul></section>
       ) : <>
+        {repetidas.map((r) => (
+          <div key={r.nombres[0].id} className="banda alerta"><Icon n="alerta" />
+            <span className="crece"><NombreMotel id={r.unidadId} /> tiene la misma habitación escrita de varias formas: {r.nombres.map((x, i) => <span key={x.id}>{i > 0 && ' y '}<Enlace to={`/ubicacion/${x.id}`}>«{x.nombre}»</Enlace> ({plural(x.activos, 'activo', 'activos')})</span>)}.
+              Pase los activos a una sola y desactive la otra.</span></div>
+        ))}
         <ChipsMotel valor={unidadId} onCambio={(id) => id && setUnidadId(id)} todas={null} />
         <div className="rejilla-informe">
           {bloque('Habitaciones', 'habitacion', habitaciones)}

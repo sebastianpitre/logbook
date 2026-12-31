@@ -1,6 +1,7 @@
 import pg from 'pg';
 import { colorInicial } from './logic/unidades.js';
 import { codigoRutina, listaDe } from './logic/rutinas.js';
+import { ordenarNombres } from './ordenar.js';
 
 pg.types.setTypeParser(1082, (v) => v); // date → 'AAAA-MM-DD' sin zona horaria
 pg.types.setTypeParser(20, (v) => Number(v)); // bigint → number
@@ -841,6 +842,33 @@ create index if not exists compras_pedidas_reporte on compras_pedidas(reporte_id
 -- §10 «Volvió a fallar»: el reporte nuevo queda unido al que ya se había cerrado
 alter table reportes add column if not exists repite_id int references reportes(id) on delete set null;
 create index if not exists reportes_repite on reportes(repite_id) where repite_id is not null;
+-- Solicitud 30/12/2026, fase 3. §11.6 Lista de marcas (varias formas de escribirla llevan al mismo nombre) y dudas aparte del dato
+create table if not exists marcas (
+  clave text primary key,
+  nombre text not null,
+  creado timestamptz not null default now()
+);
+alter table equipos add column if not exists por_confirmar text;
+-- §13 Registro propio de errores: se agrupan por huella, sin datos personales ni contenido de formularios
+create table if not exists errores_app (
+  id serial primary key,
+  huella text not null unique,
+  origen text not null check (origen in ('web', 'servidor')),
+  mensaje text not null,
+  pila text,
+  pantalla text,
+  version text,
+  dispositivo text,
+  usuario_id int references usuarios(id) on delete set null,
+  veces int not null default 1,
+  primero timestamptz not null default now(),
+  ultimo timestamptz not null default now(),
+  revisado_en timestamptz
+);
+create index if not exists errores_app_ultimo on errores_app(ultimo desc);
+-- §13 Las listas consultan por activo, por unidad y por fecha: sin estos índices se recorría toda la tabla
+create index if not exists reportes_equipo on reportes(equipo_id) where equipo_id is not null;
+create index if not exists equipos_unidad on equipos(unidad_id);
 `;
 
 /** Lo que la migración hace con lógica de la aplicación (idempotente, dentro del mismo candado). */
@@ -853,6 +881,7 @@ async function completar(c) {
     await c.query('update unidades set color = $2 where id = $1 and color is null', [u.id, color]);
   }
   await convertirEnRutinas(c, 'HOL', ['HOL-0004', 'HOL-0005', 'HOL-0006', 'HOL-0007', 'HOL-0009', 'HOL-0010']);
+  await ordenarNombres(c);
 }
 
 /**

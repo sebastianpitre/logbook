@@ -9,6 +9,8 @@ import { leerTabla, validarImportacion, normalizar } from './logic/importar.js';
 import { formatoNit } from './logic/texto.js';
 import { P } from './logic/permisos.js';
 import { colorInicial, colorUnidadValido, COLORES_UNIDAD } from './logic/unidades.js';
+import { nombreHabitacion } from './logic/nombres.js';
+import { habitacionesRepetidas } from './ordenar.js';
 
 const ORDEN_NATURAL = `nullif(substring(nombre from '^[0-9]+'), '')::numeric nulls last, lower(substring(nombre from '^[0-9]*(.*)$'))`;
 
@@ -43,14 +45,14 @@ export function rutasCatalogo(app, { db, eventos, alfil = null }) {
       db.query('select * from prioridades order by orden'),
       leerUbicaciones(db, u),
       leerAjustes(db),
-      db.query('select id, nombre, sigla, grupo, campos, obligatorios, vida_util_anos, activa, orden from clases_activo where ($1 or not demostracion) order by orden, nombre', [!!u.demo]),
+      db.query('select id, nombre, sigla, grupo, campos, obligatorios, vida_util_anos, activa, orden from clases_activo where ($1 or not demostracion)', [!!u.demo]),
       db.query(`select valor from ajustes where clave = 'empresa'`),
     ]);
     const e = emp.rows[0]?.valor || {};
     return {
       unidades: unidades.rows.map(mapUnidad), categorias: categorias.rows.map(mapCategoria), prioridades: prioridades.rows.map(mapPrioridad),
       ubicaciones, ajustes, motivosEspera: MOTIVOS_ESPERA,
-      clasesActivo: clases.rows.map((c) => ({ id: c.id, nombre: c.nombre, sigla: c.sigla, grupo: c.grupo, campos: c.campos || [], obligatorios: c.obligatorios || [],
+      clasesActivo: clases.rows.sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')).map((c) => ({ id: c.id, nombre: c.nombre, sigla: c.sigla, grupo: c.grupo, campos: c.campos || [], obligatorios: c.obligatorios || [],
         vidaUtilAnos: c.vida_util_anos == null ? null : Number(c.vida_util_anos), activa: c.activa })), tiposHabitacion: TIPOS_HABITACION, tiposEquipo: TIPOS_EQUIPO, iconos: ICONOS_CATEGORIA,
       // Para el encabezado de los Excel (12.6)
       empresa: { razonSocial: e.razonSocial || '', nit: formatoNit(e.nit), nombreCorto: e.nombreCorto || e.razonSocial || 'Logbook' },
@@ -102,6 +104,12 @@ export function rutasCatalogo(app, { db, eventos, alfil = null }) {
     return leerUbicaciones(db, req.usuario, { unidadId, soloActivas: req.query.activas === '1' });
   });
 
+  // §11.6 «5» y «05» en el mismo motel: el sistema no adivina cuál sobra, lo muestra para que una persona decida
+  app.get('/api/ubicaciones/repetidas', async (req) => {
+    if (!P.ubicaciones(req.usuario)) throw prohibido();
+    return habitacionesRepetidas(db, req.usuario.todas ? null : req.usuario.unidades);
+  });
+
   const esquemaUbicacion = { type: 'object', additionalProperties: false, properties: {
     unidadId: { type: 'integer' }, clase: { enum: ['habitacion', 'area'] }, nombre: { type: 'string', minLength: 1, maxLength: 60 },
     tipo: { type: ['string', 'null'], maxLength: 40 }, activa: { type: 'boolean' }, orden: { type: 'integer' } } };
@@ -109,7 +117,9 @@ export function rutasCatalogo(app, { db, eventos, alfil = null }) {
   app.post('/api/ubicaciones', { schema: { body: { ...esquemaUbicacion, required: ['unidadId', 'clase', 'nombre'] } } }, async (req) => {
     if (!P.ubicaciones(req.usuario)) throw prohibido();
     exigirUnidad(req, req.body.unidadId);
-    const b = req.body;
+    // §11.6 Un solo formato de número: sin ceros a la izquierda
+    const b = { ...req.body, nombre: req.body.clase === 'habitacion' ? nombreHabitacion(req.body.nombre) : req.body.nombre.trim() };
+    if (!b.nombre) throw invalido('Escriba el nombre.');
     const { rows } = await db.query('insert into ubicaciones (unidad_id, clase, nombre, tipo) values ($1, $2, $3, $4) returning *',
       [b.unidadId, b.clase, b.nombre.trim(), b.clase === 'habitacion' ? (b.tipo?.trim() || null) : null])
       .catch((e) => errorUnico(e, `Ya existe «${b.nombre.trim()}» en esa unidad.`));
@@ -127,7 +137,7 @@ export function rutasCatalogo(app, { db, eventos, alfil = null }) {
     const { unidadId, clase, tipo } = req.body;
     let creadas = 0;
     await tx(db, async (c) => {
-      for (const n of [...new Set(req.body.nombres.map((x) => x.trim()).filter(Boolean))]) {
+      for (const n of [...new Set(req.body.nombres.map((x) => (clase === 'habitacion' ? nombreHabitacion(x) : x.trim())).filter(Boolean))]) {
         const r = await c.query(`insert into ubicaciones (unidad_id, clase, nombre, tipo) values ($1, $2, $3, $4)
           on conflict (unidad_id, clase, lower(nombre)) do nothing`, [unidadId, clase, n, clase === 'habitacion' ? (tipo || null) : null]);
         creadas += r.rowCount;
@@ -143,12 +153,13 @@ export function rutasCatalogo(app, { db, eventos, alfil = null }) {
     const { rows: [ub] } = await db.query('select * from ubicaciones where id = $1', [req.params.id]);
     if (!ub) throw noEncontrado();
     exigirUnidad(req, ub.unidad_id);
-    const b = req.body;
+    const b = { ...req.body };
+    if (b.nombre && ub.clase === 'habitacion') b.nombre = nombreHabitacion(b.nombre);
     const { rows } = await db.query(`update ubicaciones set nombre = coalesce($2, nombre), tipo = case when $5::boolean then $3 else tipo end,
       activa = coalesce($4, activa), orden = coalesce($6, orden) where id = $1 returning *`,
     [ub.id, b.nombre?.trim() ?? null, b.tipo?.trim() || null, b.activa ?? null, 'tipo' in b, b.orden ?? null])
       .catch((e) => errorUnico(e, `Ya existe «${b.nombre}» en esa unidad.`));
-    await auditar(db, req, 'ubicacion_editada', { id: ub.id, nombre: ub.nombre, ...b });
+    await auditar(db, req, 'ubicacion_editada', { id: ub.id, unidadId: ub.unidad_id, antes: ub.nombre, ...b, nombre: rows[0].nombre });
     avisarCambio();
     return mapUbicacion(rows[0]);
   });

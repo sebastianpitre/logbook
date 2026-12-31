@@ -13,6 +13,7 @@ import { esFechaValida, inicioDia, finDia, hoyBogota, formatoFecha } from './log
 import { P, tiene } from './logic/permisos.js';
 import { lugarCorto } from './logic/unidades.js';
 import { condiciones, SQL_TEXTO, SQL_LUGAR } from './logic/busqueda.js';
+import { auditar } from './auditoria.js';
 
 const ORDEN_PRIORIDAD = '(select orden from prioridades p where p.codigo = r.prioridad)';
 
@@ -179,7 +180,7 @@ export function rutasReportes(app, { db, eventos, notificar }) {
   // ---------- Detalle
   app.get('/api/reportes/:id', async (req) => {
     const rep = await leerReporte(db, Number(req.params.id) || 0);
-    if (!rep) throw noEncontrado('El pendiente no existe.');
+    if (!rep) throw noEncontrado('El pendiente no existe o fue eliminado.');
     exigirUnidad(req, rep.unidadId);
     const [fotos, hist, coms, mats, equipo, bloqueo] = await Promise.all([
       db.query('select id, tipo, comentario_id, creado from reporte_fotos where reporte_id = $1 order by id', [rep.id]),
@@ -294,7 +295,7 @@ export function rutasReportes(app, { db, eventos, notificar }) {
   app.put('/api/reportes/:id/activo', { schema: { body: { type: 'object', required: ['equipoId'], additionalProperties: false, properties: { equipoId: { type: ['integer', 'null'] } } } } }, async (req) => {
     const u = req.usuario;
     const rep = await leerReporte(db, Number(req.params.id) || 0);
-    if (!rep) throw noEncontrado('El pendiente no existe.');
+    if (!rep) throw noEncontrado('El pendiente no existe o fue eliminado.');
     exigirUnidad(req, rep.unidadId);
     if (!(tiene(u, 'pendientes.asignar') || rep.responsableId === u.id || rep.reportadoPorId === u.id)) throw prohibido();
     if (!ABIERTOS.includes(rep.estado)) throw invalido('El pendiente ya está cerrado.');
@@ -322,12 +323,45 @@ export function rutasReportes(app, { db, eventos, notificar }) {
   app.post('/api/reportes/:id/:accion', { schema: { body: esquemaAccion } }, async (req) => {
     const accion = req.params.accion;
     if (!ACCIONES[accion] || accion === 'comentar') throw noEncontrado('Acción desconocida.');
+    return aplicarAccion(req, Number(req.params.id) || 0, accion, req.body || {});
+  });
+
+  // §11.1 Asignar o cambiar la prioridad de varios a la vez. Cada uno pasa por las mismas reglas que si se hiciera solo;
+  // los que no se puedan (ya cerrados, persona sin ese motel…) se informan y los demás quedan hechos.
+  app.post('/api/pendientes/lote', { schema: { body: { type: 'object', required: ['ids', 'accion'], additionalProperties: false, properties: {
+    ids: { type: 'array', minItems: 1, maxItems: 200, items: { type: 'integer' } }, accion: { enum: ['asignar', 'prioridad'] },
+    responsableId: { type: 'integer' }, prioridad: { type: 'string', maxLength: 20 } } } } }, async (req) => {
+    const { accion, responsableId, prioridad } = req.body;
+    if (!tiene(req.usuario, accion === 'asignar' ? 'pendientes.asignar' : 'pendientes.prioridad')) throw prohibido();
+    if (accion === 'asignar' ? !responsableId : !prioridad) throw invalido('Elija el valor nuevo.');
+    const ids = [...new Set(req.body.ids)];
+    const { rows } = await db.query('select id, codigo, unidad_id, responsable_id, prioridad from reportes where id = any($1)', [ids]);
+    for (const id of new Set(rows.map((r) => r.unidad_id))) exigirUnidad(req, id);
+    let cambiados = 0;
+    const omitidos = [];
+    for (const id of ids) {
+      const r = rows.find((x) => x.id === id);
+      if (!r) { omitidos.push({ codigo: null, motivo: 'no existe o fue eliminado' }); continue; }
+      if (accion === 'asignar' ? r.responsable_id === responsableId : r.prioridad === prioridad) continue; // ya estaba así
+      try { await aplicarAccion(req, id, accion, accion === 'asignar' ? { responsableId } : { prioridad }); cambiados++; } catch (e) {
+        if (!(e.statusCode < 500)) throw e;
+        omitidos.push({ codigo: r.codigo, motivo: e.message });
+      }
+    }
+    if (cambiados) {
+      const { rows: [n] } = accion === 'asignar' ? await db.query('select nombre from usuarios where id = $1', [responsableId]) : await db.query('select nombre from prioridades where codigo = $1', [prioridad]);
+      await auditar(db, req, 'pendientes_lote', { campo: accion === 'asignar' ? 'responsableId' : 'prioridad', valor: n?.nombre, cantidad: cambiados,
+        unidadId: new Set(rows.map((r) => r.unidad_id)).size === 1 ? rows[0].unidad_id : undefined });
+    }
+    return { cambiados, omitidos };
+  });
+
+  async function aplicarAccion(req, id, accion, b) {
     const u = req.usuario;
-    const b = req.body || {};
     const nombre = nombreActor(u, b.nombre);
     const resultado = await tx(db, async (c) => {
-      const { rows: [r] } = await c.query('select * from reportes where id = $1 for update', [Number(req.params.id) || 0]);
-      if (!r) throw noEncontrado('El pendiente no existe.');
+      const { rows: [r] } = await c.query('select * from reportes where id = $1 for update', [id]);
+      if (!r) throw noEncontrado('El pendiente no existe o fue eliminado.');
       exigirUnidad(req, r.unidad_id);
       const { rows: [bq] } = await c.query('select count(*)::int as n from bloqueos where reporte_id = $1 and hasta is null', [r.id]);
       const actual = { estado: r.estado, responsableId: r.responsable_id, prioridad: r.prioridad, fueraDeServicio: bq.n > 0, reportadoPorId: r.reportado_por, terminadoPorId: r.terminado_por };
@@ -452,14 +486,14 @@ export function rutasReportes(app, { db, eventos, notificar }) {
         motivo: 'Ahora es muy urgente' });
     }
     return rep;
-  });
+  }
 
   // ---------- Comentarios y avances (con fotos)
   app.post('/api/reportes/:id/comentarios', { schema: { body: { type: 'object', additionalProperties: false, properties: {
     texto: { type: 'string', maxLength: 1000 }, fotos: { type: 'array', items: { type: 'integer' }, maxItems: 3 }, nombre: { type: ['string', 'null'], maxLength: 80 } } } } }, async (req) => {
     const u = req.usuario;
     const rep = await leerReporte(db, Number(req.params.id) || 0);
-    if (!rep) throw noEncontrado('El pendiente no existe.');
+    if (!rep) throw noEncontrado('El pendiente no existe o fue eliminado.');
     exigirUnidad(req, rep.unidadId);
     const v = validarAccion('comentar', rep, u, { comentario: req.body.texto, fotos: req.body.fotos });
     if (v.error) throw invalido(v.error);
@@ -483,7 +517,7 @@ export function rutasReportes(app, { db, eventos, notificar }) {
     materiales: { type: 'array', maxItems: 40 }, contratista: { type: ['string', 'null'], maxLength: 120 }, costoContratista: { type: ['number', 'null'] }, costoManoObra: { type: ['number', 'null'] } } } } }, async (req) => {
     const u = req.usuario;
     const rep = await leerReporte(db, Number(req.params.id) || 0);
-    if (!rep) throw noEncontrado('El pendiente no existe.');
+    if (!rep) throw noEncontrado('El pendiente no existe o fue eliminado.');
     exigirUnidad(req, rep.unidadId);
     if (!P.materiales(u) || (!tiene(u, 'pendientes.asignar') && rep.responsableId !== u.id)) throw prohibido();
     if (rep.estado === 'anulado') throw invalido('El pendiente está anulado.');

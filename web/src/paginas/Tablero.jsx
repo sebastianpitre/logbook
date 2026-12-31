@@ -12,6 +12,8 @@ import { TareasProximas } from '../ui/cronograma.jsx';
 import { ChipsMotel, FranjaMotel, GruposMotel, TituloMotel } from '../ui/motel.jsx';
 import { SelectorUbicacion, nombreLugar } from '../ui/lugares.jsx';
 import { Enlace, useAbrir } from '../ui/ventana.jsx';
+import { BarraSeleccion } from '../ui/piezas.jsx';
+import { guardarCopia, leerCopia } from '../ui/copia.js';
 import { alLiberar } from '../ui/historia.js';
 import { Cargando, Modal, PillEstado, PillPrioridad, Semaforo, TarjetaReporte, Vacio, fechaHora, pesos, useAvisos, useEscritorio } from '../ui/componentes.jsx';
 import { estadoPush, activarPush } from '../pwa.js';
@@ -44,7 +46,7 @@ const VISTAS_FIJAS = [
 ];
 
 export default function Tablero() {
-  const { catalogo, ahora, ordenPrioridad, puede, usuario, unidad, prioridad, categoria, ubicacion } = useApp();
+  const { catalogo, ahora, ordenPrioridad, puede, tiene, usuario, unidad, prioridad, categoria, ubicacion } = useApp();
   const [unidadId, setUnidadId] = useUnidadPantalla();
   const escritorio = useEscritorio();
   // 7.7 Vista en tabla para escritorio (gerencia la abre por defecto; quien supervisa o ve informes puede elegirla)
@@ -64,6 +66,11 @@ export default function Tablero() {
   const [verVistas, setVerVistas] = useState(false);
   const [responsables, setResponsables] = useState([]);
   const [nuevos, setNuevos] = useState(new Set());
+  // §11.1 Elegir varios para asignarlos o cambiarles la prioridad (null: no se está eligiendo)
+  const [sel, setSel] = useState(null);
+  const [lote, setLote] = useState('');
+  const puedeAsignar = tiene('pendientes.asignar'), puedePrioridad = tiene('pendientes.prioridad');
+  const conLote = puedeAsignar || puedePrioridad;
   const anteriores = useRef(null);
   const pedido = useRef(null);
 
@@ -89,9 +96,11 @@ export default function Tablero() {
       }
       anteriores.current = new Set(r.filas.map((x) => `${x.id}|${x.actualizado}`));
       setDatos(r); setError('');
+      guardarCopia(usuario.id, 'tablero', consulta, r);
     } catch (e) { if (!esCancelada(e)) setError(e.message); }
-  }, [consulta]);
-  useEffect(() => { anteriores.current = null; setDatos(null); cargar(); return () => pedido.current?.abort(); }, [cargar]);
+  }, [consulta, usuario.id]);
+  // §13 Primero lo último que se vio; lo de ahora llega por detrás
+  useEffect(() => { anteriores.current = null; setDatos(leerCopia(usuario.id, 'tablero', consulta)?.d || null); setSel((s) => (s ? new Set() : s)); cargar(); return () => pedido.current?.abort(); }, [cargar]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { api.get('/api/responsables').then(setResponsables).catch(() => {}); }, []);
   const indicadorJalar = useJalarParaActualizar(cargar);
   const espera = useRef(null);
@@ -137,6 +146,7 @@ export default function Tablero() {
     filtros.hasta && ['hasta', `Hasta ${formatoFecha(filtros.hasta)}`],
   ].filter(Boolean);
 
+  const elegir = (id) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const exportar = async () => {
     const { exportarLista } = await import('../ui/exportar.js');
     exportarLista(filas, catalogo).catch((e) => avisar(e.message, 'error'));
@@ -148,6 +158,7 @@ export default function Tablero() {
       <Cabecera titulo="Pendientes" sub={datos ? `${plural(filas.length, 'pendiente', 'pendientes')} · ${vista.t.toLowerCase()}` : ' '} sinBuscar sinBarra
         principal={{ t: 'Reportar daño', i: 'camara', a: '/reportar', clase: 'btn-accion' }}
         mas={[
+          conLote && filas.length > 0 && { i: 'lista', t: sel ? 'Dejar de elegir' : 'Elegir varios', onClick: () => setSel(sel ? null : new Set()) },
           { i: 'etiqueta', t: 'Vistas guardadas', onClick: () => setVerVistas(true) },
           { i: 'tabla', t: 'Descargar Excel', onClick: exportar, off: filas.length ? null : 'No hay pendientes en la lista' },
           { i: 'descargar', t: 'Descargar PDF', onClick: () => abrirDocumento(`/api/reportes/pdf?${documento}`, { descargar: true }).catch((e) => avisar(e.message, 'error')), off: filas.length ? null : 'No hay pendientes en la lista' },
@@ -193,16 +204,55 @@ export default function Tablero() {
             texto={otros > 0 ? `Hay ${plural(otros, 'pendiente', 'pendientes')} en otros moteles.` : vista.k === 'abiertos' && !fichas.length && !q ? 'No hay daños pendientes. Cuando alguien reporte uno, aparecerá aquí al instante.' : null}
             accion={fichas.length || q ? <button className="btn" onClick={() => { setTexto(''); fijar({ q: '', ...Object.fromEntries(CAMPOS.map((c) => [c, ''])) }); }}>Limpiar</button>
               : vista.k === 'abiertos' ? <Link to="/reportar" className="btn btn-accion"><Icon n="camara" />Reportar daño</Link> : null} /></div>
-        ) : enTabla ? <TablaPendientes filas={filas} nuevos={nuevos} agrupar={!unidadId && catalogo.unidades.length > 1} /> : (
+        ) : enTabla ? <TablaPendientes filas={filas} nuevos={nuevos} agrupar={!unidadId && catalogo.unidades.length > 1} sel={conLote ? sel || new Set() : null} onElegir={elegir} onVarios={(ids, si) => setSel((s) => { const n = new Set(s); for (const id of ids) if (si) n.add(id); else n.delete(id); return n.size ? n : null; })} /> : (
           <GruposMotel filas={ordenadas} agrupar={!unidadId} texto={(n) => (vista.k === 'abiertos' ? plural(n, 'abierto', 'abiertos') : n)}>
-            {(l) => <div className="lista-tarjetas">{l.map((r) => <TarjetaReporte key={r.id} r={r} conMotel={false} nueva={nuevos.has(r.id)} serie={serie} />)}</div>}
+            {(l) => <div className="lista-tarjetas">{l.map((r) => (sel ? <label key={r.id} className={`tarjeta-elegir ${sel.has(r.id) ? 'elegida' : ''}`}><input type="checkbox" checked={sel.has(r.id)} onChange={() => elegir(r.id)} aria-label={`Elegir ${r.codigo}`} /><span className="crece" inert=""><TarjetaReporte r={r} conMotel={false} /></span></label>
+              : <TarjetaReporte key={r.id} r={r} conMotel={false} nueva={nuevos.has(r.id)} serie={serie} />))}</div>}
           </GruposMotel>
         )}
         {datos && datos.total > (datos.filas?.length || 0) && <p className="tenue peq" style={{ textAlign: 'center' }}>Se muestran los primeros {datos.filas.length} de {datos.total}. Use los filtros para ver el resto.</p>}
+        {sel && <BarraSeleccion n={sel.size} total={filas.length} onTodos={() => setSel(new Set(filas.map((r) => r.id)))} onCerrar={() => setSel(null)}
+          principal={puedeAsignar ? { t: 'Asignar', i: 'persona', onClick: () => setLote('asignar') } : null} segunda={puedePrioridad ? { t: 'Prioridad', i: 'bandera', onClick: () => setLote('prioridad') } : null} />}
       </div>
+      {lote && <DialogoLote accion={lote} filas={filas.filter((r) => sel?.has(r.id))} onCerrar={() => setLote('')} onListo={() => { setLote(''); setSel(null); cargar(); }} />}
       {verFiltros && <Filtros filtros={filtros} unidadId={unidadId} vista={vista} q={q} responsables={responsables} filas={datos?.filas || []} onCerrar={() => setVerFiltros(false)} onAplicar={(f) => { setVerFiltros(false); alLiberar(() => fijar(f)); }} />}
       {verVistas && <Vistas actual={params} onCerrar={() => setVerVistas(false)} onElegir={(p) => { setVerVistas(false); alLiberar(() => { const n = new URLSearchParams(p); setTexto(n.get('q') || ''); setParams(n, { replace: true }); }); }} />}
     </>
+  );
+}
+
+/** §11.1 Asignar o cambiar la prioridad de los elegidos. */
+function DialogoLote({ accion, filas, onCerrar, onListo }) {
+  const { catalogo } = useApp();
+  const avisar = useAvisos();
+  const [valor, setValor] = useState('');
+  const [personas, setPersonas] = useState(null);
+  const [enviando, setEnviando] = useState(false);
+  const [omitidos, setOmitidos] = useState(null);
+  const moteles = [...new Set(filas.map((r) => r.unidadId))];
+  // Solo quien puede trabajar en todos los moteles elegidos
+  useEffect(() => {
+    if (accion !== 'asignar') return;
+    Promise.all(moteles.map((id) => api.get(`/api/responsables?unidad=${id}`))).then((l) => setPersonas((l[0] || []).filter((p) => l.every((x) => x.some((y) => y.id === p.id))))).catch((e) => { avisar(e.message, 'error'); setPersonas([]); });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const enviar = async () => {
+    setEnviando(true);
+    try {
+      const r = await api.post('/api/pendientes/lote', { ids: filas.map((x) => x.id), accion, ...(accion === 'asignar' ? { responsableId: Number(valor) } : { prioridad: valor }) });
+      avisar(r.cambiados ? `${plural(r.cambiados, 'pendiente cambiado', 'pendientes cambiados')}.` : 'Ya estaban así.');
+      if (r.omitidos.length) { setOmitidos(r.omitidos); setEnviando(false); } else onListo();
+    } catch (e) { avisar(e.message, 'error'); setEnviando(false); }
+  };
+  if (omitidos) return <Modal titulo="Estos no se cambiaron" onCerrar={onListo} sinPreguntar pie={<button className="btn btn-primario" onClick={onListo}>Entendido</button>}><ul className="lista-simple">{omitidos.map((x, i) => <li key={i}><span className="crece"><strong>{x.codigo || 'Pendiente'}</strong> {x.motivo}</span></li>)}</ul></Modal>;
+  return (
+    <Modal titulo={`${accion === 'asignar' ? 'Asignar' : 'Cambiar la prioridad de'} ${plural(filas.length, 'pendiente', 'pendientes')}`} onCerrar={onCerrar} sinPreguntar
+      pie={<><button className="btn" onClick={onCerrar}>Cancelar</button><button className="btn btn-primario" disabled={!valor || enviando || filas.length > 200} onClick={enviar}>{enviando ? 'Guardando…' : accion === 'asignar' ? 'Asignar' : 'Cambiar'}</button></>}>
+      {accion === 'asignar' ? (
+        <label className="campo"><span>Responsable</span><select className="entrada" value={valor} disabled={!personas} onChange={(e) => setValor(e.target.value)}><option value="">{personas ? 'Elegir…' : 'Cargando…'}</option>{(personas || []).map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}</select>
+          {personas && !personas.length && <small className="tenue">Nadie trabaja en todos esos moteles. Elija pendientes de un solo motel.</small>}</label>
+      ) : <label className="campo"><span>Prioridad nueva</span><select className="entrada" value={valor} onChange={(e) => setValor(e.target.value)}><option value="">Elegir…</option>{catalogo.prioridades.map((p) => <option key={p.codigo} value={p.codigo}>{p.nombre}</option>)}</select></label>}
+      {filas.length > 200 && <p className="texto-alta">Máximo 200 a la vez: elija menos.</p>}
+    </Modal>
   );
 }
 
@@ -296,8 +346,9 @@ function BannerAvisos() {
 }
 
 /** Tabla densa para escritorio: se ordena por cualquier columna (y se recuerda) y cada fila abre el pendiente. */
-function TablaPendientes({ filas, nuevos, agrupar }) {
-  const { ordenPrioridad, ahora, catalogo } = useApp();
+function TablaPendientes({ filas, nuevos, agrupar, sel = null, onElegir, onVarios }) {
+  const { ordenPrioridad, ahora, catalogo, unidad } = useApp();
+  const casilla = (l, t, Celda = 'td') => <Celda className="celda-elegir"><label><input type="checkbox" checked={l.length > 0 && l.every((r) => sel.has(r.id))} onChange={(e) => onVarios(l.map((r) => r.id), e.target.checked)} aria-label={t} /></label></Celda>;
   const abrir = useAbrir();
   const [orden, setOrdenRaw] = useState(() => leerLocal('logbook:tablero-orden', { k: 'prioridad', asc: true }));
   const setOrden = (o) => { setOrdenRaw(o); guardarLocal('logbook:tablero-orden', o); };
@@ -331,12 +382,13 @@ function TablaPendientes({ filas, nuevos, agrupar }) {
   return (
     <div className="panel tabla-envoltura">
       <table className="tabla tabla-pendientes">
-        <thead><tr>{COLS.map(cab)}</tr></thead>
+        <thead><tr>{sel && casilla(filas, 'Elegir todos', 'th')}{COLS.map(cab)}</tr></thead>
         {grupos.map(([id, l]) => (
           <tbody key={id || 0}>
-            {id && <tr className="fila-motel"><td colSpan={COLS.length}><TituloMotel id={id} nota={l.length} /></td></tr>}
+            {id && <tr className="fila-motel">{sel && casilla(l, `Elegir los de ${unidad(id)?.nombre}`)}<td colSpan={COLS.length}><TituloMotel id={id} nota={l.length} /></td></tr>}
             {l.map((r) => (
-              <tr key={r.id} className={nuevos.has(r.id) ? 'nueva' : ''} onClick={() => abrir(`/pendiente/${r.id}`, serie)} style={{ cursor: 'pointer' }}>
+              <tr key={r.id} className={`${nuevos.has(r.id) ? 'nueva' : ''} ${sel?.has(r.id) ? 'elegida' : ''}`} onClick={() => abrir(`/pendiente/${r.id}`, serie)} style={{ cursor: 'pointer' }}>
+                {sel && <td className="celda-elegir" onClick={(e) => e.stopPropagation()}><label><input type="checkbox" checked={sel.has(r.id)} onChange={() => onElegir(r.id)} aria-label={`Elegir ${r.codigo}`} /></label></td>}
                 <td><strong>{lugarCorto(r)}</strong>{r.fueraDeServicio && !['verificado', 'anulado'].includes(r.estado) && <span className="pill fuera" style={{ marginLeft: 6 }}><Icon n="bloqueo" t={12} />F. S.</span>}</td>
                 <td className="ancho" title={r.titulo}><span className="cortar" style={{ display: 'block' }}>{r.titulo}</span></td>
                 <td><PillPrioridad codigo={r.prioridad} /></td>

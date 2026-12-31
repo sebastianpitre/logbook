@@ -111,7 +111,7 @@ describe('roles y permisos', () => {
     expect((await c.pedir(G, 'PUT', '/api/roles/recepcion', { permisos: rec.permisos })).statusCode).toBe(200);
     expect((await c.pedir(R, 'POST', `/api/reportes/${rep.id}/verificar`, {})).statusCode).toBe(200);
     const a = (await c.pedir(G, 'GET', '/api/auditoria?accion=rol_editado')).json().filas;
-    expect(a[0].detalle).toMatchObject({ codigo: 'recepcion', dados: ['pendientes.verificar'] });
+    expect(a[0].detalle).toBe('Recepción · dio «Verificar»');
   });
   it('bloquear el rol de técnicos les quita el acceso a todos; al desbloquear vuelven', async () => {
     expect((await c.pedir(G, 'POST', '/api/roles/operador/bloqueo', { bloqueado: true })).statusCode).toBe(400); // pide motivo
@@ -176,7 +176,7 @@ describe('sesiones: un computador y un celular, sin vencimiento (9.6)', () => {
     expect(r.json().error).toMatch(/^Su sesión se cerró porque ingresó en otro dispositivo el \d{2}\/\d{2}\/\d{4} a las /);
     expect((await pedir(pc, 'GET', '/api/auth/yo')).statusCode).toBe(200); // el computador sigue
     const a = (await c.pedir(G, 'GET', '/api/auditoria?accion=sesion_cerrada_otro_dispositivo')).json().filas;
-    expect(a[0].detalle).toMatchObject({ tipo: 'celular', cerradas: 1 });
+    expect(a[0].detalle).toBe('Se cerró: Android · Chrome');
     // Alerta de ingreso desde un dispositivo nuevo: ya no va a Avisos (12.9.1), queda en el panel del Superadministrador
     expect((await pedir(pc, 'GET', '/api/notificaciones')).json().filas.some((x) => x.tipo === 'ingreso_nuevo')).toBe(false);
     expect((await c.pedir(G, 'GET', '/api/usuarios/ingresos-nuevos')).json().some((x) => x.usuario === 'jefe.s')).toBe(true);

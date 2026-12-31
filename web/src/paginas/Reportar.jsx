@@ -260,7 +260,7 @@ function Pasos({ params }) {
   const h1 = (t) => <h1 ref={titulo1} tabIndex={-1}>{t}</h1>;
   const opcionActivo = (a) => (
     <button key={a.id} type="button" className="opcion-activo" aria-pressed={equipoId === a.id} onClick={() => elegirActivo(a)}>
-      {a.fotoId ? <img className="foto-equipo" src={`/api/documentos/${a.fotoId}`} alt="" loading="lazy" /> : <span className="foto-equipo"><Icon n={iconoClase(a.clase)} t={24} /></span>}
+      {a.fotoId ? <img className="foto-equipo" src={`/api/documentos/${a.fotoId}?m=1`} alt="" loading="lazy" /> : <span className="foto-equipo"><Icon n={iconoClase(a.clase)} t={24} /></span>}
       <span className="crece">{a.clase}<small>{[a.marca, a.modelo].filter(Boolean).join(' ') || a.codigo}</small></span>{equipoId === a.id && <Icon n="check" />}
     </button>
   );

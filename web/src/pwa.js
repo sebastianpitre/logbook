@@ -1,9 +1,13 @@
 // PWA: service worker (app instalable, funciona sin señal) y avisos push (Web Push con claves VAPID).
 import { api } from './api.js';
 
-export function registrarServicio() {
-  if (!('serviceWorker' in navigator) || import.meta.env.DEV) return;
+/** `diarias`: descarga las pantallas de todos los días, para tenerlas listas y para que abran sin señal. */
+export function registrarServicio(diarias) {
   window.addEventListener('load', async () => {
+    // Primero lo que la persona está abriendo; lo demás, cuando el celular esté libre
+    await new Promise((si) => { if (window.requestIdleCallback) window.requestIdleCallback(si, { timeout: 4000 }); else setTimeout(si, 1500); });
+    await diarias?.().catch(() => {});
+    if (!('serviceWorker' in navigator) || import.meta.env.DEV) return;
     try {
       const reg = await navigator.serviceWorker.register('/sw.js');
       await navigator.serviceWorker.ready;

@@ -1,6 +1,7 @@
 // Activos (equipos, mobiliario e instalaciones): clases con sus campos, código interno, estados, datos que faltan,
 // indicadores de la hoja de vida e importación desde Excel. Lógica pura: la usan el servidor y la web (@logica).
 import { normalizar } from './importar.js';
+import { nombreHabitacion, separarDuda, sinCeros } from './nombres.js';
 
 export const GRUPOS_ACTIVO = ['equipos', 'mobiliario', 'instalaciones', 'otros'];
 export const NOMBRE_GRUPO = { equipos: 'Equipos', mobiliario: 'Mobiliario y lencería mayor', instalaciones: 'Instalaciones', otros: 'Otros' };
@@ -98,6 +99,13 @@ export function nombreObligatorio(clave, clase) {
 
 /** §9.8 «Faltan datos» solo se marca en los equipos donde importa: aires, TV, neveras, motobombas, calentadores y jacuzzis. */
 export const CLASES_CON_FALTANTES = ['AA', 'TV', 'NV', 'MB', 'CA', 'JC'];
+
+/** §11.4 Datos comunes que se piden para una clase: los importantes y, en los equipos, marca, modelo y serie. Lo demás va en «Más datos». */
+export function camposDeClase(clase) {
+  if (!clase) return [];
+  const pide = new Set([...(clase.grupo === 'equipos' ? ['marca', 'modelo', 'serie'] : clase.grupo === 'mobiliario' ? ['marca'] : []), ...(clase.obligatorios || []).filter((k) => !k.startsWith('datos.'))]);
+  return CAMPOS_BASE.map((c) => c.clave).filter((k) => pide.has(k));
+}
 
 /** Datos importantes que le faltan al activo según su clase (dados de baja: ninguno). */
 export function faltantes(activo, clase) {
@@ -303,11 +311,14 @@ export function validarActivos(filas, ctx) {
     let ubicacionId = null, ubicacionNueva = null;
     if (!vacio(x.ubicacion)) {
       const n = normalizar(x.ubicacion).replace(/^(habitacion|hab\.?|hab) #?/, '');
-      const ub = ctx.ubicaciones.find((y) => y.unidadId === u.id && normalizar(y.nombre) === n);
+      const sin = (t) => normalizar(nombreHabitacion(t));
+      const ub = ctx.ubicaciones.find((y) => y.unidadId === u.id && normalizar(y.nombre) === n)
+        || ctx.ubicaciones.find((y) => y.unidadId === u.id && y.clase === 'habitacion' && sin(y.nombre) === sin(n)); // «05» y «5» son la misma
       if (ub) ubicacionId = ub.id;
       else if (ctx.crearUbicaciones) {
         const nombre = String(x.ubicacion).trim().replace(/^(habitaci[oó]n|hab\.?) *#? */i, '').slice(0, 60);
-        ubicacionNueva = { nombre, clase: /^\d+[a-z]?$/i.test(nombre) ? 'habitacion' : 'area' };
+        const esHab = /^\d+[a-z]?$/i.test(nombre);
+        ubicacionNueva = { nombre: esHab ? nombreHabitacion(nombre) : nombre, clase: esHab ? 'habitacion' : 'area' };
         avisos.push({ fila: x.fila, mensaje: `${ubicacionNueva.clase === 'habitacion' ? 'La habitación' : 'El área'} «${nombre}» no existe en ${u.sigla}: se creará.` });
       } else { e(`La ubicación «${x.ubicacion}» no existe en ${u.sigla}.`); continue; }
     }
@@ -325,7 +336,10 @@ export function validarActivos(filas, ctx) {
     } else if (ctx.actualizar && nombreFila && ubicacionId) {
       existente = (ctx.existentes || []).find((y) => y.unidadId === u.id && y.ubicacionId === ubicacionId && normalizar(y.nombre) === normalizar(nombreFila)) || null;
     }
-    const serie = vacio(x.serie) ? null : String(x.serie).trim();
+    // §11.6 «Lectura dudosa» no es parte del dato: va en «Dato por confirmar»
+    const dudas = [];
+    const limpio = (k, nombre, max = 120) => { const s = separarDuda(x[k]); if (s.duda) dudas.push(`${nombre}: ${s.duda}`); return s.valor?.slice(0, max) || null; };
+    const marca = limpio('marca', 'Marca'), modelo = limpio('modelo', 'Modelo'), serie = limpio('serie', 'Serie');
     const propia = existente?.serie && serie && normalizar(existente.serie) === normalizar(serie);
     if (serie && !propia) {
       const k = normalizar(serie);
@@ -356,8 +370,8 @@ export function validarActivos(filas, ctx) {
       ...(existente ? { actualizarId: existente.id, codigo: existente.codigo } : {}),
       fila: x.fila, unidadId: u.id, unidad: u.sigla, claseId: clase.id, clase: clase.nombre, claseNueva, ubicacionId, ubicacionNueva, estado,
       fotos: listaFotos(x.fotos), placas: listaFotos(x.placas),
-      nombre: t('nombre') || `${clase.nombre}${x.ubicacion ? ` ${String(x.ubicacion).trim()}` : ''}`,
-      marca: t('marca'), modelo: t('modelo'), serie, capacidad: t('capacidad', 60), voltaje: t('voltaje', 40), refrigerante: t('refrigerante', 40),
+      nombre: sinCeros(t('nombre') || `${clase.nombre}${x.ubicacion ? ` ${String(x.ubicacion).trim()}` : ''}`), porConfirmar: dudas.join(' · ').slice(0, 300) || null,
+      marca, modelo, serie, capacidad: t('capacidad', 60), voltaje: t('voltaje', 40), refrigerante: t('refrigerante', 40),
       dimensiones: t('dimensiones', 60), material: t('material', 60), fechaCompra: fechas.fechaCompra, garantiaHasta: fechas.garantiaHasta,
       valor, factura: t('factura', 60), vidaUtilAnos: vida, proveedorId,
       notas: [t('notas', 500), proveedorId == null && !vacio(x.proveedor) ? `Proveedor: ${String(x.proveedor).trim()}` : null].filter(Boolean).join(' · ') || null,

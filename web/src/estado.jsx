@@ -2,7 +2,8 @@
 // eventos en vivo, notificaciones y reloj para los semáforos.
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { api } from './api.js';
+import { api, olvidarEnCamino } from './api.js';
+import { borrarCopias } from './ui/copia.js';
 import { fijarContextoExcel } from './ui/contextoExcel.js';
 import { NOMBRE_ROL } from '@logica/constantes.js';
 import { P, tiene } from '@logica/permisos.js';
@@ -43,7 +44,15 @@ export const temaInicial = () => temaDe(leerLocal(CLAVE_TEMA, 'auto'));
 const CATALOGO_VACIO = { unidades: [], categorias: [], prioridades: [], ubicaciones: [], ajustes: {}, motivosEspera: [], tiposHabitacion: [], tiposEquipo: [], iconos: [], clasesActivo: [] };
 
 export function ProveedorApp({ children }) {
-  const [usuario, setUsuario] = useState(undefined);
+  // §13 Se entra con la última sesión conocida y se confirma por detrás; si ya no vale, el servidor lo dice y se pide ingresar
+  const [usuario, setUsuarioRaw] = useState(() => { const u = leerLocal('logbook:usuario'); return u && !u.debeCambiar && !(u.compartido && !u.persona) ? u : undefined; });
+  const setUsuario = useCallback((v) => setUsuarioRaw((antes) => {
+    const u = typeof v === 'function' ? v(antes) : v;
+    // Al salir, o si entra otra persona, no queda nada de la anterior en este equipo
+    if (u === null || (u && antes && u.id !== antes.id)) borrarCopias();
+    if (u === null) { try { localStorage.removeItem('logbook:usuario'); } catch { /* sin almacenamiento */ } }
+    return u && antes && JSON.stringify(u) === JSON.stringify(antes) ? antes : u;
+  }), []);
   const [catalogo, setCatalogo] = useState(() => ({ ...CATALOGO_VACIO, ...leerLocal('logbook:catalogo', CATALOGO_VACIO) }));
   const [temaElegido, setTemaElegido] = useState(() => leerLocal(CLAVE_TEMA, 'auto'));
   const [tema, setTemaRaw] = useState(temaInicial);
@@ -77,7 +86,7 @@ export function ProveedorApp({ children }) {
       if (e.status === 0 && leerLocal('logbook:usuario')) setUsuario({ ...leerLocal('logbook:usuario'), sinConexion: true });
       else setUsuario(null);
     }
-  }, []);
+  }, [setUsuario]);
 
   const cargarCatalogo = useCallback(async () => {
     const c = { ...CATALOGO_VACIO, ...(await api.get('/api/catalogo')) };
@@ -102,19 +111,20 @@ export function ProveedorApp({ children }) {
     window.addEventListener('logbook:sesion-vencida', vencida);
     window.addEventListener('logbook:cambiar-clave', cambiar);
     return () => { window.removeEventListener('logbook:sesion-vencida', vencida); window.removeEventListener('logbook:cambiar-clave', cambiar); };
-  }, []);
+  }, [setUsuario]);
   // Al volver la señal se revisa la sesión de nuevo
   useEffect(() => { if (enLinea && usuario?.sinConexion) cargarSesion(); }, [enLinea, usuario, cargarSesion]);
 
   // Eventos en vivo (SSE): el tablero se actualiza solo
   useEffect(() => {
     if (!usuario || usuario.debeCambiar || usuario.sinConexion) return undefined;
-    let fuente, reintento, cerrado = false;
+    let fuente, reintento, cerrado = false, perdida = false, oculta = 0;
     const conectar = () => {
       fuente = new EventSource('/api/eventos');
       for (const tipo of ['reporte', 'catalogo', 'notificacion', 'permisos', 'activo', 'cronograma', 'inventario', 'rutina']) {
         fuente.addEventListener(tipo, (e) => {
           const d = JSON.parse(e.data);
+          olvidarEnCamino();
           if (tipo === 'catalogo') cargarCatalogo().catch(() => {});
           // 9.4.6 La administración cambió roles o permisos: el menú y los botones se ajustan sin volver a entrar
           if (tipo === 'permisos') cargarSesion();
@@ -122,12 +132,17 @@ export function ProveedorApp({ children }) {
           window.dispatchEvent(new CustomEvent('logbook:evento', { detail: d }));
         });
       }
-      fuente.onopen = () => window.dispatchEvent(new CustomEvent('logbook:conectado'));
-      fuente.onerror = () => { fuente.close(); if (!cerrado) reintento = setTimeout(conectar, 5000); };
+      // §13 Al abrir, cada pantalla ya pidió lo suyo: solo se vuelve a pedir si la conexión se había perdido
+      fuente.onopen = () => { if (perdida) { perdida = false; olvidarEnCamino(); window.dispatchEvent(new CustomEvent('logbook:conectado')); } };
+      fuente.onerror = () => { perdida = true; fuente.close(); if (!cerrado) reintento = setTimeout(conectar, 5000); };
     };
     conectar();
-    // Al volver a la app (celular bloqueado, otra pestaña) se refresca todo
-    const visible = () => { if (document.visibilityState === 'visible') { window.dispatchEvent(new CustomEvent('logbook:conectado')); cargarNoLeidas(); } };
+    // Al volver a la app (celular bloqueado, otra pestaña) se refresca todo, salvo que haya sido un momento
+    const visible = () => {
+      if (document.visibilityState !== 'visible') { oculta = Date.now(); return; }
+      if (Date.now() - oculta < 15000 && fuente?.readyState === 1) return;
+      olvidarEnCamino(); window.dispatchEvent(new CustomEvent('logbook:conectado')); cargarNoLeidas();
+    };
     document.addEventListener('visibilitychange', visible);
     return () => { cerrado = true; fuente?.close(); clearTimeout(reintento); document.removeEventListener('visibilitychange', visible); };
   }, [usuario, cargarCatalogo, cargarNoLeidas, cargarSesion]);
@@ -159,7 +174,7 @@ export function ProveedorApp({ children }) {
       categoria: (id) => catalogo.categorias.find((x) => x.id === id),
       ubicacion: (id) => catalogo.ubicaciones.find((x) => x.id === id),
     };
-  }, [usuario, catalogo, tema, temaElegido, setTema, noLeidas, enLinea, ahora, cargarSesion, cargarCatalogo, cargarNoLeidas]);
+  }, [usuario, setUsuario, catalogo, tema, temaElegido, setTema, noLeidas, enLinea, ahora, cargarSesion, cargarCatalogo, cargarNoLeidas]);
   return <Ctx.Provider value={valor}>{children}</Ctx.Provider>;
 }
 

@@ -16,12 +16,19 @@ import { P } from './logic/permisos.js';
 import { normalizar } from './logic/importar.js';
 import { condiciones, SQL_TEXTO, SQL_LUGAR } from './logic/busqueda.js';
 import { lugarCorto } from './logic/unidades.js';
+import { compararLugares } from './logic/orden.js';
 import {
   CLASES_INICIALES, ESTADOS_ACTIVO, GRUPOS_ACTIVO, NOMBRE_ESTADO_ACTIVO, TIPOS_DOCUMENTO, codigoActivo, faltantes, indicadoresActivo,
   limpiarDatosClase, siglaClaseValida, validarCampos, leerTablaActivos, validarActivos, CAMPOS_BASE, siglaNueva,
 } from './logic/activos.js';
 import { pdfEtiquetas } from './pdf.js';
 import { repuestosDeActivo } from './inventario.js';
+import { marcaCanonica, renombrarMarca, unirClases, unirMarcas } from './ordenar.js';
+import { juntarDudas, marcasParecidas, separarDuda, sinCeros } from './logic/nombres.js';
+import { enviarFoto } from './miniaturas.js';
+
+/** §11.6 Por completar: le falta un dato importante o tiene uno por confirmar. */
+const incompleto = (a) => a.faltantes?.length > 0 || !!a.porConfirmar;
 
 const PEND = `(${PENDIENTES.map((e) => `'${e}'`).join(',')})`;
 
@@ -42,6 +49,42 @@ select e.*, u.sigla as unidad_sigla, u.nombre as unidad_nombre, ub.nombre as ubi
   left join clases_activo ca on ca.id = e.clase_id
   left join proveedores pv on pv.id = e.proveedor_id`;
 
+/**
+ * §13 La misma fila sin las cuentas por activo: con cientos de activos, contar daños y costos de cada uno era lo que
+ * demoraba la lista. Lo que hace falta se trae después, junto y solo para las filas que se van a mostrar (`completarFilas`).
+ */
+const SQL_LISTA = `
+select e.*, u.sigla as unidad_sigla, u.nombre as unidad_nombre, ub.nombre as ubicacion, ub.clase as ubicacion_clase,
+       ca.nombre as clase_nombre, ca.sigla as clase_sigla, ca.grupo as clase_grupo, ca.campos as clase_campos, ca.obligatorios as clase_obligatorios,
+       pv.nombre as proveedor, pv.telefono as proveedor_telefono
+  from equipos e
+  join unidades u on u.id = e.unidad_id
+  left join ubicaciones ub on ub.id = e.ubicacion_id
+  left join clases_activo ca on ca.id = e.clase_id
+  left join proveedores pv on pv.id = e.proveedor_id`;
+
+async function completarFilas(db, filas, { costos = true } = {}) {
+  if (!filas.length) return filas;
+  const ids = filas.map((r) => r.id);
+  const nada = { rows: [] };
+  const [danos, fotos, mat, hist, crono] = await Promise.all([
+    db.query(`select equipo_id as id, count(*)::int as fallas, count(*) filter (where estado in ${PEND})::int as abiertos, sum(costo_contratista + costo_mano_obra) as costo
+      from reportes where equipo_id = any($1) and estado <> 'anulado' group by equipo_id`, [ids]),
+    db.query(`select distinct on (equipo_id) equipo_id as id, id as foto_id from activo_documentos where equipo_id = any($1) and activo and tipo = 'foto' and mime = 'image/jpeg' order by equipo_id, id`, [ids]),
+    costos ? db.query(`select r.equipo_id as id, sum(m.cantidad * m.valor_unitario) as costo from materiales m join reportes r on r.id = m.reporte_id
+      where r.equipo_id = any($1) and r.estado <> 'anulado' group by r.equipo_id`, [ids]) : nada,
+    costos ? db.query('select equipo_id as id, sum(costo) as costo from activo_historial where equipo_id = any($1) group by equipo_id', [ids]) : nada,
+    costos ? db.query('select equipo_id as id, sum(costo) as costo from tarea_activos where equipo_id = any($1) group by equipo_id', [ids]) : nada,
+  ]);
+  const [d, f, m, h, c] = [danos, fotos, mat, hist, crono].map((x) => new Map(x.rows.map((r) => [r.id, r])));
+  for (const r of filas) {
+    r.fallas = d.get(r.id)?.fallas || 0; r.abiertos = d.get(r.id)?.abiertos || 0; r.foto_id = f.get(r.id)?.foto_id ?? null;
+    r.costo_danos = Number(d.get(r.id)?.costo || 0) + Number(m.get(r.id)?.costo || 0);
+    r.costo_mantenimientos = Number(h.get(r.id)?.costo || 0) + Number(c.get(r.id)?.costo || 0);
+  }
+  return filas;
+}
+
 /** Quien tiene «Ver hoja de vida» la ve completa; los demás (al escanear o reportar) ven los datos básicos. */
 const completo = (u) => P.hojaActivo(u);
 /** Sin «Ver valor de compra y facturas» se ocultan el valor, la factura y los documentos de compra. */
@@ -59,7 +102,7 @@ export function mapActivo(r, { basico = false } = {}) {
     tipo: r.clase_nombre || r.tipo, unidadId: r.unidad_id, unidad: r.unidad_nombre, sigla: r.unidad_sigla, ubicacionId: r.ubicacion_id, ubicacion: r.ubicacion,
     ubicacionClase: r.ubicacion_clase, estado: r.estado, activo: r.activo, marca: r.marca, modelo: r.modelo, serie: r.serie, capacidad: r.capacidad,
     voltaje: r.voltaje, refrigerante: r.refrigerante, dimensiones: r.dimensiones, material: r.material, accesorios: r.accesorios || null, datos: r.datos || {},
-    fallas: r.fallas ?? 0, abiertos: r.abiertos ?? 0, fotoId: r.foto_id ?? null, camposClase: clase.campos,
+    fallas: r.fallas ?? 0, abiertos: r.abiertos ?? 0, fotoId: r.foto_id ?? null, camposClase: clase.campos, porConfirmar: r.por_confirmar ?? null,
   };
   if (basico) return a;
   const out = {
@@ -206,8 +249,8 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
     const demo = !!req.usuario?.demo;
     const { rows } = await db.query(`select ca.*, (select count(*) from equipos e where e.clase_id = ca.id and e.estado <> 'dado_de_baja'
         and (e.unidad_id in (select id from unidades where demostracion)) = $1)::int as activos
-      from clases_activo ca where ($1 or not ca.demostracion) order by ca.activa desc, ca.orden, ca.nombre`, [demo]);
-    return rows.map(mapClase);
+      from clases_activo ca where ($1 or not ca.demostracion) `, [demo]);
+    return rows.map(mapClase).sort((a, b) => Number(b.activa) - Number(a.activa) || a.nombre.localeCompare(b.nombre, 'es'));
   });
   const esquemaClase = { type: 'object', additionalProperties: false, properties: {
     nombre: { type: 'string', minLength: 2, maxLength: 60 }, sigla: { type: 'string', minLength: 2, maxLength: 4 }, grupo: { enum: GRUPOS_ACTIVO },
@@ -251,14 +294,44 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
     return mapClase(r);
   });
 
+  // §11.5 Unir dos clases que son la misma cosa
+  app.post('/api/clases-activo/:id/unir', { schema: { body: { type: 'object', required: ['con'], additionalProperties: false, properties: { con: { type: 'integer' } } } } }, async (req) => {
+    if (!P.clasesActivo(req.usuario)) throw prohibido();
+    const de = Number(req.params.id) || 0;
+    if (de === req.body.con) throw invalido('Elija otra clase.');
+    const r = await tx(db, (c) => unirClases(c, de, req.body.con, req.usuario.id));
+    if (!r) throw noEncontrado('La clase no existe o fue eliminada.');
+    eventos.emitir({ tipo: 'catalogo' }); eventos.emitir({ tipo: 'activo' });
+    return r;
+  });
+
+  // §11.6 Lista de marcas: las sugerencias al escribir y, para quien administra las clases, unir o corregir
+  app.get('/api/marcas', async (req) => {
+    if (!P.activos(req.usuario)) throw prohibido();
+    const { rows } = await db.query(`select m.nombre, count(e.id)::int as activos from (select distinct nombre from marcas) m
+      left join equipos e on e.marca = m.nombre and e.estado <> 'dado_de_baja' and (e.unidad_id in (select id from unidades where demostracion)) = $1 group by m.nombre`, [!!req.usuario.demo]);
+    const marcas = rows.filter((m) => m.activos > 0 || !req.usuario.demo).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+    return { marcas, parecidas: P.clasesActivo(req.usuario) ? marcasParecidas(marcas.filter((m) => m.activos > 0)) : [] };
+  });
+  app.post('/api/marcas/unir', { schema: { body: { type: 'object', required: ['de', 'a'], additionalProperties: false, properties: {
+    de: { type: 'string', minLength: 1, maxLength: 60 }, a: { type: 'string', minLength: 1, maxLength: 60 }, renombrar: { type: 'boolean' } } } } }, async (req) => {
+    if (!P.clasesActivo(req.usuario)) throw prohibido();
+    const { de, a, renombrar } = req.body;
+    if (de === a.trim()) throw invalido('Elija otra marca.');
+    const r = await tx(db, (c) => (renombrar ? renombrarMarca : unirMarcas)(c, de, a, req.usuario.id));
+    eventos.emitir({ tipo: 'activo' });
+    return r;
+  });
+
   // ---------- Lista de activos
-  async function listar(req, q) {
+  async function listar(req, q, { detalle = true } = {}) {
     const u = req.usuario;
     const cond = ['($1::boolean or e.unidad_id = any($2))'];
     const val = [u.todas, u.unidades];
     const add = (sql, v) => { val.push(v); cond.push(sql.replace('?', `$${val.length}`)); };
     if (entero(q.unidad)) add('e.unidad_id = ?', entero(q.unidad));
     if (entero(q.ubicacion)) add('e.ubicacion_id = ?', entero(q.ubicacion));
+    if (q.sinUbicacion === '1') cond.push('e.ubicacion_id is null');
     // 12.5.1 Varias ubicaciones a la vez: ?ubicaciones=1,2,3
     const varias = String(q.ubicaciones || '').split(',').map(Number).filter((x) => x > 0);
     if (varias.length) add('e.ubicacion_id = any(?)', varias.slice(0, 500));
@@ -272,18 +345,96 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
       const donde = SQL_TEXTO(['u.nombre', 'u.sigla', SQL_LUGAR('ub'), 'e.codigo', 'e.nombre', 'e.serie', 'e.marca', 'e.modelo', 'ca.nombre']);
       for (const x of condiciones(texto)) add(`${donde} ~ ?`, x);
     }
-    const { rows } = await db.query(`${SQL_ACTIVO} where ${cond.join(' and ')}
-      order by u.nombre, ca.orden nulls last, nullif(substring(coalesce(ub.nombre, '') from '^[0-9]+'), '')::numeric nulls last, lower(substring(ub.nombre from '^[0-9]*(.*)$')) nulls first, e.codigo limit 3000`, val);
+    const { rows } = await db.query(`${SQL_LISTA} where ${cond.join(' and ')}
+      order by u.nombre, lower(ca.nombre) nulls last, nullif(substring(coalesce(ub.nombre, '') from '^[0-9]+'), '')::numeric nulls last, lower(substring(ub.nombre from '^[0-9]*(.*)$')) nulls first, e.codigo limit 3000`, val);
     const basico = !completo(u);
+    if (detalle) await completarFilas(db, rows);
     let lista = rows.map((r) => mapActivo(r, { basico }));
-    if (q.faltantes === '1' && !basico) lista = lista.filter((a) => a.faltantes.length);
-    return lista;
+    if (q.faltantes === '1' && !basico) lista = lista.filter(incompleto);
+    return P.valoresActivo(u) ? lista : lista.map((a) => ({ ...a, valor: null, factura: null }));
   }
   app.get('/api/activos', async (req) => {
     // Desde «Reportar daño» se piden los de una ubicación (cualquier rol); la lista completa es para mantenimiento y administración
     if (!entero(req.query.ubicacion) && !P.activos(req.usuario)) throw prohibido();
     return listar(req, req.query);
   });
+  /**
+   * §13 Lo que pinta la pantalla de Activos, en una sola consulta: 50 filas resumidas (el resto se pide al bajar), los ids
+   * de todo lo que cumple el filtro (para «Anterior / Siguiente» y para elegir todos) y las cuentas por motel y por lugar.
+   */
+  app.get('/api/activos/lista', async (req) => {
+    if (!P.activos(req.usuario)) throw prohibido();
+    const q = req.query;
+    const unidad = entero(q.unidad), desde = Math.max(0, entero(q.desde) || 0), limite = Math.min(500, Math.max(1, entero(q.limite) || 50));
+    if (unidad) exigirUnidad(req, unidad);
+    const todas = await listar(req, { ...q, unidad: null }, { detalle: false });
+    const filas = unidad ? todas.filter((a) => a.unidadId === unidad) : todas;
+    // En el celular y al elegir un lugar se agrupa por habitación: el orden es por lugar, no por clase
+    if (q.orden === 'lugar') {
+      filas.sort((a, b) => a.unidad.localeCompare(b.unidad, 'es') || Number(!a.ubicacionId) - Number(!b.ubicacionId)
+        || (a.ubicacionId === b.ubicacionId ? 0 : compararLugares({ clase: a.ubicacionClase, nombre: a.ubicacion }, { clase: b.ubicacionClase, nombre: b.ubicacion })));
+    }
+    const pagina = await completarFilas(db, filas.slice(desde, desde + limite), { costos: false });
+    const resumen = (a) => ({ id: a.id, codigo: a.codigo, nombre: a.nombre, claseId: a.claseId, clase: a.clase, unidadId: a.unidadId, unidad: a.unidad, ubicacionId: a.ubicacionId, ubicacion: a.ubicacion,
+      ubicacionClase: a.ubicacionClase, estado: a.estado, marca: a.marca, modelo: a.modelo, serie: a.serie, abiertos: a.abiertos, fotoId: a.foto_id, faltantes: a.faltantes || [], porConfirmar: a.porConfirmar });
+    const out = { total: filas.length, enTodos: todas.length, desde, filas: pagina.map(resumen) };
+    if (desde > 0) return out;
+    const porUnidad = {}, lugares = new Map();
+    for (const a of todas) porUnidad[a.unidadId] = (porUnidad[a.unidadId] || 0) + 1;
+    for (const a of filas) {
+      const k = `${a.unidadId}|${a.ubicacionId || 0}`;
+      const x = lugares.get(k) || { unidadId: a.unidadId, ubicacionId: a.ubicacionId || null, activos: 0, sinOperar: 0, incompletos: 0 };
+      x.activos++; if (a.estado !== 'operativo') x.sinOperar++; if (incompleto(a)) x.incompletos++;
+      lugares.set(k, x);
+    }
+    return { ...out, ids: filas.map((a) => a.id), porUnidad, incompletos: filas.filter(incompleto).length, lugares: [...lugares.values()] };
+  });
+
+  /** §11.4 Cambiar la marca, la clase o el estado de varios a la vez. Los que no se puedan se informan, los demás se guardan. */
+  app.post('/api/activos/lote', { schema: { body: { type: 'object', required: ['ids', 'campo', 'valor'], additionalProperties: false, properties: {
+    ids: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'integer' } }, campo: { enum: ['marca', 'clase', 'estado'] }, valor: { type: ['string', 'integer'] } } } } }, async (req) => {
+    const u = req.usuario;
+    if (!P.editarActivos(u)) throw prohibido();
+    const { campo } = req.body;
+    const { rows } = await db.query('select id, unidad_id, codigo, estado, marca, clase_id, datos from equipos where id = any($1) order by id', [[...new Set(req.body.ids)]]);
+    for (const id of new Set(rows.map((r) => r.unidad_id))) exigirUnidad(req, id);
+    if (!rows.length) throw noEncontrado('No existen o fueron eliminados.');
+    let clase = null, valor = req.body.valor;
+    if (campo === 'clase') {
+      ({ rows: [clase] } = await db.query('select * from clases_activo where id = $1 and activa', [entero(valor) || 0]));
+      if (!clase) throw invalido('Elija una clase válida.');
+    }
+    if (campo === 'estado' && !['operativo', 'en_reparacion', 'fuera_de_servicio'].includes(valor)) throw invalido('Elija un estado. La baja se hace uno por uno, con motivo y foto.');
+    if (campo === 'marca' && !String(valor).trim()) throw invalido('Escriba la marca.');
+    const omitidos = [];
+    let cambiados = 0;
+    await tx(db, async (c) => {
+      if (campo === 'marca') valor = await marcaCanonica(c, valor);
+      for (const r of rows) {
+        if (r.estado === 'dado_de_baja') { omitidos.push({ codigo: r.codigo, motivo: 'está dado de baja' }); continue; }
+        if (campo === 'marca') {
+          if (r.marca === valor) continue;
+          await c.query('update equipos set marca = $2, actualizado = now() where id = $1', [r.id, valor]);
+        } else if (campo === 'clase') {
+          if (r.clase_id === clase.id) continue;
+          // Los datos propios de la clase anterior no se pierden: los que no son de la nueva quedan en el historial
+          const d = limpiarDatosClase(r.datos || {}, clase.campos || []);
+          await c.query('update equipos set clase_id = $2, tipo = $3, datos = $4, actualizado = now() where id = $1', [r.id, clase.id, clase.nombre, JSON.stringify(d.datos || {})]);
+        } else {
+          if (r.estado === valor) continue;
+          await c.query('update equipos set estado = $2, estado_auto = false, actualizado = now() where id = $1', [r.id, valor]);
+        }
+        cambiados++;
+        const texto = { marca: `Marca: ${r.marca || 'vacía'} → ${valor}`, clase: `Clase: → ${clase?.nombre}`, estado: `${NOMBRE_ESTADO_ACTIVO[r.estado]} → ${NOMBRE_ESTADO_ACTIVO[valor]}` }[campo];
+        await registrarHistorial(c, { equipoId: r.id, tipo: campo === 'estado' ? 'estado' : 'editado', descripcion: texto, usuarioId: u.id, nombre: nombreActor(u),
+          datos: campo === 'estado' ? { de: r.estado, a: valor } : { campos: [campo], ...(campo === 'clase' && { antes: r.clase_id, datosAntes: r.datos }) } });
+      }
+    });
+    await auditar(db, req, 'activos_lote', { campo, valor: clase?.nombre || (campo === 'estado' ? NOMBRE_ESTADO_ACTIVO[valor] : valor), cantidad: cambiados, unidadId: new Set(rows.map((r) => r.unidad_id)).size === 1 ? rows[0].unidad_id : undefined });
+    for (const id of new Set(rows.map((r) => r.unidad_id))) avisoCambio(id);
+    return { cambiados, omitidos };
+  });
+
   // Ruta vieja (pantallas guardadas en el celular antes de actualizar)
   app.get('/api/equipos', async (req) => {
     if (!entero(req.query.ubicacion) && !P.activos(req.usuario)) throw prohibido();
@@ -294,10 +445,10 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
   app.get('/api/ubicaciones/conteos', async (req) => {
     if (!P.activos(req.usuario)) throw prohibido();
     const m = new Map();
-    for (const a of await listar(req, {})) {
+    for (const a of await listar(req, {}, { detalle: false })) {
       if (!a.ubicacionId) continue;
       const x = m.get(a.ubicacionId) || { ubicacionId: a.ubicacionId, activos: 0, incompletos: 0 };
-      x.activos++; if (a.faltantes?.length) x.incompletos++;
+      x.activos++; if (incompleto(a)) x.incompletos++;
       m.set(a.ubicacionId, x);
     }
     return [...m.values()];
@@ -306,7 +457,7 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
   async function cargar(req, ref) {
     const porCodigo = !/^\d+$/.test(String(ref));
     const { rows: [r] } = await db.query(`${SQL_ACTIVO} where ${porCodigo ? 'upper(e.codigo) = upper($1)' : 'e.id = $1'}`, [porCodigo ? String(ref).slice(0, 30) : Number(ref)]);
-    if (!r) throw noEncontrado('El activo no existe.');
+    if (!r) throw noEncontrado('El activo no existe o fue eliminado.');
     exigirUnidad(req, r.unidad_id);
     return r;
   }
@@ -326,8 +477,23 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
     dimensiones: { type: ['string', 'null'], maxLength: 60 }, material: { type: ['string', 'null'], maxLength: 60 }, accesorios: { type: ['string', 'null'], maxLength: 300 }, datos: { type: 'object' },
     proveedorId: { type: ['integer', 'null'] }, fechaCompra: { type: ['string', 'null'], maxLength: 10 }, factura: { type: ['string', 'null'], maxLength: 60 },
     valor: { type: ['number', 'null'], minimum: 0, maximum: 1e11 }, garantiaHasta: { type: ['string', 'null'], maxLength: 10 },
-    vidaUtilAnos: { type: ['number', 'null'], minimum: 0, maximum: 100 }, notas: { type: ['string', 'null'], maxLength: 1000 } } };
+    vidaUtilAnos: { type: ['number', 'null'], minimum: 0, maximum: 100 }, notas: { type: ['string', 'null'], maxLength: 1000 }, porConfirmar: { type: ['string', 'null'], maxLength: 300 } } };
   const fecha = (v, nombre) => { if (v == null || v === '') return null; if (!esFechaValida(v)) throw invalido(`${nombre}: fecha inválida.`); return v; };
+
+  /** §11.6 «Lectura dudosa» y parecidos salen del dato y quedan en «Dato por confirmar». La marca, con el nombre de la lista. */
+  async function ordenarDatos(c, b) {
+    const dudas = [], out = { ...b };
+    for (const [k, t] of [['marca', 'Marca'], ['modelo', 'Modelo'], ['serie', 'Serie']]) {
+      if (!(k in b) || b[k] == null) continue;
+      const s = separarDuda(b[k]);
+      out[k] = s.valor;
+      if (s.duda) dudas.push([t, s.duda]);
+    }
+    if (out.marca) out.marca = await marcaCanonica(c, out.marca);
+    if (out.nombre) out.nombre = sinCeros(out.nombre);
+    if (dudas.length) out.porConfirmar = juntarDudas(out.porConfirmar, dudas);
+    return { out, dudas };
+  }
 
   async function revisarSerie(c, serie, excepto = 0, unidadSerie = null) {
     if (!serie) return;
@@ -353,16 +519,17 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
     const d = limpiarDatosClase(b.datos, clase.campos);
     if (d.error) throw invalido(d.error);
     const nuevo = await tx(db, async (c) => {
+      const b = (await ordenarDatos(c, req.body)).out;
       await revisarUbicacion(c, b.ubicacionId, b.unidadId);
       const serie = txt(b.serie, 60);
       await revisarSerie(c, serie, 0, b.unidadId);
       const codigo = await nuevoCodigo(c, b.unidadId, clase.sigla);
       const { rows: [e] } = await c.query(`insert into equipos (unidad_id, ubicacion_id, clase_id, tipo, codigo, nombre, marca, modelo, serie, capacidad, voltaje, refrigerante,
-          dimensiones, material, datos, proveedor_id, fecha_compra, factura, valor, garantia_hasta, vida_util_anos, notas, accesorios)
-        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23) returning id`,
+          dimensiones, material, datos, proveedor_id, fecha_compra, factura, valor, garantia_hasta, vida_util_anos, notas, accesorios, por_confirmar)
+        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24) returning id`,
       [b.unidadId, b.ubicacionId || null, clase.id, clase.nombre, codigo, b.nombre.trim(), txt(b.marca), txt(b.modelo), serie, txt(b.capacidad), txt(b.voltaje), txt(b.refrigerante),
         txt(b.dimensiones), txt(b.material), JSON.stringify(d.datos), b.proveedorId || null, fecha(b.fechaCompra, 'Fecha de compra'), txt(b.factura), b.valor ?? null,
-        fecha(b.garantiaHasta, 'Fin de la garantía'), b.vidaUtilAnos ?? (clase.vida_util_anos == null ? null : Number(clase.vida_util_anos)), txt(b.notas, 1000), txt(b.accesorios, 300)]);
+        fecha(b.garantiaHasta, 'Fin de la garantía'), b.vidaUtilAnos ?? (clase.vida_util_anos == null ? null : Number(clase.vida_util_anos)), txt(b.notas, 1000), txt(b.accesorios, 300), txt(b.porConfirmar, 300)]);
       await registrarHistorial(c, { equipoId: e.id, tipo: 'creado', descripcion: `Registrado como ${codigo}`, usuarioId: u.id, nombre: nombreActor(u) });
       return { id: e.id, codigo };
     });
@@ -382,8 +549,11 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
     if (!clase) throw invalido('Elija una clase válida.');
     const d = limpiarDatosClase(b.datos ?? r.datos, clase.campos);
     if (d.error) throw invalido(d.error);
-    const has = (k) => k in b;
     await tx(db, async (c) => {
+      const { out, dudas } = await ordenarDatos(c, req.body);
+      const b = out;
+      if (dudas.length && !('porConfirmar' in req.body)) b.porConfirmar = juntarDudas(r.por_confirmar, dudas);
+      const has = (k) => k in b;
       const unidadId = b.unidadId ?? r.unidad_id;
       const ubicacionId = has('ubicacionId') ? b.ubicacionId : r.ubicacion_id;
       const ub = await revisarUbicacion(c, ubicacionId, unidadId);
@@ -391,13 +561,13 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
       const v = (k, col, fn = txt) => (has(k) ? fn(b[k]) : r[col]);
       await c.query(`update equipos set unidad_id = $2, ubicacion_id = $3, clase_id = $4, tipo = $5, nombre = $6, marca = $7, modelo = $8, serie = $9, capacidad = $10,
           voltaje = $11, refrigerante = $12, dimensiones = $13, material = $14, datos = $15, proveedor_id = $16, fecha_compra = $17, factura = $18, valor = $19,
-          garantia_hasta = $20, vida_util_anos = $21, notas = $22, accesorios = $23, actualizado = now(),
+          garantia_hasta = $20, vida_util_anos = $21, notas = $22, accesorios = $23, por_confirmar = $24, actualizado = now(),
           aviso_garantia_en = case when $20::date is distinct from garantia_hasta then null else aviso_garantia_en end where id = $1`,
       [r.id, unidadId, ubicacionId || null, clase.id, clase.nombre, has('nombre') ? b.nombre.trim() : r.nombre, v('marca', 'marca'), v('modelo', 'modelo'),
         has('serie') ? txt(b.serie, 60) : r.serie, v('capacidad', 'capacidad'), v('voltaje', 'voltaje'), v('refrigerante', 'refrigerante'), v('dimensiones', 'dimensiones'),
         v('material', 'material'), JSON.stringify(d.datos), has('proveedorId') ? b.proveedorId || null : r.proveedor_id,
         has('fechaCompra') ? fecha(b.fechaCompra, 'Fecha de compra') : r.fecha_compra, v('factura', 'factura'), has('valor') ? b.valor : r.valor,
-        has('garantiaHasta') ? fecha(b.garantiaHasta, 'Fin de la garantía') : r.garantia_hasta, has('vidaUtilAnos') ? b.vidaUtilAnos : r.vida_util_anos, v('notas', 'notas', (x) => txt(x, 1000)), v('accesorios', 'accesorios', (x) => txt(x, 300))]);
+        has('garantiaHasta') ? fecha(b.garantiaHasta, 'Fin de la garantía') : r.garantia_hasta, has('vidaUtilAnos') ? b.vidaUtilAnos : r.vida_util_anos, v('notas', 'notas', (x) => txt(x, 1000)), v('accesorios', 'accesorios', (x) => txt(x, 300)), v('porConfirmar', 'por_confirmar', (x) => txt(x, 300))]);
       if ((ubicacionId || null) !== (r.ubicacion_id || null)) {
         await registrarHistorial(c, { equipoId: r.id, tipo: 'traslado', descripcion: `De ${etiquetaUb(r.ubicacion_id ? { nombre: r.ubicacion, clase: r.ubicacion_clase } : null)} a ${etiquetaUb(ub)}`,
           datos: { de: r.ubicacion_id, a: ubicacionId || null }, usuarioId: u.id, nombre: nombreActor(u) });
@@ -532,6 +702,8 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
     if (!abs.startsWith(path.resolve(dirFotos) + path.sep) || !fs.existsSync(abs)) throw noEncontrado('El archivo no está en el servidor.');
     const nombre = (d.nombre || `documento-${d.id}`).replace(/["\\]/g, '');
     const ext = d.mime === 'application/pdf' ? '.pdf' : d.mime === 'image/png' ? '.png' : '.jpg';
+    // §13 En las listas, la versión pequeña (se hace la primera vez que se pide y queda guardada)
+    if (['1', '2'].includes(req.query.m) && d.mime.startsWith('image/')) return enviarFoto(reply, dirFotos, d.archivo, req.query.m);
     reply.header('Cache-Control', 'private, max-age=604800, immutable').type(d.mime)
       .header('Content-Disposition', `inline; filename="${encodeURIComponent(nombre.endsWith(ext) ? nombre : nombre + ext)}"`);
     return reply.send(fs.createReadStream(abs));
@@ -603,14 +775,15 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
         }
       }
       for (const x of v.registros) {
+        if (x.marca) x.marca = await marcaCanonica(c, x.marca);
         if (x.actualizarId) {
           // Solo se llenan o cambian los datos que trae la fila; lo vacío se deja como estaba. Las fotos se agregan.
           await c.query(`update equipos set marca = coalesce($2, marca), modelo = coalesce($3, modelo), serie = coalesce($4, serie), capacidad = coalesce($5, capacidad),
               voltaje = coalesce($6, voltaje), refrigerante = coalesce($7, refrigerante), dimensiones = coalesce($8, dimensiones), material = coalesce($9, material),
               proveedor_id = coalesce($10, proveedor_id), fecha_compra = coalesce($11, fecha_compra), factura = coalesce($12, factura), valor = coalesce($13, valor),
-              garantia_hasta = coalesce($14, garantia_hasta), vida_util_anos = coalesce($15, vida_util_anos), notas = coalesce($16, notas) where id = $1`,
+              garantia_hasta = coalesce($14, garantia_hasta), vida_util_anos = coalesce($15, vida_util_anos), notas = coalesce($16, notas), por_confirmar = coalesce($17, por_confirmar) where id = $1`,
           [x.actualizarId, x.marca, x.modelo, x.serie, x.capacidad, x.voltaje, x.refrigerante, x.dimensiones, x.material, x.proveedorId, x.fechaCompra, x.factura, x.valor,
-            x.garantiaHasta, x.vidaUtilAnos, x.notas]);
+            x.garantiaHasta, x.vidaUtilAnos, x.notas, x.porConfirmar]);
           await registrarHistorial(c, { equipoId: x.actualizarId, tipo: 'editado', descripcion: 'Datos actualizados desde Excel', usuarioId: u.id, nombre: nombreActor(u) });
           creados.push({ id: x.actualizarId, codigo: x.codigo, nombre: x.nombre, fila: x.fila, fotos: x.fotos, placas: x.placas, actualizado: true });
           continue;
@@ -618,10 +791,10 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
         const clase = clases.rows.find((k) => k.id === x.claseId);
         const codigo = await nuevoCodigo(c, x.unidadId, clase.sigla);
         const { rows: [e] } = await c.query(`insert into equipos (unidad_id, ubicacion_id, clase_id, tipo, codigo, nombre, marca, modelo, serie, capacidad, voltaje, refrigerante,
-            dimensiones, material, proveedor_id, fecha_compra, factura, valor, garantia_hasta, vida_util_anos, notas)
-          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) returning id`,
+            dimensiones, material, proveedor_id, fecha_compra, factura, valor, garantia_hasta, vida_util_anos, notas, por_confirmar)
+          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) returning id`,
         [x.unidadId, x.ubicacionId, clase.id, clase.nombre, codigo, x.nombre, x.marca, x.modelo, x.serie, x.capacidad, x.voltaje, x.refrigerante, x.dimensiones, x.material,
-          x.proveedorId, x.fechaCompra, x.factura, x.valor, x.garantiaHasta, x.vidaUtilAnos ?? (clase.vida_util_anos == null ? null : Number(clase.vida_util_anos)), x.notas]);
+          x.proveedorId, x.fechaCompra, x.factura, x.valor, x.garantiaHasta, x.vidaUtilAnos ?? (clase.vida_util_anos == null ? null : Number(clase.vida_util_anos)), x.notas, x.porConfirmar]);
         await registrarHistorial(c, { equipoId: e.id, tipo: 'creado', descripcion: `Importado desde Excel como ${codigo}`, usuarioId: u.id });
         if (x.estado && x.estado !== 'operativo') {
           await c.query('update equipos set estado = $2 where id = $1', [e.id, x.estado]);

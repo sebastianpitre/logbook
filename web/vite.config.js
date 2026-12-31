@@ -28,5 +28,9 @@ export default defineConfig({
   plugins: [react(), archivosOcr()],
   resolve: { alias: { '@logica': path.resolve(__dirname, '../server/src/logic') } },
   server: { port: 5173, proxy: { '/api': { target: 'http://localhost:3000', changeOrigin: false } }, fs: { allow: ['..'] } },
-  build: { outDir: 'dist', chunkSizeWarningLimit: 900 },
+  // Fecha de compilación: dice en el registro de errores qué versión tenía el equipo
+  define: { 'import.meta.env.VITE_VERSION': JSON.stringify(new Date().toISOString().slice(0, 16)) },
+  build: { outDir: 'dist', chunkSizeWarningLimit: 900,
+    // React y el enrutador casi no cambian: van aparte para no volver a descargarlos en cada actualización
+    rollupOptions: { output: { manualChunks: (id) => (/node_modules\/(react|react-dom|react-router|react-router-dom|scheduler)\//.test(id) ? 'base' : undefined) } } },
 });

@@ -221,7 +221,7 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
   });
   app.get('/api/planes/:id', async (req) => {
     const { rows: [r] } = await db.query(`${SQL_PLAN} where p.id = $1`, [Number(req.params.id) || 0]);
-    if (!r) throw noEncontrado('El plan no existe.');
+    if (!r) throw noEncontrado('El plan no existe o fue eliminado.');
     exigirUnidad(req, r.unidad_id);
     return mapPlan(r);
   });
@@ -295,7 +295,7 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
         costo_estimado = $20, dias_aviso = $21, activo = $22, actualizado = now() where id = $1`, [a.id, ...v.slice(1), b.activo]);
       return { id: a.id, tareas: await regenerarPlan(c, a.id) };
     });
-    await auditar(db, req, 'plan_editado', { id: a.id, nombre: b.nombre, cambios: Object.keys(req.body) });
+    await auditar(db, req, 'plan_editado', { id: a.id, unidadId: a.unidad_id, nombre: b.nombre, cambios: Object.keys(req.body) });
     emitir(a.unidad_id);
     return r;
   });
@@ -400,7 +400,7 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
   // ---------- Tareas
   async function cargarTarea(req, id) {
     const { rows: [t] } = await db.query(`${SQL_TAREA} where t.id = $1`, [Number(id) || 0]);
-    if (!t) throw noEncontrado('La tarea no existe.');
+    if (!t) throw noEncontrado('La tarea no existe o fue eliminada.');
     // Contratista externo: solo las tareas de su empresa, y mientras estén abiertas
     if (req.usuario.soloAsignadas) {
       if (!(t.responsable_tipo === 'externo' && t.plan_proveedor_id && t.plan_proveedor_id === req.usuario.proveedorId && ['programada', 'en_ejecucion'].includes(t.estado))) {
@@ -492,7 +492,7 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
         [t.id, req.body.fecha, req.body.motivo.trim()]);
       await subirVersion(c, t.unidad_id, anioDe(req.body.fecha));
     });
-    await auditar(db, req, 'tarea_movida', { id: t.id, nombre: t.nombre, de: t.fecha, a: req.body.fecha, motivo: req.body.motivo.trim() });
+    await auditar(db, req, 'tarea_movida', { id: t.id, unidadId: t.unidad_id, nombre: t.nombre, de: t.fecha, a: req.body.fecha, motivo: req.body.motivo.trim() });
     emitir(t.unidad_id, t.id);
     return { ok: true };
   });
@@ -582,7 +582,7 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
     const b = req.body;
     const { rows: [e] } = await db.query('select e.*, ub.clase as ubicacion_clase from equipos e left join ubicaciones ub on ub.id = e.ubicacion_id where e.id = $1 and e.unidad_id = $2',
       [Number(req.params.equipoId) || 0, t.unidad_id]);
-    if (!e) throw noEncontrado('El activo no existe.');
+    if (!e) throw noEncontrado('El activo no existe o fue eliminado.');
     if (!e.ubicacion_id) throw invalido('El activo no tiene ubicación: asígnele una para poder reportar el daño.');
     const { rows: [pri] } = await db.query('select codigo from prioridades where codigo = $1', [b.prioridad]);
     if (!pri) throw invalido('Elija una prioridad válida.');
@@ -637,7 +637,7 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
       }
       return { reprogramacion, pendientes: pendientes.length };
     });
-    await auditar(db, req, 'tarea_terminada', { id: t.id, nombre: t.nombre, reprogramados: r.pendientes });
+    await auditar(db, req, 'tarea_terminada', { id: t.id, unidadId: t.unidad_id, nombre: t.nombre, reprogramados: r.pendientes });
     emitir(t.unidad_id, t.id);
     await notificar({ usuarios: await usuariosDeUnidad(db, t.unidad_id, ['jefe', 'gerencia']), excepto: u.id, reporte: null, tipo: 'tarea_terminada',
       titulo: `Mantenimiento terminado: falta verificar`, texto: t.nombre, enlace: `/cronograma/tarea/${t.id}`, unidadId: t.unidad_id });
@@ -649,7 +649,7 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
     const t = await cargarTarea(req, req.params.id);
     if (t.estado !== 'terminada') throw invalido('Solo se verifica una tarea terminada.');
     await db.query(`update tareas_programadas set estado = 'verificada', verificada_en = now(), verificada_por = $2, actualizado = now() where id = $1`, [t.id, req.usuario.id]);
-    await auditar(db, req, 'tarea_verificada', { id: t.id, nombre: t.nombre });
+    await auditar(db, req, 'tarea_verificada', { id: t.id, unidadId: t.unidad_id, nombre: t.nombre });
     emitir(t.unidad_id, t.id);
     return { ok: true };
   });
@@ -660,7 +660,7 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
     if (!['terminada', 'verificada'].includes(t.estado)) throw invalido('La tarea no está terminada.');
     await db.query(`update tareas_programadas set estado = 'en_ejecucion', terminada_en = null, terminada_por = null, verificada_en = null, verificada_por = null,
       nota = concat_ws(' · ', nota, $2::text), actualizado = now() where id = $1`, [t.id, `Reabierta: ${req.body.motivo.trim()}`]);
-    await auditar(db, req, 'tarea_reabierta', { id: t.id, nombre: t.nombre, motivo: req.body.motivo.trim() });
+    await auditar(db, req, 'tarea_reabierta', { id: t.id, unidadId: t.unidad_id, nombre: t.nombre, motivo: req.body.motivo.trim() });
     emitir(t.unidad_id, t.id);
     return { ok: true };
   });

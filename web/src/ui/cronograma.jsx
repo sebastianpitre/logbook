@@ -1,8 +1,8 @@
 // Piezas del cronograma: estado de una tarea, leyenda, avance, formulario de plan, tareas próximas y Excel.
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api.js';
-import { useApp } from '../estado.jsx';
+import { useApp, useEvento } from '../estado.jsx';
 import Icon from './Icon.jsx';
 import { NombreMotel, estiloMotel } from './motel.jsx';
 import { Modal, pesos, useAvisos } from './componentes.jsx';
@@ -40,10 +40,10 @@ export function cuandoTexto(t, hoy = hoyBogota()) {
 export function TareasProximas({ unidad = null }) {
   const { puede, unidad: unidadDe } = useApp();
   const [l, setL] = useState([]);
-  useEffect(() => {
-    if (!puede('cronograma')) return;
-    api.get(`/api/tareas/proximas${unidad ? `?unidad=${unidad}` : ''}`).then(setL).catch(() => {});
-  }, [unidad, puede]);
+  const ve = puede('cronograma');
+  const cargar = useCallback(() => { if (ve) api.get(`/api/tareas/proximas${unidad ? `?unidad=${unidad}` : ''}`).then(setL).catch(() => {}); }, [unidad, ve]);
+  useEffect(() => { cargar(); }, [cargar]);
+  useEvento((e) => !e || e.tipo === 'cronograma', cargar);
   if (!l.length) return null;
   return (
     <section className="pila-chica">

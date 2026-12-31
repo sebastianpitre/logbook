@@ -2,6 +2,7 @@
 import { esFechaValida, inicioDia, finDia } from './logic/fechas.js';
 import { noEncontrado } from './errores.js';
 import { dispositivo } from './logic/texto.js';
+import { NOMBRE_ACCION, TIPOS_AUDITORIA, accionesDeTipo, describirAuditoria, loginSinCedula, nombreAccion } from './logic/auditoria.js';
 
 /**
  * Registra un evento. `req` es la petición de Fastify (o un objeto con ip, headers, usuario y log).
@@ -16,75 +17,42 @@ export async function auditar(db, req, accion, detalle = {}) {
   }
 }
 
-export const NOMBRE_ACCION = {
-  ingreso: 'Ingresó',
-  ingreso_fallido: 'Intento de ingreso fallido',
-  usuario_bloqueado: 'Usuario bloqueado por intentos fallidos',
-  usuario_desbloqueado: 'Desbloqueó un usuario',
-  persona_cuenta: 'Indicó quién usa la cuenta compartida',
-  cambio_clave: 'Cambió su contraseña',
-  usuario_creado: 'Creó un usuario',
-  usuario_editado: 'Editó un usuario',
-  clave_restablecida: 'Restableció una contraseña',
-  unidad_creada: 'Creó una unidad',
-  unidad_editada: 'Editó una unidad',
-  ubicacion_creada: 'Creó una habitación o área',
-  ubicacion_editada: 'Editó una habitación o área',
-  categoria_creada: 'Creó una categoría',
-  categoria_editada: 'Editó una categoría',
-  prioridad_editada: 'Cambió un tiempo objetivo',
-  ajustes_editados: 'Cambió los ajustes',
-  importacion: 'Importó desde Excel',
-  preventivo_creado: 'Creó un mantenimiento preventivo',
-  preventivo_editado: 'Editó un mantenimiento preventivo',
-  equipo_creado: 'Creó un equipo',
-  equipo_editado: 'Editó un equipo',
-  chequeo_item: 'Cambió la lista de chequeo',
-  proveedor_creado: 'Creó un proveedor',
-  empresa_editada: 'Cambió los datos de la empresa',
-  activo_creado: 'Creó un activo',
-  activo_editado: 'Editó un activo',
-  activo_baja: 'Dio de baja un activo',
-  activos_importados: 'Importó activos desde Excel',
-  clase_activo_creada: 'Creó una clase de activo',
-  clase_activo_editada: 'Editó una clase de activo',
-  plantilla_creada: 'Creó una plantilla de formato',
-  plantilla_editada: 'Editó una plantilla de formato',
-  plan_creado: 'Creó un plan de mantenimiento',
-  plan_editado: 'Editó un plan de mantenimiento',
-  tarea_movida: 'Movió la fecha de un mantenimiento',
-  tarea_terminada: 'Terminó un mantenimiento programado',
-  tarea_verificada: 'Verificó un mantenimiento programado',
-  tarea_reabierta: 'Reabrió un mantenimiento programado',
-  cronograma_generado: 'Generó un cronograma',
-  cronograma_copiado: 'Copió un cronograma a otra unidad',
-  proveedor_editado: 'Editó un proveedor',
-  rutina_hecha: 'Cerró una rutina',
-  enlace_creado: 'Creó un enlace de primer ingreso',
-  enlace_usado: 'Creó su contraseña con el enlace',
-  pin_creado: 'Activó el PIN en un celular',
-  pin_quitado: 'Quitó el PIN de un celular',
-  pin_borrado: 'PIN borrado por intentos fallidos',
-  huella_creada: 'Activó la huella o el rostro en un celular',
-  huella_quitada: 'Quitó la huella o el rostro de un celular',
-};
+export { NOMBRE_ACCION };
+
+/** Motel del registro: el que trae el detalle, la sigla del código (ALD-AA-0012) o, si la persona tiene uno solo, el suyo. */
+const SQL_MOTEL = `coalesce(
+  (select un.id from unidades un where un.id::text = coalesce(a.detalle->>'unidadId', a.detalle->>'aUnidad') limit 1),
+  (select un.id from unidades un where a.accion in ('unidad_creada', 'unidad_editada') and un.id::text = a.detalle->>'id' limit 1),
+  (select un.id from unidades un where un.sigla = upper(split_part(coalesce(a.detalle->>'codigo', a.detalle->>'reporte', ''), '-', 1)) limit 1),
+  (select min(x.unidad_id) from usuario_unidades x where x.usuario_id = coalesce(a.usuario_id, 0) having count(*) = 1))`;
 
 export function rutasAuditoria(app, { db }) {
   app.get('/api/auditoria', async (req) => {
     if (req.usuario.rol !== 'superadmin') throw noEncontrado();
-    const { desde, hasta, accion, usuario, pagina = '1' } = req.query;
+    const { desde, hasta, accion, tipo, usuario, unidad, pagina = '1' } = req.query;
     const cond = [], val = [];
-    if (esFechaValida(desde)) { val.push(new Date(inicioDia(desde))); cond.push(`a.creado >= $${val.length}`); }
-    if (esFechaValida(hasta)) { val.push(new Date(finDia(hasta))); cond.push(`a.creado < $${val.length}`); }
-    if (accion) { val.push(accion); cond.push(`a.accion = $${val.length}`); }
-    if (usuario) { val.push(Number(usuario)); cond.push(`a.usuario_id = $${val.length}`); }
+    const add = (sql, v) => { val.push(v); cond.push(sql.replace('?', `$${val.length}`)); };
+    if (esFechaValida(desde)) add('a.creado >= ?', new Date(inicioDia(desde)));
+    if (esFechaValida(hasta)) add('a.creado < ?', new Date(finDia(hasta)));
+    if (accion) add('a.accion = ?', String(accion));
+    else if (tipo) add('a.accion = any(?)', accionesDeTipo(tipo));
+    if (Number(usuario)) add('a.usuario_id = ?', Number(usuario));
+    if (Number(unidad)) add(`${SQL_MOTEL} = ?`, Number(unidad));
     const p = Math.max(1, Number(pagina) || 1);
-    val.push(100, (p - 1) * 100);
-    const { rows } = await db.query(
-      `select a.id, a.accion, a.detalle, a.ip, a.dispositivo, a.creado, u.nombre as usuario, u.usuario as login
+    val.push(101, (p - 1) * 100);
+    const [{ rows }, unidades, roles, prioridades, personas] = await Promise.all([
+      db.query(`select a.id, a.accion, a.detalle, a.ip, a.dispositivo, a.creado, a.usuario_id, u.nombre as usuario, u.usuario as login, ${SQL_MOTEL} as unidad_id
          from auditoria a left join usuarios u on u.id = a.usuario_id
         ${cond.length ? `where ${cond.join(' and ')}` : ''}
-        order by a.id desc limit $${val.length - 1} offset $${val.length}`, val);
-    return { pagina: p, filas: rows.map((r) => ({ ...r, nombreAccion: NOMBRE_ACCION[r.accion] || r.accion })), acciones: NOMBRE_ACCION };
+        order by a.id desc limit $${val.length - 1} offset $${val.length}`, val),
+      db.query('select id, nombre from unidades'), db.query('select codigo, nombre from roles'), db.query('select codigo, nombre from prioridades'),
+      db.query('select id, nombre from usuarios u where not demostracion and exists (select 1 from auditoria a where a.usuario_id = u.id) order by nombre'),
+    ]);
+    const nombre = (r, k = 'id') => { const m = new Map(r.rows.map((x) => [x[k], x.nombre])); return (v) => m.get(v); };
+    const ctx = { unidad: nombre(unidades), rol: nombre(roles, 'codigo'), prioridad: nombre(prioridades, 'codigo') };
+    // El detalle crudo no se envía: podía traer cédulas y nombres internos
+    return { pagina: p, hayMas: rows.length > 100, tipos: TIPOS_AUDITORIA.map((g) => ({ k: g.k, t: g.t, acciones: Object.entries(g.acciones) })), personas: personas.rows,
+      filas: rows.slice(0, 100).map((r) => ({ id: r.id, creado: r.creado, accion: r.accion, nombreAccion: nombreAccion(r.accion), detalle: describirAuditoria(r.accion, r.detalle, ctx),
+        usuarioId: r.usuario_id, usuario: r.usuario, login: loginSinCedula(r.login), unidadId: r.unidad_id, ip: r.ip, dispositivo: r.dispositivo })) };
   });
 }

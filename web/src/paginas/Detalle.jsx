@@ -97,7 +97,10 @@ export default function Detalle() {
   return (
     <>
       <Cabecera titulo={r.codigo} marca={<PillMotel id={r.unidadId} nombre={r.unidad} />} volver="/" sinBuscar />
-      <div className="contenido estrecho">
+      {/* §11.2 En el computador: a la izquierda los datos y qué hacer; a la derecha, fotos e historial. En el celular, todo seguido. */}
+      <div className="contenido detalle">
+        <div className="detalle-lado">
+        <div className="detalle-parte p1">
         <section className="detalle-cab">
           <Enlace to={`/ubicacion/${r.ubicacionId}`} className="lugar-grande">{lugarCorto(r)}{r.ubicacionTipo && <small className="tenue">{r.ubicacionTipo}</small>}<Icon n="der" t={18} /></Enlace>
           <h2>{r.titulo}</h2>
@@ -129,13 +132,8 @@ export default function Detalle() {
         )}
         {r.estado === 'terminado' && !revisar && <div className="banda info"><Icon n="reloj" /><span>Esperando que quien reportó, Recepción o el Administrador diga si quedó bien. Nadie revisa su propio trabajo.</span></div>}
 
-        {despues.length ? (
-          <section className="antes-despues">
-            <div><h3>Antes</h3><Galeria ids={antes} grande vacio="Sin foto inicial" /></div>
-            <div><h3>Después</h3><Galeria ids={despues} grande /></div>
-          </section>
-        ) : <section className="detalle-foto"><Galeria ids={antes} grande vacio="Sin foto inicial" /></section>}
-
+        </div>
+        <div className="detalle-parte p3">
         <section>
           <div className="fila-dato"><span>Reportó</span><span>{r.reportadoPor || '—'}</span></div>
           <div className="fila-dato"><span>Cuándo</span><span>{fechaHora(r.creado)}</span></div>
@@ -183,7 +181,26 @@ export default function Detalle() {
             </div>
           </section>
         )}
-
+        </div>
+        {(principal || (cerrado && r.puedeRepetir) || mas.some(Boolean)) && (
+          <BarraAccion nota={revisar ? '¿Quedó bien arreglado?' : null}>
+            {revisar && r.acciones.includes('reabrir') && <button className="btn" onClick={() => ejecutar('reabrir', r)}><Icon n="deshacer" />Sigue dañado</button>}
+            {principal && !(cerrado && r.puedeRepetir) ? <button className="btn btn-primario" onClick={() => ejecutar(principal, r)}><Icon n={ICONO_ACCION[principal]} />{nombrePrincipal(principal, r)}</button>
+              : r.puedeRepetir ? <button className="btn" onClick={irReportar}><Icon n="repetir" />Volvió a fallar</button> : <button className="btn" onClick={compartir}><Icon n="compartir" />Compartir</button>}
+            <MenuPuntos opciones={cerrado && r.puedeRepetir && principal ? [{ i: ICONO_ACCION[principal], t: nombreBoton(principal, r), onClick: () => ejecutar(principal, r) }, ...mas.filter((o) => o && o.t !== 'Volvió a fallar')] : mas} />
+          </BarraAccion>
+        )}
+        </div>
+        <div className="detalle-lado">
+        <div className="detalle-parte p2">
+        {despues.length ? (
+          <section className="antes-despues">
+            <div><h3>Antes</h3><Galeria ids={antes} grande vacio="Sin foto inicial" /></div>
+            <div><h3>Después</h3><Galeria ids={despues} grande /></div>
+          </section>
+        ) : <section className="detalle-foto"><Galeria ids={antes} grande vacio="Sin foto inicial" /></section>}
+        </div>
+        <div className="detalle-parte p4">
         <section className="panel">
           <div className="panel-cab"><h2>Historial y comentarios</h2></div>
           <div className="panel-cuerpo">
@@ -220,14 +237,8 @@ export default function Detalle() {
             </div>}
           </div>
         </section>
-        {(principal || (cerrado && r.puedeRepetir) || mas.some(Boolean)) && (
-          <BarraAccion nota={revisar ? '¿Quedó bien arreglado?' : null}>
-            {revisar && r.acciones.includes('reabrir') && <button className="btn" onClick={() => ejecutar('reabrir', r)}><Icon n="deshacer" />Sigue dañado</button>}
-            {principal && !(cerrado && r.puedeRepetir) ? <button className="btn btn-primario" onClick={() => ejecutar(principal, r)}><Icon n={ICONO_ACCION[principal]} />{nombrePrincipal(principal, r)}</button>
-              : r.puedeRepetir ? <button className="btn" onClick={irReportar}><Icon n="repetir" />Volvió a fallar</button> : <button className="btn" onClick={compartir}><Icon n="compartir" />Compartir</button>}
-            <MenuPuntos opciones={cerrado && r.puedeRepetir && principal ? [{ i: ICONO_ACCION[principal], t: nombreBoton(principal, r), onClick: () => ejecutar(principal, r) }, ...mas.filter((o) => o && o.t !== 'Volvió a fallar')] : mas} />
-          </BarraAccion>
-        )}
+        </div>
+        </div>
       </div>
       {dialogo}
       {elegirActivo && <ElegirActivo r={r} onCerrar={() => setElegirActivo(false)} onListo={() => { setElegirActivo(false); cargar(); }} />}
@@ -282,7 +293,7 @@ function ElegirActivo({ r, onCerrar, onListo }) {
     <Modal titulo="¿Qué activo es?" descripcion={lugarCorto(r)} onCerrar={onCerrar} sinPreguntar pie={r.equipo ? <button className="btn" onClick={() => poner(null)}>Ninguno en particular</button> : null}>
       {!l ? <Cargando /> : !l.length ? <p className="suave">No hay activos registrados en este lugar.</p> : <div className="opciones-activo">{l.map((a) => (
         <button key={a.id} type="button" className="opcion-activo" aria-pressed={a.id === r.equipo?.id} onClick={() => poner(a.id)}>
-          {a.fotoId ? <img className="foto-equipo" src={`/api/documentos/${a.fotoId}`} alt="" loading="lazy" /> : <span className="foto-equipo"><Icon n={iconoClase(a.clase)} t={24} /></span>}
+          {a.fotoId ? <img className="foto-equipo" src={`/api/documentos/${a.fotoId}?m=1`} alt="" loading="lazy" /> : <span className="foto-equipo"><Icon n={iconoClase(a.clase)} t={24} /></span>}
           <span className="crece">{a.nombre || a.clase}<small>{[a.marca, a.modelo, a.codigo].filter(Boolean).join(' · ')}</small></span></button>))}</div>}
     </Modal>
   );

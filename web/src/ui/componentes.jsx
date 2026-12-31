@@ -214,7 +214,7 @@ export function Galeria({ ids, grande = false, vacio = 'Sin fotos' }) {
   return (
     <>
       <div className={`galeria ${grande && ids.length === 1 ? 'grande' : ''}`}>
-        {ids.map((id) => <button key={id} onClick={() => setAbierta(id)} aria-label="Ver foto completa"><Foto id={id} mini={!grande || ids.length > 1} /></button>)}
+        {ids.map((id) => <button key={id} onClick={() => setAbierta(id)} aria-label="Ver foto completa"><Foto id={id} mini={!grande || ids.length > 1 ? 1 : 2} /></button>)}
       </div>
       {abierta && <Visor id={abierta} onCerrar={() => setAbierta(null)} />}
     </>

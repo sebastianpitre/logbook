@@ -3,7 +3,10 @@ import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import qrcode from 'qrcode-generator';
 import { useApp } from '../estado.jsx';
-import { nombreLugar } from '../ui/lugares.jsx';
+import { Cabecera } from '../Marco.jsx';
+import { ChipsMotel } from '../ui/motel.jsx';
+import { lugarCorto } from '@logica/unidades.js';
+import { plural } from '@logica/texto.js';
 import { compararLugares } from '@logica/orden.js';
 
 /** Dibuja el QR como un solo trazo SVG (sin HTML incrustado). */
@@ -24,38 +27,45 @@ export function CodigoQR({ texto, tam = 150 }) {
   );
 }
 
+const NOMBRE_CLASE = [['todas', 'Todas'], ['habitacion', 'Habitaciones'], ['area', 'Áreas']];
+
 export default function CodigosQR() {
-  const { catalogo } = useApp();
+  const { catalogo, unidadesActivas } = useApp();
   const [p] = useSearchParams();
-  const [unidadId, setUnidadId] = useState(Number(p.get('unidad')) || catalogo.unidades.find((u) => u.activa)?.id || null);
+  const [unidadId, setUnidadId] = useState(Number(p.get('unidad')) || unidadesActivas[0]?.id || null);
   const [clase, setClase] = useState('todas');
   const unidad = catalogo.unidades.find((u) => u.id === unidadId);
   const lista = catalogo.ubicaciones.filter((u) => u.activa && u.unidadId === unidadId && (clase === 'todas' || u.clase === clase)).sort(compararLugares);
   const origen = window.location.origin;
   return (
-    <div className="hoja">
-      <div className="no-imprimir" style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap', alignItems: 'center' }}>
-        <select className="entrada" style={{ width: 'auto' }} value={unidadId ?? ''} onChange={(e) => setUnidadId(Number(e.target.value))} aria-label="Unidad">
-          {catalogo.unidades.filter((u) => u.activa).map((u) => <option key={u.id} value={u.id}>{u.nombre}</option>)}
-        </select>
-        <div className="segmentado">
-          {[['todas', 'Todas'], ['habitacion', 'Habitaciones'], ['area', 'Áreas']].map(([k, t]) => <button key={k} aria-pressed={clase === k} onClick={() => setClase(k)}>{t}</button>)}
-        </div>
-        <button className="btn btn-primario" onClick={() => window.print()}>Imprimir ({lista.length})</button>
-        <button className="btn" onClick={() => window.history.back()}>Volver</button>
-        <span style={{ color: '#555' }}>Hoja carta, 12 por hoja. Recorte por la línea punteada.</span>
-      </div>
-      <div className="qr-hoja">
-        {lista.map((u) => (
-          <div key={u.id} className="qr-ficha" style={{ borderTop: `6px solid ${unidad?.color || '#555'}` }}>
-            <div style={{ fontSize: 14, fontWeight: 700, color: unidad?.color || '#555' }}>{unidad?.nombre.toUpperCase()}</div>
-            <CodigoQR texto={`${origen}/reportar?ubicacion=${u.id}`} />
-            <strong>{nombreLugar(u, unidad)}</strong>
-            <div style={{ fontSize: 12, color: '#777' }}>Para reportar un daño, escanee con la cámara del celular · Logbook</div>
+    <>
+      <Cabecera titulo="Códigos QR" sub={unidad ? `${unidad.nombre} · ${plural(lista.length, 'etiqueta', 'etiquetas')}` : ''}
+        principal={{ t: 'Imprimir', i: 'imprimir', onClick: () => window.print(), off: !lista.length }} />
+      <div className="contenido contenido-qr">
+        <div className="pila-chica no-imprimir">
+          <ChipsMotel valor={unidadId} onCambio={(id) => id && setUnidadId(id)} todas={null} />
+          <div className="chips" role="group" aria-label="Qué imprimir">
+            {NOMBRE_CLASE.map(([k, t]) => <button key={k} type="button" className="chip" aria-pressed={clase === k} onClick={() => setClase(k)}>{t}</button>)}
           </div>
-        ))}
+          <p className="peq suave">Hoja carta, 12 por hoja. Recorte por la línea punteada y pegue cada una en su lugar: al escanearla se abre «Reportar daño» con el sitio ya elegido.</p>
+        </div>
+        {/* La hoja siempre es blanca, también en tema oscuro: es lo que sale impreso */}
+        {lista.length > 0 && (
+          <div className="hoja hoja-qr" style={{ '--color-motel': unidad?.color || '#4B5B70' }}>
+            <div className="qr-hoja">
+              {lista.map((u) => (
+                <div key={u.id} className="qr-ficha">
+                  <div className="qr-motel">{unidad?.nombre}</div>
+                  <CodigoQR texto={`${origen}/reportar?ubicacion=${u.id}`} />
+                  <strong>{lugarCorto(u)}</strong>
+                  <div className="qr-nota">¿Algo dañado? Escanee con la cámara</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        {!lista.length && <p className="tenue">No hay ubicaciones activas en este motel.</p>}
       </div>
-      {!lista.length && <p>No hay ubicaciones activas en esta unidad.</p>}
-    </div>
+    </>
   );
 }

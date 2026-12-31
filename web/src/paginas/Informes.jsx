@@ -7,7 +7,7 @@ import { Cabecera } from '../Marco.jsx';
 import Icon from '../ui/Icon.jsx';
 import { Cargando, Indicador, Modal, PillEstado, Vacio, horas, numero, pesos, useAvisos } from '../ui/componentes.jsx';
 import { BarrasLista, LineaSeries, Leyenda } from '../ui/graficas.jsx';
-import { NombreMotel } from '../ui/motel.jsx';
+import { NombreMotel, estiloMotel } from '../ui/motel.jsx';
 import { Elegir, FilaEnlace, Pestanas } from '../ui/piezas.jsx';
 import { Enlace, useAbrir } from '../ui/ventana.jsx';
 import { lugarCorto } from '@logica/unidades.js';
@@ -26,7 +26,7 @@ const SERIES = [{ clave: 'reportados', nombre: 'Reportados', color: 'var(--serie
 /** Filtros del informe guardados en la dirección (?desde&hasta&unidad…). */
 export function useFiltrosInforme() {
   const [p, setP] = useSearchParams();
-  const [d0, h0] = RANGOS[1].r();
+  const [d0, h0] = RANGOS[0].r();
   const f = { desde: p.get('desde') || d0, hasta: p.get('hasta') || h0, unidad: p.get('unidad') || '', categoria: p.get('categoria') || '', prioridad: p.get('prioridad') || '', operador: p.get('operador') || '', agrupacion: p.get('agrupacion') || '' };
   const fijar = (c) => setP((x) => { const n = new URLSearchParams(x); for (const [k, v] of Object.entries(c)) { if (v) n.set(k, v); else n.delete(k); } return n; }, { replace: true });
   return [f, fijar];
@@ -46,6 +46,38 @@ function Panel({ titulo, nota, children, accion }) {
     <section className="panel">
       <div className="panel-cab"><div><h2>{titulo}</h2>{nota && <p>{nota}</p>}</div>{accion}</div>
       <div className="panel-cuerpo">{children}</div>
+    </section>
+  );
+}
+
+const MES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const nombrePrevio = (a) => (a.mes ? MES[Number(a.desde.slice(5, 7)) - 1] : 'el periodo anterior');
+/** §11.3 Cuánto cambió frente al mes anterior. `mejor`: 'alto' o 'bajo' (para el color); sin él, solo informa. */
+function Cambio({ ahora, antes, mejor = null, formato = (v) => numero(v), previo }) {
+  if (antes == null || ahora == null) return <span className="cambio">{antes == null ? `Sin dato en ${previo}` : ''}</span>;
+  const d = ahora - antes;
+  if (Math.abs(d) < 0.05) return <span className="cambio">Igual que en {previo}</span>;
+  const bien = mejor && (d > 0) === (mejor === 'alto');
+  return <span className={`cambio ${mejor ? (bien ? 'texto-bien' : 'texto-alta') : ''}`} title={`En ${previo}: ${formato(antes)}`}><span aria-hidden="true">{d > 0 ? '▲' : '▼'}</span> {formato(Math.abs(d))} {d > 0 ? 'más' : 'menos'} que en {previo}</span>;
+}
+
+/** §11.3 Lo primero del informe: cómo va cada motel, con su color y su nombre. Un toque deja el informe solo de ese motel. */
+function ResumenMoteles({ filas, anterior, onElegir }) {
+  const { unidad } = useApp();
+  const pc = (v) => `${numero(v, 0)} %`;
+  return (
+    <section className="resumen-moteles" aria-label="Resumen por motel">
+      {filas.map((x) => {
+        const a = anterior.porMotel[x.unidadId] || {};
+        return (
+          <button key={x.unidadId} type="button" className="motel-resumen con-motel" style={estiloMotel(unidad(x.unidadId)?.color)} onClick={() => onElegir(x.unidadId)} title={`Ver solo ${x.unidad}`}>
+            <strong className="motel-resumen-nombre">{x.unidad}</strong>
+            <span className="motel-resumen-cifras"><span><b className="num">{x.abiertos}</b> {x.abiertos === 1 ? 'abierto' : 'abiertos'}</span>{x.vencidos > 0 && <span className="texto-alta"><b className="num">{x.vencidos}</b> {x.vencidos === 1 ? 'vencido' : 'vencidos'}</span>}</span>
+            <span className="motel-resumen-linea"><span>{plural(x.reportados, 'reportado', 'reportados')}</span><Cambio ahora={x.reportados} antes={a.reportados} mejor="bajo" previo={nombrePrevio(anterior)} /></span>
+            <span className="motel-resumen-linea"><span>{x.cumplimiento == null ? 'Cumplimiento: sin cierres' : `Cumplimiento ${pc(x.cumplimiento)}`}</span>{x.cumplimiento != null && <Cambio ahora={x.cumplimiento} antes={a.cumplimiento} mejor="alto" formato={(v) => `${numero(v, 0)} puntos`} previo={nombrePrevio(anterior)} />}</span>
+          </button>
+        );
+      })}
     </section>
   );
 }
@@ -75,6 +107,7 @@ export default function Informes() {
     const { exportarInforme } = await import('../ui/exportar.js');
     try { await exportarInforme(i, textoFiltros(f, catalogo, i.operadoresFiltro)); } catch (e) { avisar(e.message, 'error'); }
   };
+  const previo = i?.anterior?.resumen || {};
   const estadoCumple = (p) => (p == null ? '' : p >= 85 ? 'bueno' : p >= 65 ? 'regular' : 'malo');
 
   return (
@@ -89,15 +122,18 @@ export default function Informes() {
           <button className="btn" onClick={() => setVerFiltros(true)}><Icon n="filtro" />Filtros{nFiltros > 0 && ` (${nFiltros})`}</button>
           {nFiltros > 0 && <span className="peq suave">{textoFiltros(f, catalogo, i?.operadoresFiltro)}</span>}
         </div>
+        {i && <p className="peq suave">Comparado con {i.anterior.mes ? `${nombrePrevio(i.anterior)}: del ` : 'los días anteriores: del '}{formatoFecha(i.anterior.desde)} al {formatoFecha(i.anterior.hasta)}.</p>}
         {error && <div className="banda peligro"><Icon n="alerta" />{error}</div>}
         {!i ? !error && <Cargando texto="Calculando indicadores…" /> : (
           <>
+            {i.comparativo?.length > 1 && !f.unidad && <ResumenMoteles filas={i.comparativo} anterior={i.anterior} onElegir={(id) => fijar({ unidad: String(id) })} />}
             <div className="indicadores">
               <Indicador etiqueta="Pendientes abiertos" valor={numero(i.resumen.abiertos)} nota={`${i.resumen.porVerificar} por verificar`} onClick={() => ver('Pendientes abiertos', 'abiertos')} />
               <Indicador etiqueta="Vencidos hoy" valor={numero(i.resumen.vencidos)} estado={i.resumen.vencidos ? 'malo' : 'bueno'} onClick={() => ver('Vencidos hoy', 'vencidos')} />
-              <Indicador etiqueta="Cerrados este mes" valor={numero(i.resumen.cerradosMes)} nota={`${i.resumen.cerrados} en el periodo`} onClick={() => ver('Cerrados este mes', 'cerradosMes')} />
-              <Indicador etiqueta="Tiempo promedio de solución" valor={horas(i.resumen.promedioSolucion)} nota={`mediana ${horas(i.tiempos.solucion.mediana)}`} onClick={() => ver('Ya solucionados', 'solucion')} />
-              <Indicador etiqueta="Cumplimiento" valor={i.resumen.cumplimiento == null ? '—' : `${numero(i.resumen.cumplimiento, 1)} %`} estado={estadoCumple(i.resumen.cumplimiento)} nota="resuelto dentro del tiempo objetivo" onClick={() => ver('Pasaron del tiempo objetivo', 'incumplidos')} />
+              <Indicador etiqueta="Reportados" valor={numero(i.resumen.reportados)} nota={<Cambio ahora={i.resumen.reportados} antes={previo.reportados} mejor="bajo" previo={nombrePrevio(i.anterior)} />} onClick={() => ver('Reportados', 'reportados')} />
+              <Indicador etiqueta="Cerrados" valor={numero(i.resumen.cerrados)} nota={<Cambio ahora={i.resumen.cerrados} antes={previo.cerrados} mejor="alto" previo={nombrePrevio(i.anterior)} />} onClick={() => ver('Cerrados', 'cerrados')} />
+              <Indicador etiqueta="Tiempo promedio de solución" valor={horas(i.resumen.promedioSolucion)} nota={<Cambio ahora={i.resumen.promedioSolucion} antes={previo.promedioSolucion} mejor="bajo" formato={horas} previo={nombrePrevio(i.anterior)} />} onClick={() => ver('Ya solucionados', 'solucion')} />
+              <Indicador etiqueta="Cumplimiento" valor={i.resumen.cumplimiento == null ? '—' : `${numero(i.resumen.cumplimiento, 1)} %`} estado={estadoCumple(i.resumen.cumplimiento)} nota={i.resumen.cumplimiento == null ? 'Nada resuelto en el periodo' : <Cambio ahora={i.resumen.cumplimiento} antes={previo.cumplimiento} mejor="alto" formato={(v) => `${numero(v, 1)} puntos`} previo={nombrePrevio(i.anterior)} />} onClick={() => ver('Pasaron del tiempo objetivo', 'incumplidos')} />
             </div>
 
             <Panel titulo="Reportados vs. cerrados" nota={`Por ${i.rango.agrupacion === 'dia' ? 'día' : i.rango.agrupacion}. ${i.resumen.reportados} reportados y ${i.resumen.cerrados} cerrados en el periodo.`}
@@ -284,7 +320,7 @@ function Comparativo({ filas, ver }) {
     <Panel titulo="Comparación entre moteles" nota="Verde: el mejor de la columna · rojo: el que más necesita atención">
       <div className="tabla-envoltura"><table className="tabla">
         <thead><tr><th>Motel</th>{COLS.map((c) => <th key={c.k} className="der">{c.t}</th>)}</tr></thead>
-        <tbody>{filas.map((x) => <tr key={x.unidadId}><td className="negrita">{x.unidad}</td>{COLS.map((c) => <td key={c.k} className={`der num ${marca(c, x[c.k])}`}>{['reportados', 'cerrados', 'abiertos', 'vencidos', 'reabiertos'].includes(c.k) && x[c.k] > 0 ? <button className="enlace" onClick={() => ver(`${x.unidad}: ${c.t.toLowerCase()}`, c.k, null, { unidad: x.unidadId })}>{c.f(x[c.k])}</button> : c.f(x[c.k])}</td>)}</tr>)}</tbody>
+        <tbody>{filas.map((x) => <tr key={x.unidadId}><td><NombreMotel id={x.unidadId} nombre={x.unidad} /></td>{COLS.map((c) => <td key={c.k} className={`der num ${marca(c, x[c.k])}`}>{['reportados', 'cerrados', 'abiertos', 'vencidos', 'reabiertos'].includes(c.k) && x[c.k] > 0 ? <button className="enlace" onClick={() => ver(`${x.unidad}: ${c.t.toLowerCase()}`, c.k, null, { unidad: x.unidadId })}>{c.f(x[c.k])}</button> : c.f(x[c.k])}</td>)}</tr>)}</tbody>
       </table></div>
     </Panel>
   );

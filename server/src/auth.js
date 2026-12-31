@@ -39,7 +39,11 @@ export function exigirRol(req, ...roles) {
   if (!roles.includes(req.usuario?.rol)) throw prohibido();
 }
 export function exigirUnidad(req, unidadId) {
-  if (!veUnidad(req.usuario, unidadId)) throw prohibido('No tiene acceso a esta unidad.');
+  if (veUnidad(req.usuario, unidadId)) return;
+  // §11.9 Quien ve todos los moteles no puede quedar «sin acceso»: lo que no alcanza a ver son los datos de la presentación
+  // (o un motel que ya no está). Para esa persona no existe, y así se le dice.
+  if (req.usuario?.todasUnidades && !req.usuario.demo) throw noEncontrado('No existe o fue eliminado.');
+  throw prohibido('No tiene acceso a esta unidad.');
 }
 /** Condición SQL para limitar a las unidades del usuario. Devuelve [sql, valor] para usar con $n. */
 export const filtroUnidades = (u) => (u.todas ? null : u.unidades);

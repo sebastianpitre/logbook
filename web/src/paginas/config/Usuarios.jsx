@@ -4,12 +4,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../../api.js';
 import { useApp } from '../../estado.jsx';
-import { BotonNuevo } from '../../ui/piezas.jsx';
+import { BotonNuevo, MenuPuntos } from '../../ui/piezas.jsx';
 import Icon from '../../ui/Icon.jsx';
 import { Cargando, Modal, normalizar, useAvisos } from '../../ui/componentes.jsx';
 import { limpiarUsuario, usuarioValido, cedulaValida } from '@logica/constantes.js';
 import { formatoFechaHora, formatoHora, formatoFecha } from '@logica/fechas.js';
 import { useSearchParams } from 'react-router-dom';
+import { plural } from '@logica/texto.js';
+import { NombreMotel } from '../../ui/motel.jsx';
 import { CodigoQR } from '../CodigosQR.jsx';
 
 const sugerirUsuario = (nombre, rol, sigla) => {
@@ -17,6 +19,11 @@ const sugerirUsuario = (nombre, rol, sigla) => {
   if (['recepcion', 'admin'].includes(rol) && sigla) return `${rol === 'recepcion' ? 'recepcion' : 'admin'}.${sigla.toLowerCase()}`;
   return base.length >= 2 ? `${base[0]}.${base[base.length - 1]}` : base[0] || '';
 };
+
+// §11.8 Sin entrar ni usar la app en 30 días (cuenta desde la creación si nunca entró)
+const SIN_USO = 30 * 864e5;
+const ultimaVez = (u) => u.ultimoUso || u.ultimoIngreso;
+const sinUsar = (u) => u.activo && Date.now() - Date.parse(ultimaVez(u) || u.creado) > SIN_USO;
 
 export default function Usuarios() {
   const { catalogo } = useApp();
@@ -28,6 +35,7 @@ export default function Usuarios() {
   const [params] = useSearchParams();
   const [buscar, setBuscar] = useState('');
   const [rol, setRol] = useState('');
+  const [soloSinUso, setSoloSinUso] = useState(false);
   const [editar, setEditar] = useState(null);
   const [clave, setClave] = useState(null);
   const [enlace, setEnlace] = useState(null);
@@ -39,7 +47,10 @@ export default function Usuarios() {
     api.get('/api/proveedores').then(setProveedores).catch(() => {});
   }, [cargar, params]);
   const nombreRol = (c) => roles.find((r) => r.codigo === c)?.nombre || c;
-  const filas = useMemo(() => (lista || []).filter((u) => (!rol || u.rol === rol) && (!buscar || normalizar(`${u.nombre} ${u.usuario} ${u.cedula || ''}`).includes(normalizar(buscar)))), [lista, rol, buscar]);
+  const filas = useMemo(() => (lista || []).filter((u) => (!soloSinUso || sinUsar(u)) && (!rol || u.rol === rol) && (!buscar || normalizar(`${u.nombre} ${u.usuario} ${u.cedula || ''}`).includes(normalizar(buscar)))), [lista, rol, buscar, soloSinUso]);
+  const nSinUso = useMemo(() => (lista || []).filter(sinUsar).length, [lista]);
+  // Los que ven todos los moteles no cuentan: el aviso es de moteles donde nadie propio puede reportar
+  const sinUsuarios = useMemo(() => (lista ? catalogo.unidades.filter((x) => x.activa && !x.demostracion && !lista.some((u) => u.activo && u.unidades.includes(x.id))) : []), [lista, catalogo]);
   const sigla = (id) => catalogo.unidades.find((x) => x.id === id)?.sigla;
 
   const guardar = async (d) => {
@@ -68,20 +79,26 @@ export default function Usuarios() {
   const desbloquear = async (u) => {
     try { await api.post(`/api/usuarios/${u.id}/desbloquear`); avisar(`${u.nombre} puede volver a intentar.`); cargar(); } catch (e) { avisar(e.message, 'error'); }
   };
-  const nuevo = () => setEditar({ usuario: '', cedula: '', nombre: '', cargo: '', rol: 'operador', unidades: [], todas: false,
+  const nuevo = (unidadId = null) => setEditar({ usuario: '', cedula: '', nombre: '', cargo: '', rol: 'operador', unidades: unidadId ? [unidadId] : [], todas: false,
     compartido: false, activo: true, nombresFrecuentes: [], permisosMas: [], permisosMenos: [], dosPasos: false, sesionesCelular: 1, sesionesComputador: 1, proveedorId: '' });
 
   return (
     <section className="panel">
       <div className="panel-cab"><div><h2>Usuarios</h2><p>Cada persona o cuenta compartida entra con su usuario. Desactivar quita el acceso y conserva el historial.</p></div>
-        <BotonNuevo t="Nuevo usuario" onClick={nuevo} /></div>
+        <BotonNuevo t="Nuevo usuario" onClick={() => nuevo()} /></div>
       <div className="panel-cuerpo pila">
         <div className="fila envolver">
           <input className="entrada crece" type="search" placeholder="Buscar por nombre, usuario o cédula" value={buscar} onChange={(e) => setBuscar(e.target.value)} style={{ minWidth: 180 }} />
           <select className="entrada" style={{ width: 'auto' }} value={rol} onChange={(e) => setRol(e.target.value)}>
             <option value="">Todos los roles</option>{roles.map((r) => <option key={r.codigo} value={r.codigo}>{r.nombre}</option>)}
           </select>
+          <button type="button" className="chip" aria-pressed={soloSinUso} onClick={() => setSoloSinUso(!soloSinUso)}>Sin usar hace 30 días<span className="cuenta">{nSinUso}</span></button>
         </div>
+        {sinUsuarios.length > 0 && (
+          <div className="banda alerta moteles-sin-usuarios"><Icon n="alerta" />
+            <span className="crece">{sinUsuarios.length === 1 ? 'Este motel no tiene ningún usuario propio y nadie de allí puede reportar:' : 'Estos moteles no tienen ningún usuario propio y nadie de allí puede reportar:'}</span>
+            <span className="fila envolver">{sinUsuarios.map((x) => <button key={x.id} type="button" className="btn btn-chico" onClick={() => nuevo(x.id)}><NombreMotel id={x.id} /><Icon n="mas" t={15} />Crear usuario</button>)}</span></div>
+        )}
         {!lista ? <Cargando /> : (
           <ul className="lista-simple">
             {filas.map((u) => (
@@ -95,13 +112,13 @@ export default function Usuarios() {
                   {u.personalizados && <span className="pill estado-asignado" style={{ marginLeft: 6 }}>Permisos personalizados</span>}
                   {u.dosPasos && <span className="pill" style={{ marginLeft: 6 }}><Icon n="escudo" t={12} />Dos pasos</span>}
                   <span className="tenue peq" style={{ display: 'block' }}>{u.usuario} · {nombreRol(u.rol)} · {u.todas ? 'Todas' : u.unidades.map(sigla).join(', ')}{u.compartido ? ' · compartida' : ''}{u.cargo ? ` · ${u.cargo}` : ''}</span>
-                  <span className="tenue mini" style={{ display: 'block' }}>{u.ultimoIngreso ? `Último ingreso ${formatoFechaHora(u.ultimoIngreso)}` : 'Nunca ha ingresado'}</span>
+                  <span className="tenue mini" style={{ display: 'block' }}>{ultimaVez(u) ? `Último uso ${formatoFechaHora(ultimaVez(u))}` : 'Nunca ha ingresado'}</span>
                 </span>
                 {u.bloqueadoHasta && <button className="btn btn-chico" onClick={() => desbloquear(u)}>Desbloquear</button>}
                 <button className="btn btn-chico" onClick={() => setEditar(fichaDe(u))}><Icon n="editar" t={15} />Editar</button>
               </li>
             ))}
-            {!filas.length && <li className="tenue">No hay usuarios que coincidan.</li>}
+            {!filas.length && <li className="tenue">{soloSinUso && !buscar && !rol ? 'Todos han usado Logbook en los últimos 30 días.' : 'No hay usuarios que coincidan.'}</li>}
           </ul>
         )}
       </div>
@@ -205,8 +222,8 @@ function FormUsuario({ d0, roles, permisos, proveedores, onCerrar, onGuardar, on
   return (
     <Modal titulo={d0.id ? 'Editar usuario' : 'Nuevo usuario'} onCerrar={onCerrar}
       pie={<>
-        {d0.id && d0.activo && d0.rol !== 'superadmin' && <button className="btn" onClick={() => onEnlace(d0)}><Icon n="qr" />Enlace para entrar</button>}
-        {d0.id && <button className="btn" onClick={() => onClave(d0)} style={{ marginRight: 'auto' }}><Icon n="llave" />Restablecer clave</button>}
+        {d0.id && <span style={{ marginRight: 'auto' }}><MenuPuntos opciones={[d0.activo && d0.rol !== 'superadmin' && { t: 'Enlace para entrar', i: 'qr', onClick: () => onEnlace(d0) },
+          { t: 'Restablecer clave', i: 'llave', onClick: () => onClave(d0) }]} /></span>}
         <button className="btn" onClick={onCerrar}>Cancelar</button>
         <button className="btn btn-primario" disabled={!valido} onClick={() => onGuardar({ ...d, usuario: login, todas: puedeTodas ? d.todas : false, unidades: rol.todas || (puedeTodas && d.todas) ? [] : d.unidades })}>Guardar</button>
       </>}>
@@ -216,21 +233,29 @@ function FormUsuario({ d0, roles, permisos, proveedores, onCerrar, onGuardar, on
       </div>
       {pestana === 'permisos' && (
         <div className="pila">
-          <p className="peq suave">Las casillas parten de los permisos del rol <strong>{rol.nombre}</strong>. Lo que cambie aquí aplica solo a esta persona y su ficha muestra «Permisos personalizados».</p>
-          {modulos.map((m) => (
-            <div key={m} className="pila-chica">
-              <h3 className="seccion-titulo">{m}</h3>
-              <div className="rejilla-permisos">
-              {permisos.filter((p) => p.modulo === m).map((p) => (
-                <label key={p.clave} className="casilla-check">
-                  <input type="checkbox" checked={efectivo(p.clave)} onChange={() => alternar(p.clave)} />
-                  <span>{p.nombre}{d.permisosMas.includes(p.clave) && <span className="pill estado-terminado mini" style={{ marginLeft: 6 }}>Dado</span>}{d.permisosMenos.includes(p.clave) && <span className="pill fuera mini" style={{ marginLeft: 6 }}>Quitado</span>}</span>
-                </label>
-              ))}
-              </div>
-            </div>
-          ))}
-          {personalizados > 0 && <div><button className="btn btn-chico" onClick={() => setD({ ...d, permisosMas: [], permisosMenos: [] })}>Volver a los permisos del rol</button></div>}
+          <p className="peq suave">Parten del rol <strong>{rol.nombre}</strong>. Lo que cambie aquí es solo para esta persona y queda marcado.</p>
+          {personalizados > 0 && <div className="banda info"><Icon n="info" /><span className="crece">{plural(personalizados, 'permiso distinto', 'permisos distintos')} al rol.</span>
+            <button className="btn btn-chico" onClick={() => setD({ ...d, permisosMas: [], permisosMenos: [] })}>Volver a los del rol</button></div>}
+          {modulos.map((m) => {
+            const grupo = permisos.filter((p) => p.modulo === m), distintos = grupo.filter((p) => efectivo(p.clave) !== delRol(p.clave)).length;
+            return (
+              <details key={m} className="grupo-permisos" open={distintos > 0 || undefined}>
+                <summary><strong className="crece">{m}</strong>{distintos > 0 && <span className="pill estado-asignado">{plural(distintos, 'distinto', 'distintos')}</span>}
+                  <span className="tenue peq num">{grupo.filter((p) => efectivo(p.clave)).length} de {grupo.length}</span><Icon n="der" t={16} /></summary>
+                <div className="permisos-switches">
+                  {grupo.map((p) => {
+                    const si = efectivo(p.clave), cambio = si !== delRol(p.clave);
+                    return (
+                      <label key={p.clave} className={`interruptor compacto ${cambio ? 'cambiada' : ''}`}>
+                        <span className="crece">{p.nombre}{cambio && <small>{si ? 'Se le dio: el rol no lo tiene' : 'Se le quitó: el rol sí lo tiene'}</small>}</span>
+                        <input type="checkbox" role="switch" checked={si} onChange={() => alternar(p.clave)} />
+                      </label>
+                    );
+                  })}
+                </div>
+              </details>
+            );
+          })}
         </div>
       )}
       {pestana === 'seguridad' && <SeguridadUsuario u={d0} d={d} setD={setD} onCambio={onCambio} />}

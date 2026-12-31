@@ -348,7 +348,7 @@ export function rutasFormatos(app, { db, dirFotos }) {
   app.get('/api/tareas/:id/pdf', async (req, reply) => {
     if (!P.formatosPdf(req.usuario)) throw prohibido();
     const d = await cargarTareaFormato(db, Number(req.params.id) || 0);
-    if (!d) throw noEncontrado('La tarea no existe.');
+    if (!d) throw noEncontrado('La tarea no existe o fue eliminada.');
     exigirUnidad(req, d.t.unidad_id);
     const empresa = await leerEmpresa(db, dirFotos);
     const url = await urlTarea(req);
@@ -388,7 +388,7 @@ export function rutasFormatos(app, { db, dirFotos }) {
     const u = req.usuario;
     if (!P.hojaActivo(u)) throw prohibido();
     const { rows: [r] } = await db.query(`${SQL_ACTIVO} where e.id = $1`, [Number(req.params.id) || 0]);
-    if (!r) throw noEncontrado('El activo no existe.');
+    if (!r) throw noEncontrado('El activo no existe o fue eliminado.');
     exigirUnidad(req, r.unidad_id);
     const hoja = await hojaDeVida(db, r, u);
     const { rows: imgs } = await db.query(`select distinct on (tipo) tipo, archivo from activo_documentos where equipo_id = $1 and activo and tipo in ('foto', 'placa')

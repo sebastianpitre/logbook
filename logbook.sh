@@ -5,6 +5,7 @@
 #   sudo ./logbook.sh instalar            primera vez: .env con claves, contenedores, nginx (logbook.ocloudev.lat) y respaldo diario
 #   sudo ./logbook.sh actualizar          git pull + respaldo + reconstruir (las tablas nuevas se crean solas, sin perder datos)
 #   sudo ./logbook.sh respaldo            base de datos + fotos en respaldos/ (se guardan los 14 más recientes)
+#   sudo ./logbook.sh probar-respaldo     abre el último respaldo en una base aparte y lo revisa (lo hace solo el día 1 de cada mes)
 #   sudo ./logbook.sh restaurar <archivo> vuelve a un respaldo (pide confirmación y respalda antes)
 #   sudo ./logbook.sh puertos [...]      control de puertos del servidor (también queda como comando «puertos»)
 #   sudo ./logbook.sh limpiar-prueba      elimina los pendientes de prueba ALD-0001 a ALD-0004 (o los códigos que se le den) y reinicia la numeración
@@ -184,14 +185,27 @@ publicar_nginx() {
 programar_respaldo() {
   [[ -d /etc/cron.d ]] || { aviso "No hay /etc/cron.d: programe el respaldo diario a mano."; return 0; }
   cat > "$CRON" <<EOF
-# Logbook: respaldo diario (base de datos + fotos). Se conservan los $GUARDAR más recientes en $DIR/respaldos
+# Logbook: respaldo diario (base de datos + fotos) y prueba mensual. Se conservan los $GUARDAR más recientes en $DIR/respaldos
 SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 17 3 * * * root cd "$DIR" && ./logbook.sh respaldo >> "$DIR/respaldos/cron.log" 2>&1
+47 3 1 * * root cd "$DIR" && ./logbook.sh probar-respaldo >> "$DIR/respaldos/cron.log" 2>&1
 EOF
   chmod 644 "$CRON"
-  ok "Respaldo diario programado a las 3:17 a. m. ($CRON)."
+  ok "Respaldo diario a las 3:17 a. m. y prueba mensual el día 1 a las 3:47 a. m. ($CRON)."
 }
+
+# Los servidores que ya tenían el respaldo diario reciben también la prueba mensual, sin comandos aparte
+cron_al_dia() { [[ $EUID -eq 0 && -d /etc/cron.d ]] || return 0; grep -qs 'probar-respaldo' "$CRON" || programar_respaldo; }
+
+# Deja en la base el resultado del respaldo o de la prueba: el Superadministrador lo ve en Configuración y recibe aviso si falla
+anotar_respaldo() { # ultimo|prueba  true|false  mensaje  [bytes]
+  "${COMPOSE[@]}" exec -T db psql -q -v ON_ERROR_STOP=1 -v que="$1" -v ok="$2" -v msj="$3" -v b="${4:-0}" -U logbook -d logbook >/dev/null 2>&1 <<'SQL' || aviso "No se pudo anotar el resultado en la base (se corrige al actualizar)."
+insert into ajustes (clave, valor) values ('respaldos', jsonb_build_object(:'que', jsonb_build_object('en', now(), 'ok', (:'ok')::boolean, 'mensaje', :'msj', 'bytes', (:'b')::bigint)))
+on conflict (clave) do update set valor = ajustes.valor || excluded.valor;
+SQL
+}
+respaldo_fallido() { rm -rf "$2"; [[ -n "${3:-}" ]] && rm -f "$3"; anotar_respaldo ultimo false "$1"; error "Respaldo: $1"; }
 
 respaldo() {
   requiere_docker
@@ -200,17 +214,58 @@ respaldo() {
   local tmp archivo
   tmp="$(mktemp -d)"
   archivo="respaldos/logbook-$(date +%Y%m%d-%H%M%S).tar.gz"
-  "${COMPOSE[@]}" exec -T db pg_dump -U logbook -Fc logbook > "$tmp/base.dump"
+  "${COMPOSE[@]}" exec -T db pg_dump -U logbook -Fc logbook > "$tmp/base.dump" || respaldo_fallido "no se pudo copiar la base de datos" "$tmp"
+  # Las miniaturas se vuelven a crear solas a partir de las fotos: no ocupan espacio en el respaldo
   if app_corriendo; then
-    "${COMPOSE[@]}" exec -T app tar -C /datos -cf - fotos > "$tmp/fotos.tar"
+    "${COMPOSE[@]}" exec -T app tar -C /datos --exclude fotos/miniaturas -cf - fotos > "$tmp/fotos.tar" || respaldo_fallido "no se pudieron copiar las fotos" "$tmp"
   else
-    "${COMPOSE[@]}" run --rm --no-deps -T --entrypoint tar app -C /datos -cf - fotos > "$tmp/fotos.tar"
+    "${COMPOSE[@]}" run --rm --no-deps -T --entrypoint tar app -C /datos --exclude fotos/miniaturas -cf - fotos > "$tmp/fotos.tar" || respaldo_fallido "no se pudieron copiar las fotos" "$tmp"
   fi
-  tar -C "$tmp" -czf "$archivo" base.dump fotos.tar
+  tar -C "$tmp" -czf "$archivo" base.dump fotos.tar || respaldo_fallido "no se pudo guardar el archivo (¿disco lleno?)" "$tmp" "$archivo"
   rm -rf "$tmp"
   chmod 600 "$archivo"
+  anotar_respaldo ultimo true "Base de datos y fotos" "$(stat -c %s "$archivo")"
   ok "Respaldo: $archivo ($(du -h "$archivo" | cut -f1)), base de datos y fotos."
   ls -1t respaldos/logbook-*.tar.gz 2>/dev/null | tail -n +$((GUARDAR + 1)) | xargs -r rm -f
+  cron_al_dia
+}
+
+# §13 Un respaldo que nunca se ha abierto no es un respaldo: abre el último en una base aparte (logbook_prueba), lo compara
+# con la base real y revisa las fotos. No toca la base real ni las fotos; al terminar borra solo la base de prueba.
+probar_respaldo() {
+  requiere_docker
+  db_corriendo || error "La base de datos no está corriendo."
+  local archivo tmp reales copia en_tar en_base
+  archivo="$(ls -1t respaldos/logbook-*.tar.gz 2>/dev/null | head -1 || true)"
+  if [[ -z "$archivo" ]]; then anotar_respaldo prueba false "no hay ningún respaldo para probar"; error "No hay respaldos."; fi
+  paso "Probando $archivo"
+  tmp="$(mktemp -d)"
+  prueba_fallida() {
+    rm -rf "$tmp"
+    "${COMPOSE[@]}" exec -T db dropdb -U logbook --if-exists logbook_prueba >/dev/null 2>&1 || true
+    anotar_respaldo prueba false "$1"
+    error "Prueba del respaldo: $1"
+  }
+  tar -C "$tmp" -xzf "$archivo" || prueba_fallida "el archivo está dañado"
+  [[ -s "$tmp/base.dump" && -s "$tmp/fotos.tar" ]] || prueba_fallida "al archivo le falta la base o las fotos"
+  "${COMPOSE[@]}" exec -T db dropdb -U logbook --if-exists logbook_prueba >/dev/null 2>&1 || true
+  "${COMPOSE[@]}" exec -T db createdb -U logbook logbook_prueba || prueba_fallida "no se pudo crear la base de prueba"
+  "${COMPOSE[@]}" exec -T db pg_restore -U logbook -d logbook_prueba --no-owner --exit-on-error < "$tmp/base.dump" || prueba_fallida "la base no se pudo restaurar"
+  # La copia tiene usuarios y no más filas que la real (la real sigue creciendo)
+  local consulta="select (select count(*) from usuarios) || ' ' || (select count(*) from reportes) || ' ' || (select count(*) from equipos)"
+  copia="$("${COMPOSE[@]}" exec -T db psql -U logbook -d logbook_prueba -Atc "$consulta" < /dev/null)" || prueba_fallida "la base restaurada no responde"
+  reales="$("${COMPOSE[@]}" exec -T db psql -U logbook -d logbook -Atc "$consulta" < /dev/null)" || prueba_fallida "la base real no responde"
+  local cu cr ca rr
+  read -r cu cr ca <<<"$copia"; read -r _ rr _ <<<"$reales"
+  (( cu > 0 )) || prueba_fallida "la base restaurada no tiene usuarios"
+  (( rr == 0 || cr > 0 )) || prueba_fallida "la base restaurada no tiene pendientes"
+  en_tar="$(tar -tf "$tmp/fotos.tar" | grep -vc '/$' || true)"
+  en_base="$("${COMPOSE[@]}" exec -T db psql -U logbook -d logbook_prueba -Atc "select count(*) from reporte_fotos" < /dev/null)" || prueba_fallida "la base restaurada no responde"
+  (( en_tar >= en_base )) || prueba_fallida "faltan fotos en el respaldo ($en_tar de $en_base)"
+  rm -rf "$tmp"
+  "${COMPOSE[@]}" exec -T db dropdb -U logbook logbook_prueba
+  anotar_respaldo prueba true "Se abrió bien: $cu usuarios, $cr pendientes, $ca activos y $en_tar archivos de fotos" "$(stat -c %s "$archivo")"
+  ok "El respaldo sirve: $cu usuarios, $cr pendientes, $ca activos y $en_tar archivos de fotos."
 }
 
 instalar() {
@@ -273,7 +328,7 @@ actualizar() {
   esperar_salud
   # 9.1 Si aún no hay Superadministrador, se crea una sola vez y se muestran sus datos aquí
   "${COMPOSE[@]}" exec -T app node src/superadmin.js --si-falta
-  [[ -f "$CRON" ]] || programar_respaldo
+  cron_al_dia
   instalar_puertos >/dev/null
   puertos_ reservar --reemplazar "$(puerto)" logbook "https://$NOMBRE" >/dev/null || true
   docker image prune -f >/dev/null 2>&1 || true
@@ -392,6 +447,7 @@ case "${1:-}" in
   instalar)   instalar ;;
   actualizar) actualizar ;;
   respaldo)   respaldo ;;
+  probar-respaldo) probar_respaldo ;;
   restaurar)  shift; restaurar "$@" ;;
   estado)     estado ;;
   logs)       requiere_docker; "${COMPOSE[@]}" logs -f --tail=200 app ;;
@@ -404,6 +460,6 @@ case "${1:-}" in
   consola)    requiere_docker; "${COMPOSE[@]}" exec db psql -U logbook logbook ;;
   demo)       demo ;;
   *)
-    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
     exit 1 ;;
 esac

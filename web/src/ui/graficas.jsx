@@ -94,7 +94,8 @@ export function BarrasLista({ datos, formato = (v) => numero(v), max, vacio = 'S
         return (
           <T key={d.clave} className="item" {...(toca ? { type: 'button', onClick: () => onAbrir(d) } : {})} title={d.detalle || `${d.nombre}: ${formato(d.n)}`}>
             <span className="nombre">{d.nombre}</span>
-            <span className="barra-fondo"><span style={{ width: `${Math.max(2, (100 * d.n) / tope)}%`, '--c': d.color || 'var(--serie-1)' }} /></span>
+            {/* §11.3 Una barra en 0 no dibuja nada */}
+            <span className="barra-fondo">{d.n > 0 && <span style={{ width: `${Math.max(2, (100 * d.n) / tope)}%`, '--c': d.color || 'var(--serie-1)' }} />}</span>
             <span className="valor">{formato(d.n)}</span>
           </T>
         );

@@ -32,7 +32,11 @@ Este archivo es el mapa: alcanza para empezar sin leer todo el repositorio.
 | PDF y formatos de control | `pdf.js`, `formatos.js`, `hojas.js`, `empresa.js` | `ui/documentos.jsx` |
 | Informes | `informes.js`, `logic/indicadores.js` | `paginas/Informes.jsx` |
 | Avisos: campanita, push, WhatsApp, correo | `notificaciones.js`, `whatsapp.js`, `correo.js`, `tareas.js` (cada minuto) | `pwa.js` |
-| Sin señal | | `ui/cola.js` |
+| Nombres repetidos (clases, marcas, habitaciones) | `ordenar.js`, `logic/nombres.js` | `paginas/config/ClasesActivo.jsx`, `Ubicaciones.jsx` |
+| Fotos en dos tamaños | `fotos.js`, `miniaturas.js` (`?m=1` lista, `?m=2` ficha) | `urlFoto` en `api.js` |
+| Auditoría | `auditoria.js`, `logic/auditoria.js` (frases) | `paginas/Auditoria.jsx` |
+| Errores de la app y respaldos | `erroresApp.js`, `logbook.sh` (`probar-respaldo`) | `ui/fallas.jsx`, `paginas/config/Sistema.jsx` |
+| Sin señal y última copia vista | | `ui/cola.js`, `ui/copia.js` |
 | Turnos de Alfil | `alfil.js` | |
 
 «Avenida» es el Hotel Avenida, otra unidad de Operaciones 4M.
@@ -47,6 +51,8 @@ Este archivo es el mapa: alcanza para empezar sin leer todo el repositorio.
 - El motel siempre con su color **y** su nombre (`PillMotel`, `NombreMotel`). Cada pantalla tiene su propio filtro (`useUnidadPantalla`); no hay unidad global.
 - Enlaces a fichas con `<Enlace>`, no `<Link>`: se abren en ventana. Cambios de dirección al cerrar un modal, con `alLiberar`.
 - Una sola acción principal por pantalla: `Cabecera principal={…}` o `BarraAccion` (fija abajo en el celular); lo demás en `mas` (⋯). Chips para filtrar, `Pestanas` para cambiar de sección. Seis tamaños de letra: 12, 14, 16, 20, 24 y 28.
+- Listas largas: por páginas desde el servidor (`CargarAlBajar`) y cambios de varios con `BarraSeleccion` y una ruta `/lote`. Toda acción nueva de auditoría lleva su frase en `logic/auditoria.js`, sin cédulas.
+- La CSP (`app.js`) solo permite recursos propios: nada de CDN ni scripts incrustados.
 - Botones: coral (`btn-accion`) solo para reportar; petróleo (`btn-primario`) para la acción principal; rojo solo para dar de baja o anular.
 - Fechas dd/mm/aaaa en pantalla; revisar en 1366 px y en 360 px (que `innerWidth` siga en 360: si algo se sale, el celular encoge la página).
 
