@@ -8,6 +8,9 @@ import { Cabecera } from '../Marco.jsx';
 import Icon from '../ui/Icon.jsx';
 import { Cargando, Modal, useAvisos } from '../ui/componentes.jsx';
 import { FormClave } from './CambiarClave.jsx';
+import { PillMotel, estiloMotel } from '../ui/motel.jsx';
+import { IngresoRapido } from '../ui/ingresoRapido.jsx';
+import { COLORES_UNIDAD } from '@logica/unidades.js';
 import { estadoPush, activarPush, desactivarPush } from '../pwa.js';
 
 const Usuarios = lazy(() => import('./config/Usuarios.jsx'));
@@ -104,6 +107,7 @@ export function Cuenta() {
         <h2>Cambiar contraseña</h2>
         <FormClave />
       </section>
+      <IngresoRapido />
       {!usuario.compartido && <AvisosWhatsapp />}
     </div>
   );
@@ -142,20 +146,20 @@ function Unidades() {
   const [editar, setEditar] = useState(null);
   const guardar = async (u) => {
     try {
-      if (u.id) await api.put(`/api/unidades/${u.id}`, { nombre: u.nombre, sigla: u.sigla, activa: u.activa });
-      else await api.post('/api/unidades', { nombre: u.nombre, sigla: u.sigla });
+      if (u.id) await api.put(`/api/unidades/${u.id}`, { nombre: u.nombre, sigla: u.sigla, activa: u.activa, color: u.color });
+      else await api.post('/api/unidades', { nombre: u.nombre, sigla: u.sigla, ...(u.color ? { color: u.color } : {}) });
       avisar(u.id ? 'Unidad guardada.' : 'Unidad creada con sus áreas comunes.');
       setEditar(null); cargarCatalogo();
     } catch (e) { avisar(e.message, 'error'); }
   };
   return (
     <section className="panel">
-      <div className="panel-cab"><div><h2>Unidades de negocio</h2><p>Cada motel tiene su sigla: los pendientes se numeran ALD-0001, HOL-0001…</p></div>
+      <div className="panel-cab"><div><h2>Unidades de negocio</h2><p>Cada motel tiene su color, que se ve en todo el sistema, y su sigla: los pendientes se numeran ALD-0001, HOL-0001…</p></div>
         <button className="btn btn-primario" onClick={() => setEditar({ nombre: '', sigla: '', activa: true })}><Icon n="mas" />Nueva</button></div>
       <ul className="lista-simple panel-cuerpo">
         {catalogo.unidades.map((u) => (
           <li key={u.id} className={u.activa ? '' : 'inactivo'}>
-            <span className="codigo" style={{ minWidth: '3.5rem' }}>{u.sigla}</span><span className="crece negrita">{u.nombre}</span>
+            <span className="codigo" style={{ minWidth: '3.5rem' }}>{u.sigla}</span><span className="crece"><PillMotel id={u.id} nombre={u.nombre} /></span>
             {!u.activa && <span className="pill">Inactiva</span>}
             <button className="btn btn-chico" onClick={() => setEditar(u)}><Icon n="editar" t={15} />Editar</button>
           </li>
@@ -169,12 +173,22 @@ function Unidades() {
 
 function FormUnidad({ u, onCerrar, onGuardar }) {
   const [d, setD] = useState(u);
+  const { catalogo } = useApp();
+  const usados = new Map(catalogo.unidades.filter((x) => x.id !== u.id && x.activa).map((x) => [x.color, x.nombre]));
   return (
     <Modal titulo={u.id ? 'Editar unidad' : 'Nueva unidad'} onCerrar={onCerrar}
       pie={<><button className="btn" onClick={onCerrar}>Cancelar</button><button className="btn btn-primario" disabled={d.nombre.trim().length < 2 || !/^[A-Za-z0-9]{2,5}$/.test(d.sigla)} onClick={() => onGuardar(d)}>Guardar</button></>}>
       <label className="campo"><span>Nombre</span><input className="entrada" value={d.nombre} onChange={(e) => setD({ ...d, nombre: e.target.value })} placeholder="Motel Aladdin" maxLength={80} /></label>
       <label className="campo"><span>Sigla</span><input className="entrada" value={d.sigla} onChange={(e) => setD({ ...d, sigla: e.target.value.toUpperCase() })} placeholder="ALD" maxLength={5} style={{ textTransform: 'uppercase' }} />
         <small>2 a 5 letras o números. {u.id ? 'Si la cambia, los números ya creados conservan la sigla anterior.' : ''}</small></label>
+      <div className="campo"><span>Color del motel</span>
+        <div className="paleta" role="radiogroup" aria-label="Color del motel">
+          {COLORES_UNIDAD.map((c) => (
+            <button type="button" key={c.color} role="radio" aria-checked={d.color === c.color} className="con-motel" style={estiloMotel(c.color)} title={usados.has(c.color) ? `${c.nombre} (lo usa ${usados.get(c.color)})` : c.nombre}
+              onClick={() => setD({ ...d, color: c.color })}>{d.color === c.color && <Icon n="check" t={18} />}<small>{usados.has(c.color) ? usados.get(c.color) : c.nombre}</small></button>
+          ))}
+        </div>
+        <small>No hay rojo, naranja, amarillo ni verde: esos significan prioridad o estado.</small></div>
       {u.id && <label className="casilla-check"><input type="checkbox" checked={d.activa} onChange={(e) => setD({ ...d, activa: e.target.checked })} />Activa (desactivarla la oculta de los formularios; el historial se conserva)</label>}
     </Modal>
   );

@@ -3,25 +3,27 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, qs } from '../api.js';
-import { useApp, useEvento } from '../estado.jsx';
+import { useApp, useEvento, useUnidadPantalla } from '../estado.jsx';
 import { Cabecera } from '../Marco.jsx';
 import Icon from '../ui/Icon.jsx';
 import { BotonDocumento } from '../ui/documentos.jsx';
 import { Cargando, Indicador, Modal, Vacio, useAvisos, pesos } from '../ui/componentes.jsx';
 import { Avance, FormPlan, Leyenda, PillTarea, cuandoTexto, exportarCronogramaExcel } from '../ui/cronograma.jsx';
+import { BotonesMotel, PillMotel } from '../ui/motel.jsx';
 import { NOMBRE_ESTADO_TAREA, semanaDelAnio } from '@logica/cronograma.js';
 import { formatoFecha, hoyBogota, MESES, DIAS, sumarDias } from '@logica/fechas.js';
 import { plural } from '@logica/texto.js';
 
 const VISTAS = [{ k: 'anual', t: 'Anual', i: 'gantt' }, { k: 'lista', t: 'Lista', i: 'lista' }, { k: 'calendario', t: 'Calendario', i: 'calendario' }, { k: 'planes', t: 'Planes', i: 'repetir' },
   // 10.2.1 Preventivo ya no es un menú aparte: es una vista más del Cronograma
-  { k: 'preventivos', t: 'Repetitivos', i: 'herramienta', permiso: 'preventivo' }];
+  { k: 'preventivos', t: 'Rutinas', i: 'herramienta', permiso: 'preventivo' }];
 const SIN_FILTROS = ['planes', 'preventivos'];
 const Preventivo = lazy(() => import('./Preventivo.jsx'));
 const mesCorto = (k) => MESES[k][0].toUpperCase() + MESES[k].slice(1, 3);
 
 export default function Cronograma() {
-  const { unidadSel, setUnidadSel, unidadesActivas, puede, catalogo } = useApp();
+  const [unidadSel, setUnidadSel] = useUnidadPantalla();
+  const { unidadesActivas, puede, catalogo } = useApp();
   const avisar = useAvisos();
   const [p, setP] = useSearchParams();
   const hoy = hoyBogota();
@@ -53,11 +55,9 @@ export default function Cronograma() {
   if (!unidad) {
     return (
       <>
-        <Cabecera titulo="Cronograma" sub="Elija la unidad de negocio" />
+        <Cabecera titulo="Cronograma" sub="¿De qué motel?" />
         <div className="contenido estrecho">
-          <div className="rejilla-botones" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))' }}>
-            {unidadesActivas.map((u) => <button key={u.id} className="area" style={{ minHeight: 72 }} onClick={() => setUnidadSel(u.id)}>{u.nombre}</button>)}
-          </div>
+          <BotonesMotel onCambio={setUnidadSel} />
         </div>
       </>
     );
@@ -74,9 +74,9 @@ export default function Cronograma() {
 
   return (
     <>
-      <Cabecera titulo="Cronograma" sub={`${unidadObj?.nombre || ''} · ${anio}`}>
+      <Cabecera titulo="Cronograma" marca={<PillMotel id={unidad} />}>
         {unidadesActivas.length > 1 && (
-          <select className="entrada" style={{ width: 'auto', fontWeight: 700, maxWidth: '40vw' }} value={unidad} onChange={(e) => setUnidadSel(Number(e.target.value))} aria-label="Unidad">
+          <select className="entrada" style={{ width: 'auto', fontWeight: 700, maxWidth: '40vw' }} value={unidad} onChange={(e) => setUnidadSel(Number(e.target.value))} aria-label="Motel">
             {unidadesActivas.map((u) => <option key={u.id} value={u.id}>{u.nombre}</option>)}</select>
         )}
         <div className="segmentado" role="group" aria-label="Año">
@@ -89,7 +89,7 @@ export default function Cronograma() {
       </Cabecera>
       <div className="contenido">
         <nav className="pestanas" aria-label="Vistas">
-          {VISTAS.filter((v) => !v.permiso || puede(v.permiso)).map((v) => <a key={v.k} href={`?vista=${v.k}&anio=${anio}`} className={v.k === vista ? 'activo' : ''} onClick={(e) => { e.preventDefault(); cambiar({ vista: v.k === 'anual' ? '' : v.k }); }}><Icon n={v.i} t={15} /> {v.t}</a>)}
+          {VISTAS.filter((v) => !v.permiso || puede(v.permiso)).map((v) => <a key={v.k} href={`?vista=${v.k}&anio=${anio}&unidad=${unidad}`} className={v.k === vista ? 'activo' : ''} onClick={(e) => { e.preventDefault(); cambiar({ vista: v.k === 'anual' ? '' : v.k }); }}><Icon n={v.i} t={15} /> {v.t}</a>)}
         </nav>
         {!SIN_FILTROS.includes(vista) && (
           <div className="fila envolver">
@@ -118,7 +118,7 @@ export default function Cronograma() {
             {vista === 'anual' && <VistaAnual d={d} anio={anio} semanas={semanas} setSemanas={setSemanas} tareasPlan={tareasPlan} hoy={hoy} onPlan={puede('editarPlanes') ? setPlan : null} />}
             {vista === 'lista' && <VistaLista tareas={d.tareas} hoy={hoy} />}
             {vista === 'calendario' && <VistaCalendario tareas={d.tareas} anio={anio} hoy={hoy} />}
-            {vista === 'preventivos' && <Suspense fallback={<Cargando />}><Preventivo embebido /></Suspense>}
+            {vista === 'preventivos' && <Suspense fallback={<Cargando />}><Preventivo embebido unidad={unidad} /></Suspense>}
             {vista === 'planes' && <VistaPlanes d={d} anio={anio} tareasPlan={tareasPlan} onPlan={puede('editarPlanes') ? setPlan : null} onCopiar={() => setDialogo('copiar')} onGenerar={() => setDialogo('generar')} />}
           </>
         )}
@@ -129,8 +129,8 @@ export default function Cronograma() {
           pie={<button className="btn" onClick={() => setDialogo(null)}>Cerrar</button>}>
           <div className="pila-chica">
             {puede('exportarCronograma') && <>
-            <button className="btn btn-grande" onClick={() => excel(false)}><Icon n="tabla" />Excel de {unidadObj?.sigla} (cuadro anual y detalle)</button>
-            <BotonDocumento className="btn btn-grande" ruta={urlPdf(false)} modo="descargar" texto={`PDF horizontal de ${unidadObj?.sigla}, listo para firmar`} />
+            <button className="btn btn-grande" onClick={() => excel(false)}><Icon n="tabla" />Excel de {unidadObj?.nombre} (cuadro anual y detalle)</button>
+            <BotonDocumento className="btn btn-grande" ruta={urlPdf(false)} modo="descargar" texto={`PDF horizontal de ${unidadObj?.nombre}, listo para firmar`} />
             </>}
             {puede('exportarCronograma') && unidadesActivas.length > 1 && <>
               <button className="btn" onClick={() => excel(true)}><Icon n="tabla" />Excel consolidado (todas las unidades)</button>
@@ -138,7 +138,7 @@ export default function Cronograma() {
             </>}
             {puede('formatosPdf') && <>
             <hr style={{ border: 0, borderTop: '1px solid var(--linea)', margin: '.5rem 0' }} />
-            <p className="peq tenue">Registros ejecutados de {unidadObj?.sigla} para entes de control, {f.desde || f.hasta ? 'en el rango del filtro' : `del año ${anio}`}{f.clase ? ', solo la clase filtrada' : ''}:</p>
+            <p className="peq tenue">Registros ejecutados de {unidadObj?.nombre} para entes de control, {f.desde || f.hasta ? 'en el rango del filtro' : `del año ${anio}`}{f.clase ? ', solo la clase filtrada' : ''}:</p>
             <BotonDocumento ruta={`/api/formatos/pdf?${qs({ unidad, clase: f.clase, desde: f.desde || `${anio}-01-01`, hasta: f.hasta || `${anio}-12-31` })}`} modo="descargar" icono="documento" texto="Registros consolidados del periodo" />
             <BotonDocumento ruta={`/api/formatos/pdf?${qs({ unidad, clase: f.clase, desde: f.desde || `${anio}-01-01`, hasta: f.hasta || `${anio}-12-31`, tipo: 'activos' })}`} modo="descargar" icono="documento" texto="Un registro por activo, del periodo" />
             </>}

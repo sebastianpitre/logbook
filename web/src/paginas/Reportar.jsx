@@ -1,12 +1,17 @@
 // Reportar un daño en menos de un minuto: ubicación, foto, categoría, título y prioridad. Botones grandes, una mano.
-import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api, esSinConexion } from '../api.js';
 import { useApp, leerLocal, guardarLocal } from '../estado.jsx';
 import { Cabecera } from '../Marco.jsx';
 import Icon from '../ui/Icon.jsx';
-import { CampoFotos, PillEstado, idsFotos, normalizar, useAvisos } from '../ui/componentes.jsx';
+import { CampoFotos, PillEstado, idsFotos, useAvisos } from '../ui/componentes.jsx';
 import { guardarEnCola } from '../ui/cola.js';
+import { useBorrador } from '../ui/borrador.js';
+import { BotonesMotel, PillMotel } from '../ui/motel.jsx';
+import { RejillaLugares, nombreLugar } from '../ui/lugares.jsx';
+import { Enlace } from '../ui/ventana.jsx';
+import { lugarCorto } from '@logica/unidades.js';
 import { P } from '@logica/permisos.js';
 import { PRIORIDAD_FUERA_DE_SERVICIO } from '@logica/constantes.js';
 
@@ -25,18 +30,19 @@ const SUGERENCIAS = {
 };
 
 export default function Reportar() {
-  const { usuario, catalogo, unidadSel, unidadesActivas, prioridad } = useApp();
+  const { usuario, catalogo, unidadesActivas, unidad: unidadDe, prioridad } = useApp();
   const [params] = useSearchParams();
   const nav = useNavigate();
   const avisar = useAvisos();
   const desdeQr = Number(params.get('ubicacion')) || null;
   const activoQr = Number(params.get('activo')) || null;
+  const rutinaId = Number(params.get('rutina')) || null;
   const ubQr = desdeQr ? catalogo.ubicaciones.find((u) => u.id === desdeQr && u.activa) : null;
 
   const unidades = unidadesActivas;
-  const [unidadId, setUnidadId] = useState(() => ubQr?.unidadId ?? (unidades.find((u) => u.id === unidadSel)?.id ?? (unidades.length === 1 ? unidades[0].id : null)));
+  // §4 Con varios moteles no hay ninguno elegido de antemano: la persona siempre lo toca
+  const [unidadId, setUnidadId] = useState(() => ubQr?.unidadId ?? (unidades.length === 1 ? unidades[0].id : null));
   const [ubicacionId, setUbicacionId] = useState(ubQr?.id ?? null);
-  const [buscar, setBuscar] = useState('');
   const [fotos, setFotos] = useState([]);
   const [categoriaId, setCategoriaId] = useState(null);
   const [titulo, setTitulo] = useState(() => String(params.get('titulo') || '').slice(0, 80));
@@ -51,6 +57,17 @@ export default function Reportar() {
   const [abiertos, setAbiertos] = useState([]);
   const [enviando, setEnviando] = useState(false);
 
+  const enviado = useRef(false);
+  // §16.4 Borrador: lo escrito sobrevive a un «Atrás» por error (las fotos no se guardan)
+  const borrador = useBorrador('reporte');
+  const [pendiente, setPendiente] = useState(() => (rutinaId || activoQr || params.get('titulo') ? null : borrador.leer()));
+  const algo = !!(titulo.trim() || descripcion.trim() || categoriaId || prio);
+  useEffect(() => { if (algo && !enviado.current) borrador.guardar({ unidadId, ubicacionId, categoriaId, titulo, descripcion, prio }); }, [algo, unidadId, ubicacionId, categoriaId, titulo, descripcion, prio, borrador]);
+  const seguir = () => {
+    const b = pendiente; setPendiente(null);
+    if (!ubicacionId && catalogo.ubicaciones.some((u) => u.id === b.ubicacionId && u.activa)) { setUnidadId(b.unidadId); setUbicacionId(b.ubicacionId); }
+    setCategoriaId(b.categoriaId); setTitulo(b.titulo || ''); setDescripcion(b.descripcion || ''); setVerDescripcion(!!b.descripcion); setPrio(b.prio);
+  };
   useEffect(() => { if (!unidadId && unidades.length === 1) setUnidadId(unidades[0].id); }, [unidades, unidadId]);
   // Desde un código QR: cuando llega el catálogo se elige la ubicación (una sola vez)
   const [qrAplicado, setQrAplicado] = useState(!!ubQr);
@@ -60,9 +77,6 @@ export default function Reportar() {
     if (u) { setUnidadId(u.unidadId); setUbicacionId(u.id); setQrAplicado(true); }
   }, [catalogo, desdeQr, qrAplicado]);
   const ubicacion = catalogo.ubicaciones.find((u) => u.id === ubicacionId) || null;
-  const lista = useMemo(() => catalogo.ubicaciones.filter((u) => u.activa && u.unidadId === unidadId && (!buscar || normalizar(u.nombre).includes(normalizar(buscar)))), [catalogo, unidadId, buscar]);
-  const habitaciones = lista.filter((u) => u.clase === 'habitacion');
-  const areas = lista.filter((u) => u.clase === 'area');
   const categorias = catalogo.categorias.filter((c) => c.activa);
   const categoria = categorias.find((c) => c.id === categoriaId);
 
@@ -77,7 +91,8 @@ export default function Reportar() {
 
   const elegirUnidad = unidades.length > 1 && P.elegirUnidad(usuario);
   const faltan = [];
-  if (!ubicacion) faltan.push('la ubicación');
+  if (!unidadId) faltan.push('el motel');
+  if (!ubicacion) faltan.push('el lugar');
   if (!fotos.length) faltan.push('una foto');
   if (!categoriaId) faltan.push('la categoría');
   if (titulo.trim().length < 3) faltan.push('el título');
@@ -95,60 +110,56 @@ export default function Reportar() {
     const datos = {
       unidadId, ubicacionId, categoriaId, titulo: titulo.trim(), descripcion: descripcion.trim() || null, prioridad: prio,
       fueraDeServicio: fuera, equipoId: equipoId || null, nombreReportante: usuario.compartido ? nombre.trim() : null,
-      motivoPrioridad: pideMotivo ? motivoPrioridad.trim() : null,
+      motivoPrioridad: pideMotivo ? motivoPrioridad.trim() : null, ...(rutinaId ? { rutinaId } : {}),
     };
     if (usuario.compartido) guardarLocal('logbook:nombre-reportante', nombre.trim());
     const sinSenal = !navigator.onLine || fotos.some((f) => f.estado === 'sin-senal');
     try {
       if (sinSenal) throw Object.assign(new Error('sin señal'), { status: 0, offline: true });
       const r = await api.post('/api/reportes', { ...datos, fotos: idsFotos(fotos) });
+      enviado.current = true; borrador.borrar();
       avisar(`Reporte ${r.codigo} enviado.`);
-      nav(`/pendiente/${r.id}`, { replace: true });
+      nav(rutinaId ? `/rutina/${rutinaId}` : `/pendiente/${r.id}`, { replace: true });
     } catch (e) {
       if (e.offline || esSinConexion(e)) {
-        await guardarEnCola({ datos: { ...datos, capturadoEn: new Date().toISOString() }, fotos: fotos.map((f) => ({ id: f.estado === 'listo' ? f.id : null, archivo: f.archivo, miniatura: f.miniatura })), etiqueta: `${titulo.trim()} · ${ubicacion.nombre}` });
+        await guardarEnCola({ datos: { ...datos, capturadoEn: new Date().toISOString() }, fotos: fotos.map((f) => ({ id: f.estado === 'listo' ? f.id : null, archivo: f.archivo, miniatura: f.miniatura })), etiqueta: `${unidadDe(unidadId)?.nombre || ''} · ${lugarCorto({ ubicacion: ubicacion.nombre, ubicacionClase: ubicacion.clase })} · ${titulo.trim()}` });
+        enviado.current = true; borrador.borrar();
         avisar('Sin señal: el reporte quedó guardado en el celular y se enviará solo al volver la conexión.');
         nav('/', { replace: true });
       } else { avisar(e.message, 'error'); setEnviando(false); }
     }
   };
 
-  const nUnidad = (id) => unidades.find((u) => u.id === id);
   return (
     <>
-      <Cabecera titulo="Reportar daño" sub={nUnidad(unidadId)?.nombre} volver="/" />
+      <Cabecera titulo="Reportar daño" marca={unidadId ? <PillMotel id={unidadId} /> : null} sub={rutinaId ? 'Encontrado en una rutina' : undefined} volver="/" />
       <div className="contenido estrecho">
+        {pendiente && !algo && (
+          <div className="banda info" style={{ flexWrap: 'wrap' }}><Icon n="editar" /><span className="crece">Quedó un reporte sin enviar{pendiente.titulo ? `: «${pendiente.titulo}»` : ''}.</span>
+            <button className="btn btn-chico btn-primario" onClick={seguir}>Seguir</button><button className="btn btn-chico" onClick={() => { borrador.borrar(); setPendiente(null); }}>Descartar</button></div>
+        )}
         {elegirUnidad && (
-          <div className="chips" role="radiogroup" aria-label="Unidad">
-            {unidades.map((u) => <button key={u.id} className="chip" aria-pressed={u.id === unidadId} onClick={() => { setUnidadId(u.id); setUbicacionId(null); }}>{u.nombre}</button>)}
-          </div>
+          <section className="paso" aria-labelledby="p0">
+            <h2 id="p0"><span className={`n ${unidadId ? 'listo' : ''}`}>{unidadId ? <Icon n="check" t={14} /> : '•'}</span>¿En qué motel?</h2>
+            {ubicacion ? <div className="fila-entre"><PillMotel id={unidadId} /><button className="btn btn-chico" onClick={() => { setUnidadId(null); setUbicacionId(null); }}>Cambiar</button></div>
+              : <BotonesMotel valor={unidadId} onCambio={(id) => { setUnidadId(id); setUbicacionId(null); }} />}
+          </section>
         )}
 
         <section className="paso" aria-labelledby="p1">
           <h2 id="p1"><span className={`n ${ubicacion ? 'listo' : ''}`}>{ubicacion ? <Icon n="check" t={14} /> : 1}</span>¿Dónde?</h2>
-          {!unidadId ? <p className="tenue">Elija primero la unidad.</p> : ubicacion ? (
+          {!unidadId ? <p className="tenue">Elija primero el motel.</p> : ubicacion ? (
             <div className="fila-entre">
-              <div className="fila"><Icon n={ubicacion.clase === 'habitacion' ? 'cama' : 'puerta'} /><strong style={{ fontSize: '1.15rem' }}>{ubicacion.clase === 'habitacion' ? `Habitación ${ubicacion.nombre}` : ubicacion.nombre}</strong>
+              <div className="fila"><Icon n={ubicacion.clase === 'habitacion' ? 'cama' : 'puerta'} /><strong style={{ fontSize: '1.25rem' }}>{nombreLugar(ubicacion, unidadDe(unidadId))}</strong>
                 {ubicacion.tipo && <span className="tenue peq">{ubicacion.tipo}</span>}</div>
               <button className="btn btn-chico" onClick={() => setUbicacionId(null)}>Cambiar</button>
             </div>
-          ) : (
-            <div className="pila">
-              <input className="entrada" type="search" inputMode="search" placeholder="Buscar habitación o área" value={buscar} onChange={(e) => setBuscar(e.target.value)} aria-label="Buscar ubicación" />
-              {habitaciones.length > 0 && <div className="rejilla-botones" aria-label="Habitaciones">
-                {habitaciones.map((u) => <button key={u.id} onClick={() => setUbicacionId(u.id)} aria-pressed="false" title={u.fueraDeServicio ? 'Fuera de servicio' : u.tipo || ''}>{u.nombre}{u.fueraDeServicio && <span className="marca-fs" />}</button>)}
-              </div>}
-              {areas.length > 0 && <div className="rejilla-botones" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(120px, 1fr))' }} aria-label="Áreas">
-                {areas.map((u) => <button key={u.id} className="area" onClick={() => setUbicacionId(u.id)} aria-pressed="false">{u.nombre}</button>)}
-              </div>}
-              {!lista.length && <p className="tenue">No hay ubicaciones que coincidan.</p>}
-            </div>
-          )}
+          ) : <RejillaLugares fijo unidadId={unidadId} onElegir={(id) => setUbicacionId(id)} />}
           {abiertos.length > 0 && (
             <div className="aviso-duplicado" style={{ marginTop: '.75rem' }}>
               <strong><Icon n="alerta" t={16} style={{ verticalAlign: '-3px' }} /> Ya hay {abiertos.length === 1 ? 'un pendiente abierto' : `${abiertos.length} pendientes abiertos`} aquí.</strong> Revise que no sea el mismo daño:
               <ul style={{ margin: '.35rem 0 0', paddingLeft: '1.1rem' }}>
-                {abiertos.slice(0, 5).map((r) => <li key={r.id}><Link to={`/pendiente/${r.id}`}>{r.codigo} · {r.titulo}</Link> <PillEstado estado={r.estado} /></li>)}
+                {abiertos.slice(0, 5).map((r) => <li key={r.id}><Enlace to={`/pendiente/${r.id}`}>{r.codigo} · {r.titulo}</Enlace> <PillEstado estado={r.estado} /></li>)}
               </ul>
             </div>
           )}
@@ -220,7 +231,8 @@ export default function Reportar() {
         )}
 
         <div className="enviar-fijo pila-chica">
-          <button className="btn btn-grande btn-bloque" style={{ background: 'var(--alta)', borderColor: 'var(--alta)', color: '#fff', boxShadow: 'var(--sombra-flotante)' }}
+          <button className="btn btn-grande btn-bloque btn-accion"
+           
             disabled={!!faltan.length || procesando || conError || enviando} onClick={enviar}>
             <Icon n="subir" />{enviando ? 'Enviando…' : procesando ? 'Subiendo fotos…' : 'Enviar reporte'}
           </button>

@@ -1,24 +1,26 @@
 // Lista de chequeo de habitación: cada ítem marcado como malo crea un pendiente.
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api, esSinConexion } from '../api.js';
 import { useApp, leerLocal, guardarLocal } from '../estado.jsx';
 import { Cabecera } from '../Marco.jsx';
 import Icon from '../ui/Icon.jsx';
-import { CampoFotos, Cargando, fotosListas, idsFotos, normalizar, useAvisos } from '../ui/componentes.jsx';
+import { CampoFotos, Cargando, fotosListas, idsFotos, useAvisos } from '../ui/componentes.jsx';
+import { PillMotel } from '../ui/motel.jsx';
+import { RejillaLugares, nombreLugar } from '../ui/lugares.jsx';
+import { Enlace } from '../ui/ventana.jsx';
 import { guardarEnCola } from '../ui/cola.js';
 
 export default function Chequeo() {
-  const { catalogo, usuario, unidadesActivas, unidadSel } = useApp();
+  const { catalogo, usuario, unidadesActivas, unidad: unidadDe } = useApp();
   const avisar = useAvisos();
   const nav = useNavigate();
   const [p] = useSearchParams();
   const [items, setItems] = useState(null);
-  const [unidadId, setUnidadId] = useState(Number(p.get('pendientes')) || unidadSel || unidadesActivas[0]?.id || null);
+  const [unidadId, setUnidadId] = useState(Number(p.get('pendientes')) || (unidadesActivas.length === 1 ? unidadesActivas[0].id : null));
   const [atrasadas, setAtrasadas] = useState(null);
   const [soloAtrasadas, setSoloAtrasadas] = useState(!!p.get('pendientes'));
   const [ubicacionId, setUbicacionId] = useState(Number(p.get('ubicacion')) || null);
-  const [buscar, setBuscar] = useState('');
   const [res, setRes] = useState({});
   const [nombre, setNombre] = useState(() => usuario.persona || leerLocal('logbook:nombre-reportante', ''));
   const [enviando, setEnviando] = useState(false);
@@ -33,10 +35,9 @@ export default function Chequeo() {
     if (!catalogo.ajustes.chequeoCadaDias || !unidadId) { setAtrasadas(null); return; }
     api.get(`/api/chequeos/pendientes?unidad=${unidadId}`).then((r) => setAtrasadas(new Map(r.filas.map((f) => [f.ubicacionId, f])))).catch(() => setAtrasadas(null));
   }, [unidadId, catalogo.ajustes.chequeoCadaDias, listo]);
-  useEffect(() => { if (!unidadId && unidadesActivas.length) setUnidadId(unidadSel || unidadesActivas[0].id); }, [unidadId, unidadesActivas, unidadSel]);
+  useEffect(() => { if (!unidadId && unidadesActivas.length === 1) setUnidadId(unidadesActivas[0].id); }, [unidadId, unidadesActivas]);
   const ubicacion = catalogo.ubicaciones.find((u) => u.id === ubicacionId);
   const lista = useMemo(() => (items || []).filter((i) => i.activo && (!ubicacion || i.clase === 'ambas' || i.clase === ubicacion.clase)), [items, ubicacion]);
-  const habitaciones = catalogo.ubicaciones.filter((u) => u.activa && u.unidadId === unidadId && (!buscar || normalizar(u.nombre).includes(normalizar(buscar))));
   const marcar = (id, cambios) => setRes((r) => ({ ...r, [id]: { estado: 'bien', nota: '', fotos: [], ...r[id], ...cambios } }));
   const malos = lista.filter((i) => res[i.id]?.estado === 'malo');
   const completo = lista.length > 0 && lista.every((i) => res[i.id]?.estado);
@@ -56,7 +57,7 @@ export default function Chequeo() {
       if (!esSinConexion(e)) { avisar(e.message, 'error'); return; }
       // Sin señal: queda en el celular con sus fotos y se envía sola cuando vuelva la señal
       const fotos = malos.flatMap((i) => res[i.id].fotos.map((f) => ({ id: f.estado === 'listo' ? f.id : null, archivo: f.archivo, miniatura: f.miniatura, grupo: i.id })));
-      await guardarEnCola({ tipo: 'chequeo', url: '/api/chequeos', fotos, etiqueta: `Lista de chequeo · ${ubicacion?.clase === 'habitacion' ? `Hab. ${ubicacion.nombre}` : ubicacion?.nombre || ''}`,
+      await guardarEnCola({ tipo: 'chequeo', url: '/api/chequeos', fotos, etiqueta: `${unidadDe(ubicacion.unidadId)?.nombre || ''} · ${nombreLugar(ubicacion, unidadDe(ubicacion.unidadId))} · Lista de chequeo`,
         datos: { ubicacionId, nombre: usuario.compartido ? nombre.trim() : null, capturadoEn: new Date().toISOString(),
           resultados: lista.map((i) => ({ itemId: i.id, estado: res[i.id].estado, nota: res[i.id].nota?.trim() || null, fotos: [] })) } });
       setListo({ creados: [], existentes: [], enCola: true });
@@ -66,12 +67,12 @@ export default function Chequeo() {
 
   if (listo) return (
     <>
-      <Cabecera titulo="Lista de chequeo" sub={ubicacion?.nombre} />
+      <Cabecera titulo="Lista de chequeo" marca={<PillMotel id={ubicacion.unidadId} />} sub={ubicacion?.nombre} />
       <div className="contenido estrecho">
         <section className="panel panel-cuerpo pila">
           <div className="banda ok"><Icon n="check" />Revisión de {ubicacion.clase === 'habitacion' ? `la habitación ${ubicacion.nombre}` : ubicacion.nombre} guardada.</div>
-          {listo.creados.length > 0 && <div><strong>Pendientes creados:</strong><ul>{listo.creados.map((r) => <li key={r.id}><Link to={`/pendiente/${r.id}`} className="codigo">{r.codigo}</Link></li>)}</ul></div>}
-          {listo.existentes.length > 0 && <div><strong>Ya estaban reportados:</strong><ul>{listo.existentes.map((r) => <li key={r.id}><Link to={`/pendiente/${r.id}`} className="codigo">{r.codigo}</Link></li>)}</ul></div>}
+          {listo.creados.length > 0 && <div><strong>Pendientes creados:</strong><ul>{listo.creados.map((r) => <li key={r.id}><Enlace to={`/pendiente/${r.id}`} className="codigo">{r.codigo}</Enlace></li>)}</ul></div>}
+          {listo.existentes.length > 0 && <div><strong>Ya estaban reportados:</strong><ul>{listo.existentes.map((r) => <li key={r.id}><Enlace to={`/pendiente/${r.id}`} className="codigo">{r.codigo}</Enlace></li>)}</ul></div>}
           {listo.enCola ? <p>Sin señal: la revisión quedó guardada en el celular y se envía sola cuando vuelva la señal.</p> : !listo.creados.length && !listo.existentes.length && <p>Todo quedó bien.</p>}
           <div className="fila envolver">
             <button className="btn btn-primario" onClick={() => { setListo(null); setRes({}); setUbicacionId(null); }}><Icon n="lista" />Revisar otra</button>
@@ -84,13 +85,11 @@ export default function Chequeo() {
 
   return (
     <>
-      <Cabecera titulo="Lista de chequeo" sub={ubicacion ? (ubicacion.clase === 'habitacion' ? `Habitación ${ubicacion.nombre}` : ubicacion.nombre) : 'Elija la habitación'} />
+      <Cabecera titulo="Lista de chequeo" marca={ubicacion ? <PillMotel id={ubicacion.unidadId} /> : null} sub={ubicacion ? nombreLugar(ubicacion, unidadDe(ubicacion.unidadId)) : 'Elija la habitación'} />
       <div className="contenido estrecho">
         {!ubicacion ? (
           <section className="paso">
             <h2>¿Qué habitación va a revisar?</h2>
-            {unidadesActivas.length > 1 && <div className="chips" style={{ marginBottom: '.6rem' }}>{unidadesActivas.map((u) => <button key={u.id} className="chip" aria-pressed={u.id === unidadId} onClick={() => setUnidadId(u.id)}>{u.nombre}</button>)}</div>}
-            <input className="entrada" type="search" placeholder="Buscar" value={buscar} onChange={(e) => setBuscar(e.target.value)} style={{ marginBottom: '.6rem' }} aria-label="Buscar ubicación" />
             {atrasadas && (
               <div className={`banda ${atrasadas.size ? 'alerta' : 'ok'}`} style={{ marginBottom: '.6rem' }}>
                 <Icon n={atrasadas.size ? 'calendario' : 'check'} />
@@ -98,12 +97,9 @@ export default function Chequeo() {
                 {atrasadas.size > 0 && <button className="btn btn-chico" onClick={() => setSoloAtrasadas(!soloAtrasadas)}>{soloAtrasadas ? 'Ver todas' : 'Ver solo esas'}</button>}
               </div>
             )}
-            <div className="rejilla-botones">{habitaciones.filter((u) => u.clase === 'habitacion' && (!soloAtrasadas || !atrasadas || atrasadas.has(u.id))).map((u) => {
-              const a = atrasadas?.get(u.id);
-              return <button key={u.id} className={a ? 'atrasada' : ''} onClick={() => setUbicacionId(u.id)} title={a ? (a.dias == null ? 'Nunca revisada' : `Última revisión hace ${a.dias} días`) : undefined}>{u.nombre}{a && <span className="mini" style={{ display: 'block', fontWeight: 500 }}>{a.dias == null ? 'sin revisar' : `hace ${a.dias} d`}</span>}</button>;
-            })}</div>
-            <p className="tenue peq" style={{ marginTop: '.6rem' }}>Áreas:</p>
-            <div className="rejilla-botones" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(120px, 1fr))' }}>{habitaciones.filter((u) => u.clase === 'area').map((u) => <button key={u.id} className="area" onClick={() => setUbicacionId(u.id)}>{u.nombre}</button>)}</div>
+            <RejillaLugares unidadId={unidadId} onUnidad={setUnidadId} onElegir={(id) => setUbicacionId(id)}
+              filtro={soloAtrasadas && atrasadas ? (u) => atrasadas.has(u.id) : null}
+              extra={(u) => { const a = atrasadas?.get(u.id); return a ? { clase: 'atrasada', nota: a.dias == null ? 'sin revisar' : `hace ${a.dias} d`, titulo: a.dias == null ? 'Nunca revisada' : `Última revisión hace ${a.dias} días` } : null; }} />
           </section>
         ) : !items ? <Cargando /> : (
           <>

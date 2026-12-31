@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { api } from '../api.js';
 import { useApp } from '../estado.jsx';
 import Icon from './Icon.jsx';
+import { NombreMotel, estiloMotel } from './motel.jsx';
 import { Modal, pesos, useAvisos } from './componentes.jsx';
 import { excelEstandar } from './exportar.js';
 import { FRECUENCIAS, NOMBRE_FRECUENCIA, NOMBRE_ESTADO_TAREA, fechasDelAnio, diasHasta } from '@logica/cronograma.js';
@@ -37,7 +38,7 @@ export function cuandoTexto(t, hoy = hoyBogota()) {
 
 /** Tareas del cronograma que ya se ven en el tablero (X días antes) o vencidas. */
 export function TareasProximas({ unidad = null }) {
-  const { puede } = useApp();
+  const { puede, unidad: unidadDe } = useApp();
   const [l, setL] = useState([]);
   useEffect(() => {
     if (!puede('cronograma')) return;
@@ -49,7 +50,8 @@ export function TareasProximas({ unidad = null }) {
       <div className="fila-entre"><h2 className="seccion-titulo" style={{ margin: 0 }}><Icon n="gantt" t={18} /> Mantenimientos programados</h2><Link className="btn btn-chico btn-fantasma" to="/cronograma">Cronograma</Link></div>
       <div className="proximas-tareas">
         {l.map((t) => (
-          <Link key={t.id} to={`/cronograma/tarea/${t.id}`} className={`proxima-tarea ${t.estadoVisible === 'vencida' ? 'vencida' : ''}`}>
+          <Link key={t.id} to={`/cronograma/tarea/${t.id}`} className={`proxima-tarea con-motel borde-motel ${t.estadoVisible === 'vencida' ? 'vencida' : ''}`} style={estiloMotel(unidadDe(t.unidadId)?.color)}>
+            {!unidad && <NombreMotel id={t.unidadId} nombre={t.unidad} />}
             <span className="fila-entre"><PillTarea estado={t.estadoVisible} /><span className="peq tenue">{formatoFecha(t.fecha)}</span></span>
             <strong className="cortar">{t.nombre}</strong>
             <Avance marcados={t.marcados} total={t.total} />

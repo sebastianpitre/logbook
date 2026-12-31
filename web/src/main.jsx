@@ -10,11 +10,14 @@ import CambiarClave from './paginas/CambiarClave.jsx';
 import Tablero from './paginas/Tablero.jsx';
 import Reportar from './paginas/Reportar.jsx';
 import Detalle from './paginas/Detalle.jsx';
+import { Ventana } from './ui/ventana.jsx';
 import { registrarServicio } from './pwa.js';
 import { anotarVersionApk } from './ui/apk.jsx';
 import { iniciarDeslizables } from './ui/deslizables.js';
 
 const MisTareas = lazy(() => import('./paginas/MisTareas.jsx'));
+const Rutina = lazy(() => import('./paginas/Rutina.jsx'));
+const Entrar = lazy(() => import('./paginas/Entrar.jsx'));
 const Ubicacion = lazy(() => import('./paginas/Ubicacion.jsx'));
 const FueraServicio = lazy(() => import('./paginas/FueraServicio.jsx'));
 const Notificaciones = lazy(() => import('./paginas/Notificaciones.jsx'));
@@ -62,11 +65,34 @@ function RedirigirEquipo() {
   return <Navigate to={`/activos/${id}`} replace />;
 }
 
-function App() {
+/** §16.2 Fichas que se abren en una ventana sobre la lista. */
+function FichaEnVentana() {
+  const { usuario } = useApp();
+  const loc = useLocation();
+  if (!loc.state?.fondo || !usuario || usuario.debeCambiar) return null;
   return (
+    <Ventana>
+      <Suspense fallback={<Cargando />}>
+        <Routes>
+          <Route path="pendiente/:id" element={<Detalle />} />
+          <Route path="ubicacion/:id" element={<Ubicacion />} />
+          <Route path="activos/:id" element={<Activo />} />
+          <Route path="activo/:codigo" element={<Activo />} />
+          <Route path="herramienta/:ref" element={<Herramienta />} />
+          <Route path="rutina/:id" element={<Rutina />} />
+        </Routes>
+      </Suspense>
+    </Ventana>
+  );
+}
+
+function App() {
+  const loc = useLocation();
+  return (<>
     <Suspense fallback={<Cargando />}>
-      <Routes>
+      <Routes location={loc.state?.fondo || loc}>
         <Route path="/ingresar" element={<Ingreso />} />
+        <Route path="/entrar" element={<Entrar />} />
         <Route path="/imprimir/informe" element={<Protegida><ImprimirInforme /></Protegida>} />
         <Route path="/imprimir/lista" element={<Protegida><ImprimirLista /></Protegida>} />
         <Route path="/qr" element={<Protegida><CodigosQR /></Protegida>} />
@@ -83,6 +109,7 @@ function App() {
           <Route path="pendiente/:id" element={<Detalle />} />
           <Route path="mis-tareas" element={<MisTareas />} />
           <Route path="ubicacion/:id" element={<Ubicacion />} />
+          <Route path="rutina/:id" element={<Rutina />} />
           <Route path="fuera-de-servicio" element={<FueraServicio />} />
           <Route path="notificaciones" element={<Notificaciones />} />
           <Route path="informes" element={<Informes />} />
@@ -102,7 +129,8 @@ function App() {
         </Route>
       </Routes>
     </Suspense>
-  );
+    <FichaEnVentana />
+  </>);
 }
 
 createRoot(document.getElementById('raiz')).render(

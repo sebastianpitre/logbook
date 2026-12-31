@@ -290,6 +290,19 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
     return listar(req, req.query);
   });
 
+  // §16.1 Cuántos activos hay en cada habitación o área y cuántos tienen datos por completar (selector de lugares)
+  app.get('/api/ubicaciones/conteos', async (req) => {
+    if (!P.activos(req.usuario)) throw prohibido();
+    const m = new Map();
+    for (const a of await listar(req, {})) {
+      if (!a.ubicacionId) continue;
+      const x = m.get(a.ubicacionId) || { ubicacionId: a.ubicacionId, activos: 0, incompletos: 0 };
+      x.activos++; if (a.faltantes?.length) x.incompletos++;
+      m.set(a.ubicacionId, x);
+    }
+    return [...m.values()];
+  });
+
   async function cargar(req, ref) {
     const porCodigo = !/^\d+$/.test(String(ref));
     const { rows: [r] } = await db.query(`${SQL_ACTIVO} where ${porCodigo ? 'upper(e.codigo) = upper($1)' : 'e.id = $1'}`, [porCodigo ? String(ref).slice(0, 30) : Number(ref)]);

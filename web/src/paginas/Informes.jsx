@@ -7,6 +7,7 @@ import { Cabecera } from '../Marco.jsx';
 import Icon from '../ui/Icon.jsx';
 import { Cargando, Indicador, horas, numero, pesos, useAvisos } from '../ui/componentes.jsx';
 import { BarrasLista, LineaSeries, Leyenda } from '../ui/graficas.jsx';
+import { Enlace } from '../ui/ventana.jsx';
 import { hoyBogota, sumarDias, sumarMeses, primeroDeMes, formatoFecha } from '@logica/fechas.js';
 import { plural } from '@logica/texto.js';
 
@@ -22,14 +23,9 @@ const SERIES = [{ clave: 'reportados', nombre: 'Reportados', color: 'var(--serie
 /** Filtros del informe guardados en la dirección (?desde&hasta&unidad…). */
 export function useFiltrosInforme() {
   const [p, setP] = useSearchParams();
-  const { unidadSel, setUnidadSel } = useApp();
   const [d0, h0] = RANGOS[1].r();
-  const f = { desde: p.get('desde') || d0, hasta: p.get('hasta') || h0, unidad: p.get('unidad') ?? (unidadSel ? String(unidadSel) : ''), categoria: p.get('categoria') || '', prioridad: p.get('prioridad') || '', operador: p.get('operador') || '', agrupacion: p.get('agrupacion') || '' };
-  const fijar = (c) => {
-    if ('unidad' in c) setUnidadSel(c.unidad ? Number(c.unidad) : null);
-    return fijarUrl(c);
-  };
-  const fijarUrl = (c) => setP((x) => { const n = new URLSearchParams(x); for (const [k, v] of Object.entries(c)) { if (v) n.set(k, v); else n.delete(k); } return n; }, { replace: true });
+  const f = { desde: p.get('desde') || d0, hasta: p.get('hasta') || h0, unidad: p.get('unidad') || '', categoria: p.get('categoria') || '', prioridad: p.get('prioridad') || '', operador: p.get('operador') || '', agrupacion: p.get('agrupacion') || '' };
+  const fijar = (c) => setP((x) => { const n = new URLSearchParams(x); for (const [k, v] of Object.entries(c)) { if (v) n.set(k, v); else n.delete(k); } return n; }, { replace: true });
   return [f, fijar];
 }
 
@@ -85,8 +81,8 @@ export default function Informes() {
         <div className="rejilla-campos" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}>
           <label className="campo"><span>Desde</span><input className="entrada" type="date" value={f.desde} max={f.hasta} onChange={(e) => e.target.value && fijar({ desde: e.target.value })} /></label>
           <label className="campo"><span>Hasta</span><input className="entrada" type="date" value={f.hasta} min={f.desde} onChange={(e) => e.target.value && fijar({ hasta: e.target.value })} /></label>
-          {catalogo.unidades.length > 1 && <label className="campo"><span>Unidad</span>
-            <select className="entrada" value={f.unidad} onChange={(e) => fijar({ unidad: e.target.value })}><option value="">Todas</option>{catalogo.unidades.map((u) => <option key={u.id} value={u.id}>{u.nombre}</option>)}</select></label>}
+          {catalogo.unidades.length > 1 && <label className="campo"><span>Motel</span>
+            <select className="entrada" value={f.unidad} onChange={(e) => fijar({ unidad: e.target.value })}><option value="">Todos</option>{catalogo.unidades.map((u) => <option key={u.id} value={u.id}>{u.nombre}</option>)}</select></label>}
           <label className="campo"><span>Categoría</span>
             <select className="entrada" value={f.categoria} onChange={(e) => fijar({ categoria: e.target.value })}><option value="">Todas</option>{catalogo.categorias.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}</select></label>
           <label className="campo"><span>Prioridad</span>
@@ -130,6 +126,18 @@ export default function Informes() {
                   datos={i.cumplimiento.porPrioridad.filter((p) => p.n).map((p) => ({ clave: p.prioridad, nombre: p.nombre, n: p.pct ?? 0, color: p.color, detalle: `${p.nombre}: ${p.cumplidos} de ${p.n}` }))} />
                 <p className="peq suave" style={{ marginTop: '.75rem' }}><Icon n="deshacer" t={14} /> Retrabajo: <strong>{i.retrabajo.pct == null ? '—' : `${numero(i.retrabajo.pct, 1)} %`}</strong> reabiertos ({i.retrabajo.reabiertos} de {i.retrabajo.terminados})</p>
               </Panel>
+              <Panel titulo="Quién revisó los arreglos" nota="De lo cerrado en el periodo">
+                <p className="num" style={{ fontSize: '1.4rem', fontWeight: 700 }}>{i.cierreAutomatico.pct == null ? '—' : `${numero(i.cierreAutomatico.pct, 1)} %`} <span className="peq suave" style={{ fontWeight: 500 }}>cierre automático</span></p>
+                <p className="peq suave">{i.cierreAutomatico.cerrados ? `${i.cierreAutomatico.n} de ${plural(i.cierreAutomatico.cerrados, 'pendiente se cerró solo', 'pendientes se cerraron solos')} a las ${i.cierreAutomatico.horas || 48} h, porque nadie dijo si quedó bien.` : 'Nada cerrado en el periodo.'}</p>
+                <p className="peq suave" style={{ marginTop: '.6rem' }}>Repuestos: de {plural(i.repuestos.terminados, 'arreglo terminado', 'arreglos terminados')}, <strong>{i.repuestos.si}</strong> con repuestos, <strong>{i.repuestos.no}</strong> sin repuestos{i.repuestos.sinRegistrar ? <> y <strong>{i.repuestos.sinRegistrar}</strong> sin registrar</> : ''}.</p>
+              </Panel>
+              {i.rutinas && <Panel titulo="Rutinas" nota="Van aparte: no cuentan como fallas ni en el cumplimiento de los daños" accion={<Link className="btn btn-chico" to="/cronograma?vista=preventivos">Ver rutinas</Link>}>
+                {!i.rutinas.total ? <p className="tenue peq">No hubo rutinas en el periodo.</p> : <>
+                  <p className="num" style={{ fontSize: '1.4rem', fontWeight: 700 }}>{i.rutinas.pct == null ? '—' : `${numero(i.rutinas.pct, 1)} %`} <span className="peq suave" style={{ fontWeight: 500 }}>hechas</span></p>
+                  <p className="peq suave">{plural(i.rutinas.hechas, 'hecha', 'hechas')} · {plural(i.rutinas.noRealizadas, 'no realizada', 'no realizadas')} · {i.rutinas.porHacer} por hacer</p>
+                  <BarrasLista max={100} formato={(v) => `${numero(v, 0)} %`} datos={i.rutinas.detalle.filter((x) => x.pct != null).slice(0, 12).map((x, k) => ({ clave: k, nombre: `${x.unidad} · ${x.titulo} (${x.ubicacion})`, n: x.pct, detalle: `${x.hechas} de ${x.hechas + x.noRealizadas}` }))} />
+                </>}
+              </Panel>}
               <Panel titulo="Pendientes abiertos por estado">
                 <BarrasLista datos={i.abiertosPor.estado} vacio="No hay pendientes abiertos." />
               </Panel>
@@ -181,7 +189,7 @@ export default function Informes() {
               {!i.vencidos.length ? <p className="tenue peq">Nada vencido.</p> : (
                 <div className="tabla-envoltura"><table className="tabla">
                   <thead><tr><th>Número</th><th>Daño</th><th>Ubicación</th><th>Responsable</th><th className="der">Vencido hace</th></tr></thead>
-                  <tbody>{i.vencidos.map((v) => <tr key={v.id}><td><Link to={`/pendiente/${v.id}`} className="codigo">{v.codigo}</Link></td><td>{v.titulo}</td><td>{v.ubicacion} ({v.unidad})</td><td>{v.responsable || 'Sin asignar'}</td><td className="der texto-alta negrita">{horas(v.horasVencido)}</td></tr>)}</tbody>
+                  <tbody>{i.vencidos.map((v) => <tr key={v.id}><td><Enlace to={`/pendiente/${v.id}`} className="codigo">{v.codigo}</Enlace></td><td>{v.titulo}</td><td>{v.ubicacion} ({v.unidad})</td><td>{v.responsable || 'Sin asignar'}</td><td className="der texto-alta negrita">{horas(v.horasVencido)}</td></tr>)}</tbody>
                 </table></div>
               )}
             </Panel>

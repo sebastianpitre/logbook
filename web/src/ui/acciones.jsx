@@ -3,14 +3,17 @@ import { useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { useApp, leerLocal, guardarLocal } from '../estado.jsx';
 import Icon from './Icon.jsx';
-import { CampoFotos, Modal, fotosListas, idsFotos, pesos, useAvisos } from './componentes.jsx';
-import { ACCIONES } from '@logica/flujo.js';
+import { CampoFotos, Modal, fechaHora, fotosListas, idsFotos, pesos, useAvisos } from './componentes.jsx';
+import { ACCIONES, inicioDudoso } from '@logica/flujo.js';
 import { PRIORIDAD_FUERA_DE_SERVICIO } from '@logica/constantes.js';
 import { hoyBogota } from '@logica/fechas.js';
 import { cantidadTexto } from '@logica/inventario.js';
+import { tituloAviso } from '@logica/unidades.js';
 
 export const ICONO_ACCION = { asignar: 'persona', tomar: 'mano', iniciar: 'play', esperar: 'pausa', reanudar: 'play', terminar: 'check', verificar: 'doblecheck', reabrir: 'deshacer', anular: 'anular', prioridad: 'bandera' };
 export const NOMBRE_BOTON = { asignar: 'Asignar', tomar: 'Tomar', iniciar: 'Iniciar', esperar: 'En espera', reanudar: 'Reanudar', terminar: 'Terminar', verificar: 'Verificar', reabrir: 'Reabrir', anular: 'Anular', prioridad: 'Prioridad' };
+/** §6.1 Al revisar lo terminado, dos botones que cualquiera entiende. */
+export const nombreBoton = (a, r) => (r.estado === 'terminado' && a === 'verificar' ? 'Quedó bien' : r.estado === 'terminado' && a === 'reabrir' ? 'Sigue dañado' : NOMBRE_BOTON[a]);
 const PRINCIPALES = ['terminar', 'verificar', 'iniciar', 'tomar', 'reanudar', 'asignar'];
 /** Acciones que se hacen con un toque (sin diálogo). */
 export const DIRECTAS = ['tomar', 'iniciar', 'reanudar'];
@@ -22,7 +25,7 @@ export function BotonesAccion({ reporte, acciones, onAccion, grande = false }) {
     <div className={grande ? 'acciones-grandes' : 'fila envolver'}>
       {orden.map((a) => (
         <button key={a} className={`btn ${grande ? 'btn-grande' : ''} ${a === principal ? 'btn-primario' : ''} ${a === 'anular' ? 'btn-peligro' : ''}`} onClick={() => onAccion(a, reporte)}>
-          <Icon n={ICONO_ACCION[a]} />{NOMBRE_BOTON[a]}
+          <Icon n={ICONO_ACCION[a]} />{nombreBoton(a, reporte)}
         </button>
       ))}
     </div>
@@ -111,18 +114,25 @@ export const cuerpoCostos = (c) => ({ materiales: materialesValidos(c.materiales
   costoManoObra: Number(c.costoManoObra) || 0 });
 
 /** Bloque de costos: materiales, mano de obra propia y contratista externo (en el cierre o después). */
-export function CamposCostos({ costos, setCostos, reporte = null }) {
+export function CamposCostos({ costos, setCostos, reporte = null, sinMateriales = false }) {
   return (
     <div className="pila-chica">
-      <Materiales lista={costos.materiales} setLista={(materiales) => setCostos({ ...costos, materiales })} unidadId={reporte?.unidadId} conActivo={!!reporte?.equipoId} />
+      {!sinMateriales && <Materiales lista={costos.materiales} setLista={(materiales) => setCostos({ ...costos, materiales })} unidadId={reporte?.unidadId} conActivo={!!reporte?.equipoId} />}
       <div className="rejilla-campos" style={{ marginTop: '.5rem' }}>
         <label className="campo"><span>Mano de obra propia</span><input className="entrada" type="number" inputMode="numeric" min="0" value={costos.costoManoObra ?? ''} onChange={(e) => setCostos({ ...costos, costoManoObra: e.target.value })} placeholder="0" /></label>
         <label className="campo"><span>Contratista externo</span><input className="entrada" value={costos.contratista} onChange={(e) => setCostos({ ...costos, contratista: e.target.value })} placeholder="Nombre (opcional)" /></label>
         <label className="campo"><span>Valor del contratista</span><input className="entrada" type="number" inputMode="numeric" min="0" value={costos.costoContratista} onChange={(e) => setCostos({ ...costos, costoContratista: e.target.value })} placeholder="0" /></label>
       </div>
-      <p className="peq suave">Total: <strong>{pesos(totalMateriales(costos.materiales) + (Number(costos.costoContratista) || 0) + (Number(costos.costoManoObra) || 0))}</strong></p>
+      <p className="peq suave">Total: <strong>{pesos((sinMateriales ? 0 : totalMateriales(costos.materiales)) + (Number(costos.costoContratista) || 0) + (Number(costos.costoManoObra) || 0))}</strong></p>
     </div>
   );
+}
+
+/** «14:30» de hoy en Bogotá; si todavía no ha llegado esa hora, fue ayer (turnos de noche). */
+function horaABogota(h) {
+  if (!/^\d{2}:\d{2}$/.test(h)) return null;
+  const d = new Date(`${hoyBogota()}T${h}:00-05:00`);
+  return d > new Date() ? new Date(d.getTime() - 864e5) : d;
 }
 
 export function DialogoAccion({ accion, reporte, onCerrar, onListo }) {
@@ -142,6 +152,13 @@ export function DialogoAccion({ accion, reporte, onCerrar, onListo }) {
   const [quienSel, setQuienSel] = useState('');
   const [quienTexto, setQuienTexto] = useState('');
   const [compromiso, setCompromiso] = useState('');
+  // §6.3 y §6.4 Al terminar: a qué hora empezó (si inició hace menos de 5 minutos) y si se usaron repuestos
+  const [dudoso] = useState(() => accion === 'terminar' && inicioDudoso(reporte));
+  const [inicio, setInicio] = useState(null);
+  const [horaInicio, setHoraInicio] = useState('');
+  const [uso, setUso] = useState(null);
+  const sigueDanado = accion === 'reabrir' && reporte.estado === 'terminado';
+  const inicioEn = inicio == null ? null : inicio === 'otra' ? horaABogota(horaInicio) : new Date(Date.now() - inicio * 60000);
 
   useEffect(() => { if (accion === 'asignar') api.get(`/api/responsables?unidad=${reporte.unidadId}`).then(setResponsables).catch((e) => avisar(e.message, 'error')); }, [accion, reporte.unidadId, avisar]);
   useEffect(() => { if (accion === 'esperar') api.get('/api/proveedores').then((l) => setProveedores(l.filter((p) => p.activo))).catch(() => {}); }, [accion]);
@@ -155,8 +172,8 @@ export function DialogoAccion({ accion, reporte, onCerrar, onListo }) {
   const listo = {
     asignar: !!responsableId,
     esperar: !!motivoTipo && (motivoTipo !== 'Otro' || texto.trim()) && quienListo && !!compromiso && compromiso >= hoy,
-    terminar: texto.trim() && fotosListas(fotos),
-    reabrir: !!texto.trim(),
+    terminar: texto.trim() && fotosListas(fotos) && (!dudoso || inicioEn) && uso !== null && (!uso || materialesValidos(costos.materiales).length > 0),
+    reabrir: sigueDanado ? fotosListas(fotos) : !!texto.trim(),
     anular: !!texto.trim(),
     prioridad: prio !== reporte.prioridad && (!pideMotivoPrioridad || texto.trim().length >= 5),
     verificar: true,
@@ -173,9 +190,11 @@ export function DialogoAccion({ accion, reporte, onCerrar, onListo }) {
     }
     if (accion === 'terminar') {
       cuerpo.nota = texto.trim(); cuerpo.fotos = idsFotos(fotos);
-      if (verCostos) Object.assign(cuerpo, cuerpoCostos(costos));
+      cuerpo.usoRepuestos = uso;
+      if (inicioEn) cuerpo.inicioEn = inicioEn.toISOString();
+      if (uso || verCostos) Object.assign(cuerpo, cuerpoCostos(uso ? costos : { ...costos, materiales: [] }));
     }
-    if (['reabrir'].includes(accion)) cuerpo.comentario = texto.trim();
+    if (accion === 'reabrir') { if (texto.trim()) cuerpo.comentario = texto.trim(); if (sigueDanado) cuerpo.fotos = idsFotos(fotos); }
     if (accion === 'anular') cuerpo.motivo = texto.trim();
     if (accion === 'prioridad') { cuerpo.prioridad = prio; if (texto.trim()) cuerpo.comentario = texto.trim(); }
     if (pideNombre) { cuerpo.nombre = nombre.trim(); guardarLocal('logbook:nombre-reportante', nombre.trim()); }
@@ -191,21 +210,21 @@ export function DialogoAccion({ accion, reporte, onCerrar, onListo }) {
       } else if (accion === 'prioridad') {
         const antes = reporte.prioridad;
         avisar(`${reporte.codigo}: prioridad cambiada`, 'ok', { deshacer: () => api.post(`/api/reportes/${reporte.id}/prioridad`, { prioridad: antes, comentario: 'Deshecho' }).then(onListo).catch((e) => avisar(e.message, 'error')) });
-      } else avisar(`${reporte.codigo}: ${ACCIONES[accion].nombre.toLowerCase()} listo.`);
+      } else avisar(accion === 'verificar' ? `${reporte.codigo}: quedó bien y se cerró.` : sigueDanado ? `${reporte.codigo}: vuelve a mantenimiento.` : `${reporte.codigo}: ${ACCIONES[accion].nombre.toLowerCase()} listo.`);
       onListo(r);
     } catch (e) { avisar(e.message, 'error'); setEnviando(false); }
   };
 
   const titulos = {
     asignar: 'Asignar a', esperar: 'Poner en espera', terminar: 'Terminar trabajo', verificar: '¿Quedó bien arreglado?',
-    reabrir: 'Reabrir pendiente', anular: 'Anular pendiente', prioridad: 'Cambiar prioridad',
+    reabrir: sigueDanado ? 'Sigue dañado' : 'Reabrir pendiente', anular: 'Anular pendiente', prioridad: 'Cambiar prioridad',
   };
   return (
-    <Modal titulo={titulos[accion]} descripcion={`${reporte.codigo} · ${reporte.titulo}`} onCerrar={onCerrar}
+    <Modal titulo={titulos[accion]} descripcion={`${tituloAviso(reporte)} · ${reporte.codigo}`} sucio={fotos.length > 0} onCerrar={onCerrar}
       pie={<>
         <button className="btn" onClick={onCerrar}>Cancelar</button>
         <button className={`btn ${accion === 'anular' ? 'btn-peligro-solido' : 'btn-primario'}`} disabled={!listo || enviando} onClick={enviar}>
-          <Icon n={ICONO_ACCION[accion]} />{enviando ? 'Guardando…' : accion === 'verificar' ? 'Sí, quedó bien' : NOMBRE_BOTON[accion]}
+          <Icon n={ICONO_ACCION[accion]} />{enviando ? 'Guardando…' : accion === 'verificar' ? 'Sí, quedó bien' : sigueDanado ? 'Enviar' : NOMBRE_BOTON[accion]}
         </button>
       </>}>
       {accion === 'asignar' && (
@@ -254,14 +273,29 @@ export function DialogoAccion({ accion, reporte, onCerrar, onListo }) {
           <label className="campo"><span>¿Qué se hizo?</span>
             <textarea className="entrada" rows={3} value={texto} onChange={(e) => setTexto(e.target.value)} maxLength={1000} placeholder="Ej.: cambié el empaque de la llave" />
           </label>
-          {verCostos ? <CamposCostos costos={costos} setCostos={setCostos} reporte={reporte} /> : (
-            <button className="btn btn-fantasma btn-chico" onClick={() => setVerCostos(true)}><Icon n="dinero" t={16} />Agregar materiales o contratista (opcional)</button>
+          {dudoso && (
+            <div className="campo"><span>¿A qué hora empezó?</span>
+              <div className="opciones-grandes" role="radiogroup" aria-label="¿A qué hora empezó?">
+                {[[15, 'Hace 15 min'], [30, 'Hace 30 min'], [60, 'Hace 1 hora'], ['otra', 'Otra hora']].map(([k, t]) => <button key={k} type="button" role="radio" aria-checked={inicio === k} onClick={() => setInicio(k)}>{t}</button>)}
+              </div>
+              {inicio === 'otra' && <input className="entrada" type="time" value={horaInicio} onChange={(e) => setHoraInicio(e.target.value)} aria-label="Hora de inicio" />}
+              <small>{inicio === 'otra' && horaInicio ? `Empezó el ${fechaHora(inicioEn)}.` : reporte.iniciadoEn ? 'Se marcó «Iniciar» hace muy poco: así el tiempo de trabajo queda bien.' : 'Nadie marcó «Iniciar»: así el tiempo de trabajo queda bien.'}</small>
+            </div>
+          )}
+          <div className="campo"><span>¿Se usaron repuestos?</span>
+            <div className="opciones-grandes dos" role="radiogroup" aria-label="¿Se usaron repuestos?">
+              <button type="button" role="radio" aria-checked={uso === false} onClick={() => setUso(false)}>No</button>
+              <button type="button" role="radio" aria-checked={uso === true} onClick={() => setUso(true)}>Sí</button>
+            </div></div>
+          {uso === true ? <CamposCostos costos={costos} setCostos={setCostos} reporte={reporte} /> : verCostos ? <CamposCostos costos={costos} setCostos={setCostos} reporte={reporte} sinMateriales /> : (
+            <button className="btn btn-fantasma btn-chico" onClick={() => setVerCostos(true)}><Icon n="dinero" t={16} />Agregar mano de obra o contratista (opcional)</button>
           )}
         </>
       )}
-      {accion === 'verificar' && <p className="suave">Confirme que revisó el arreglo. Si no quedó bien, cancele y use «Reabrir».</p>}
+      {accion === 'verificar' && <p className="suave">Confirme que revisó el arreglo. Si no quedó bien, cancele y toque «Sigue dañado».</p>}
+      {sigueDanado && <div><strong className="peq">Foto de cómo está ahora</strong><CampoFotos fotos={fotos} setFotos={setFotos} max={3} min={1} etiqueta="Tomar foto" /></div>}
       {(accion === 'reabrir' || accion === 'anular') && (
-        <label className="campo"><span>{accion === 'reabrir' ? '¿Por qué se reabre?' : 'Motivo de la anulación'}</span>
+        <label className="campo"><span>{sigueDanado ? '¿Qué pasa? (opcional)' : accion === 'reabrir' ? '¿Por qué se reabre?' : 'Motivo de la anulación'}</span>
           <textarea className="entrada" rows={3} value={texto} onChange={(e) => setTexto(e.target.value)} maxLength={300}
             placeholder={accion === 'reabrir' ? 'Ej.: sigue goteando' : 'Ej.: duplicado de ALD-0012'} />
           {accion === 'reabrir' && <small>Vuelve al mismo responsable.</small>}

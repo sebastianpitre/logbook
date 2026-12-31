@@ -4,23 +4,26 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, qs } from '../../api.js';
-import { useApp, useEvento } from '../../estado.jsx';
-import { SelectorUnidad } from '../../Marco.jsx';
+import { useApp, useEvento, useUnidadPantalla } from '../../estado.jsx';
+import { ChipsMotel, NombreMotel } from '../../ui/motel.jsx';
+import { Enlace } from '../../ui/ventana.jsx';
 import Icon from '../../ui/Icon.jsx';
 import { Cargando, Modal, Vacio, fechaHora, numero, pesos, useAvisos } from '../../ui/componentes.jsx';
 import { BotonDocumento } from '../../ui/documentos.jsx';
 import { comprimirFoto } from '../../ui/fotos.js';
 import { excelEstandar } from '../../ui/exportar.js';
 import { CATEGORIAS_REPUESTO, UNIDADES_MEDIDA, cantidadTexto } from '@logica/inventario.js';
+import { buscador, textoBusqueda } from '@logica/busqueda.js';
 import { formatoFecha, hoyBogota, sumarDias } from '@logica/fechas.js';
 
 const VISTAS = [['inventario', 'Inventario'], ['compras', 'Lista de compras'], ['reservas', 'Reservas'], ['informes', 'Consumo']];
 
 export default function Repuestos() {
-  const { puede, unidadSel, setUnidadSel, unidadesActivas } = useApp();
+  const { puede, unidadesActivas } = useApp();
+  const [unidadSel, setUnidadSel] = useUnidadPantalla();
   const [params, setParams] = useSearchParams();
   const vista = VISTAS.some(([k]) => k === params.get('vista')) ? params.get('vista') : 'inventario';
-  const unidad = Number(params.get('unidad')) || unidadSel || (unidadesActivas.length === 1 ? unidadesActivas[0].id : null);
+  const unidad = unidadSel || (unidadesActivas.length === 1 ? unidadesActivas[0].id : null);
   const cambiarVista = (k) => { const p = new URLSearchParams(params); p.set('vista', k); setParams(p, { replace: true }); };
   return (
     <div className="pila">
@@ -28,8 +31,8 @@ export default function Repuestos() {
         <div className="segmentado" role="tablist" aria-label="Vista">
           {VISTAS.map(([k, t]) => <button key={k} role="tab" aria-selected={vista === k} className={vista === k ? 'activo' : ''} onClick={() => cambiarVista(k)}>{t}</button>)}
         </div>
-        <SelectorUnidad valor={unidad} onCambio={(v) => { setUnidadSel(v); const p = new URLSearchParams(params); p.delete('unidad'); setParams(p, { replace: true }); }} />
       </div>
+      <ChipsMotel valor={unidadSel} onCambio={setUnidadSel} />
       {vista === 'inventario' && <Inventario unidad={unidad} />}
       {vista === 'compras' && <Compras unidad={unidad} />}
       {vista === 'reservas' && <Reservas unidad={unidad} puedeLiberar={puede('materiales') || puede('movimientosRepuestos')} />}
@@ -52,7 +55,7 @@ function Inventario({ unidad }) {
   useEffect(() => { cargar(); }, [cargar]);
   useEvento((e) => !e || e.tipo === 'inventario', cargar);
   const ex = (r) => (unidad ? r.existencias[unidad] || { cantidad: 0, reservada: 0 } : Object.values(r.existencias).reduce((s, x) => ({ cantidad: s.cantidad + x.cantidad, reservada: s.reservada + x.reservada }), { cantidad: 0, reservada: 0 }));
-  const filas = useMemo(() => (lista || []).filter((r) => (!cat || r.categoria === cat) && (!q.trim() || `${r.codigo} ${r.nombre} ${r.marca || ''}`.toLowerCase().includes(q.trim().toLowerCase()))), [lista, q, cat]);
+  const filas = useMemo(() => { const cumple = buscador(q); return (lista || []).filter((r) => (!cat || r.categoria === cat) && (!q.trim() || cumple(textoBusqueda(r.codigo, r.nombre, r.marca, r.categoria)))); }, [lista, q, cat]);
   const nUnidad = catalogo.unidades.find((u) => u.id === unidad)?.nombre;
   const excel = () => excelEstandar([{ nombre: 'Repuestos', filas: [['Código', 'Repuesto', 'Categoría', 'Marca o referencia', 'Unidad de medida', 'Existencia', 'Reservada', 'Mínimo', 'Costo promedio', 'Valor en bodega', 'Ubicación en bodega', 'Proveedor'],
     ...filas.map((r) => { const e = ex(r); return [r.codigo, r.nombre, r.categoria || '', r.marca || '', UNIDADES_MEDIDA[r.unidadMedida] || r.unidadMedida, e.cantidad, e.reservada, r.minimo, r.valorUnitario, Math.round(e.cantidad * r.valorUnitario), r.ubicacionBodega || '', r.proveedor || '']; })] }],
@@ -212,7 +215,7 @@ function Kardex({ r, unidad, onCerrar }) {
             <tr key={f.id}><td>{fechaHora(f.fecha)}</td><td>{f.nombreTipo}{!unidad && <span className="tenue mini"> · {f.unidad}</span>}</td>
               <td className="der">{f.entrada ? cantidadTexto(f.entrada) : ''}</td><td className="der">{f.salida ? cantidadTexto(f.salida) : ''}</td><td className="der negrita">{cantidadTexto(f.saldo)}</td>
               <td className="der">{f.costoUnitario != null ? pesos(f.costoUnitario) : ''}</td>
-              <td className="peq">{f.reporteId ? <Link to={`/pendiente/${f.reporteId}`}>{f.detalle}</Link> : f.tareaId ? <Link to={`/cronograma/tarea/${f.tareaId}`}>{f.detalle}</Link> : f.detalle}<span className="tenue mini" style={{ display: 'block' }}>{f.actor}</span></td></tr>
+              <td className="peq">{f.reporteId ? <Enlace to={`/pendiente/${f.reporteId}`}>{f.detalle}</Enlace> : f.tareaId ? <Link to={`/cronograma/tarea/${f.tareaId}`}>{f.detalle}</Link> : f.detalle}<span className="tenue mini" style={{ display: 'block' }}>{f.actor}</span></td></tr>
           ))}</tbody>
           <tfoot><tr><th colSpan={2}>Totales</th><th className="der">{cantidadTexto(k.totales.entradas)}</th><th className="der">{cantidadTexto(k.totales.salidas)}</th><th className="der">{cantidadTexto(k.totales.saldo)}</th><th colSpan={2} /></tr></tfoot>
         </table></div>
@@ -237,7 +240,7 @@ function Compras({ unidad }) {
       {!l ? <Cargando /> : !l.length ? <Vacio titulo="Nada por comprar" texto="Ningún repuesto está en su mínimo." /> : (
         <div className="tabla-envoltura"><table className="tabla">
           <thead><tr><th>Unidad</th><th>Repuesto</th><th>Proveedor</th><th className="der">Hay</th><th className="der">Mínimo</th><th className="der">Comprar</th><th className="der">Costo est.</th></tr></thead>
-          <tbody>{l.map((r) => <tr key={`${r.id}-${r.unidadId}`}><td>{r.sigla}</td><td><span className="codigo">{r.codigo}</span> {r.nombre}</td><td>{r.proveedor || '—'}</td>
+          <tbody>{l.map((r) => <tr key={`${r.id}-${r.unidadId}`}><td><NombreMotel id={r.unidadId} nombre={r.unidad} /></td><td><span className="codigo">{r.codigo}</span> {r.nombre}</td><td>{r.proveedor || '—'}</td>
             <td className="der texto-alta">{cantidadTexto(r.existencia)}</td><td className="der">{cantidadTexto(r.minimo)}</td><td className="der negrita">{cantidadTexto(r.sugerido)} {r.unidadMedida}</td><td className="der">{pesos(r.costoEstimado)}</td></tr>)}</tbody>
           <tfoot><tr><th colSpan={6}>Total estimado</th><th className="der">{pesos(l.reduce((s, r) => s + r.costoEstimado, 0))}</th></tr></tfoot>
         </table></div>
@@ -261,7 +264,7 @@ function Reservas({ unidad, puedeLiberar }) {
       {!l ? <Cargando /> : !filas.length ? <Vacio titulo="Sin reservas" texto="Reserve desde el pendiente: «Reservar repuesto»." /> : (
         <ul className="lista-simple panel-cuerpo">{filas.map((x) => (
           <li key={x.id}><Icon n="caja" /><span className="crece"><strong>{cantidadTexto(x.cantidad)} {x.unidadMedida} de {x.repuesto}</strong>
-            <span className="tenue peq" style={{ display: 'block' }}><Link to={`/pendiente/${x.reporteId}`}>{x.reporte}</Link> · {x.titulo} · {x.unidad} · {fechaHora(x.creado)}</span></span>
+            <span className="tenue peq" style={{ display: 'block' }}><Enlace to={`/pendiente/${x.reporteId}`}>{x.reporte}</Enlace> · {x.titulo} · {x.unidad} · {fechaHora(x.creado)}</span></span>
             {puedeLiberar && <button className="btn btn-chico" onClick={() => liberar(x)}>Liberar</button>}</li>
         ))}</ul>
       )}

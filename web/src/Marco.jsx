@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useApp, cuentasDelDispositivo } from './estado.jsx';
 import { api } from './api.js';
 import Icon from './ui/Icon.jsx';
 import { Modal, useAvisos } from './ui/componentes.jsx';
 import { AvisoActualizarApp } from './ui/apk.jsx';
+import { recordarAltura, volverA } from './ui/historia.js';
+import { useVentana } from './ui/ventana.jsx';
 import { enviarCola, iniciarEnvioAutomatico, listarCola, quitarDeCola } from './ui/cola.js';
 
 // Menú según los permisos del usuario (@logica/permisos.js). Solo se ve lo que cada quien puede hacer (9.4.7).
@@ -33,7 +35,7 @@ const ENLACES = [
 const permitido = (e, puede) => e.sep || !e.permiso || (typeof e.permiso === 'function' ? e.permiso(puede) : puede(e.permiso));
 
 /** Logo nuevo (12.1). `v`: icono | horizontal | horizontal-oscuro | vertical. `alto` en px. Nunca se deforma ni se recolorea. */
-const PROPORCION = { icono: 1, horizontal: 722 / 208, 'horizontal-oscuro': 722 / 208, vertical: 402 / 375 };
+const PROPORCION = { icono: 1, horizontal: 722 / 208, 'horizontal-oscuro': 722 / 208, vertical: 402 / 375, 'vertical-oscuro': 402 / 375 };
 export function Logo({ v = 'icono', alto = 36, alt = '' }) {
   return <img className={`logo-${v}`} src={`/marca/${v === 'icono' ? 'icono' : `logo-${v}`}.svg`} height={alto} width={Math.round(alto * PROPORCION[v])} alt={alt} />;
 }
@@ -108,7 +110,17 @@ export default function Marco() {
   const { puede, noLeidas, enLinea, rol, usuario } = useApp();
   const [mas, setMas] = useState(false);
   const loc = useLocation();
-  useEffect(() => { setMas(false); window.scrollTo?.(0, 0); }, [loc.pathname, loc.search]);
+  // §16.4 Al volver con «Atrás», la lista queda a la misma altura; al abrir otra pantalla, arriba
+  const tipo = useNavigationType();
+  const antes = useRef({});
+  useEffect(() => {
+    if (antes.current.clave === loc.key) return;
+    const cambioPagina = antes.current.ruta !== loc.pathname;
+    antes.current = { clave: loc.key, ruta: loc.pathname };
+    setMas(false);
+    if (tipo === 'POP') volverA(recordarAltura(loc.key));
+    else if (tipo === 'PUSH' || cambioPagina) window.scrollTo?.(0, 0);
+  }, [loc.key, loc.pathname, tipo]);
   const [o1, o2] = opcionesBarra(rol, puede, usuario);
   const avisosActiva = loc.pathname.startsWith('/notificaciones');
 
@@ -146,7 +158,7 @@ export default function Marco() {
 
 /** 13.3 Menú «Más» del celular, por secciones, con la unidad activa y el usuario arriba. */
 function MenuMas({ onCerrar }) {
-  const { usuario, nombreRol, puede, tema, setTema, setUsuario, noLeidas, unidadSel, setUnidadSel } = useApp();
+  const { usuario, nombreRol, puede, tema, setTema, setUsuario, noLeidas } = useApp();
   const nav = useNavigate();
   const avisar = useAvisos();
   const loc = useLocation();
@@ -170,11 +182,6 @@ function MenuMas({ onCerrar }) {
           <span className="avatar" aria-hidden="true">{iniciales}</span>
           <span className="crece"><strong>{usuario.compartido && usuario.persona ? `${usuario.persona} (${usuario.nombre})` : usuario.nombre}</strong><small className="tenue">{nombreRol}</small></span>
           <button className="btn btn-icono btn-fantasma" onClick={onCerrar} aria-label="Cerrar"><Icon n="cerrar" /></button>
-        </div>
-        <div className="hoja-mas-unidad">
-          <span className="peq tenue">Unidad activa</span>
-          <SelectorUnidad valor={unidadSel} onCambio={setUnidadSel} />
-          {!(usuario.unidadesDetalle?.length > 1 || usuario.todas || usuario.todasUnidades) && <strong className="peq">{usuario.unidadesDetalle?.[0]?.nombre || ''}</strong>}
         </div>
         {grupos.map((g) => {
           const items = visibles.filter((e) => e.g === g);
@@ -251,30 +258,40 @@ function ElegirPersona() {
 }
 
 /** Encabezado de cada pantalla: título, selector de unidad, acciones y campanita (computador). */
-export function Cabecera({ titulo, sub, children, volver }) {
+export function Cabecera({ titulo, sub, children, volver, marca = null }) {
   const nav = useNavigate();
   const { noLeidas } = useApp();
+  const ventana = useVentana();
   // 13.5 La altura de la cabecera queda en --alto-cab para que los filtros principales se peguen justo debajo al bajar
   const ref = useRef(null);
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof ResizeObserver === 'undefined') return undefined;
-    const ro = new ResizeObserver(() => document.documentElement.style.setProperty('--alto-cab', `${el.offsetHeight}px`));
+    const donde = el.closest('.ventana') || document.documentElement;
+    const ro = new ResizeObserver(() => donde.style.setProperty('--alto-cab', `${el.offsetHeight}px`));
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
   return (
     <header className="cabecera" ref={ref}>
-      {volver && <button className="btn btn-fantasma btn-icono" onClick={() => (window.history.length > 1 ? nav(-1) : nav(volver))} aria-label="Volver"><Icon n="izq" /></button>}
+      {ventana ? ventana.volver && <button className="btn btn-fantasma btn-icono" onClick={ventana.volver} aria-label="Volver"><Icon n="izq" /></button>
+        : volver && <button className="btn btn-fantasma btn-icono" onClick={() => (window.history.state?.idx > 0 ? nav(-1) : nav(volver))} aria-label="Volver"><Icon n="izq" /></button>}
       <div className="crece">
-        <h1>{titulo}</h1>
+        <h1>{titulo}{marca}</h1>
         {sub && <div className="sub">{sub}</div>}
       </div>
       <div className="acciones">
         {children}
-        <NavLink to="/notificaciones" className="btn btn-icono btn-fantasma campanita solo-escritorio" aria-label={`Avisos${noLeidas ? `: ${noLeidas} sin leer` : ''}`}>
+        {ventana ? (
+          <span className="ventana-nav">
+            {ventana.i >= 0 && <span className="tenue peq num ventana-cuenta">{ventana.i + 1} de {ventana.total}</span>}
+            {ventana.i >= 0 && <button className="btn" disabled={!ventana.anterior} onClick={ventana.anterior} aria-label="Anterior"><Icon n="izq" t={17} /><span className="solo-escritorio">Anterior</span></button>}
+            {ventana.i >= 0 && <button className="btn" disabled={!ventana.siguiente} onClick={ventana.siguiente} aria-label="Siguiente"><span className="solo-escritorio">Siguiente</span><Icon n="der" t={17} /></button>}
+            <button className="btn btn-icono btn-fantasma" onClick={ventana.cerrar} aria-label="Cerrar"><Icon n="cerrar" /></button>
+          </span>
+        ) : <NavLink to="/notificaciones" className="btn btn-icono btn-fantasma campanita solo-escritorio" aria-label={`Avisos${noLeidas ? `: ${noLeidas} sin leer` : ''}`}>
           <Icon n="campana" />{noLeidas > 0 && <span className="punto-rojo">{noLeidas > 99 ? '99+' : noLeidas}</span>}
-        </NavLink>
+        </NavLink>}
       </div>
     </header>
   );
@@ -288,8 +305,8 @@ export function SelectorUnidad({ valor, onCambio, todas = true, compacto = false
     <label className="fila">
       <span className="oculto-visual">Unidad</span>
       <select className="entrada" style={{ width: 'auto', fontWeight: 700, minHeight: compacto ? 38 : 44, maxWidth: '46vw' }} value={valor ?? ''} onChange={(e) => onCambio(e.target.value ? Number(e.target.value) : null)}>
-        {todas && <option value="">{compacto ? 'Todas' : 'Todas las unidades'}</option>}
-        {unidadesActivas.map((u) => <option key={u.id} value={u.id}>{compacto ? u.sigla : u.nombre}</option>)}
+        {todas && <option value="">Todos los moteles</option>}
+        {unidadesActivas.map((u) => <option key={u.id} value={u.id}>{u.nombre}</option>)}
       </select>
     </label>
   );

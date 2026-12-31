@@ -4,6 +4,8 @@ import { Link, useParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { useApp, useEvento } from '../estado.jsx';
 import { Cabecera } from '../Marco.jsx';
+import { PillMotel } from '../ui/motel.jsx';
+import { Enlace } from '../ui/ventana.jsx';
 import Icon from '../ui/Icon.jsx';
 import { Cargando, Indicador, TarjetaReporte, Vacio, fechaHora, numero, pesos, useAvisos } from '../ui/componentes.jsx';
 import { BotonDocumento } from '../ui/documentos.jsx';
@@ -35,10 +37,10 @@ export default function Ubicacion() {
 
   return (
     <>
-      <Cabecera titulo={nombre} sub={`${u.unidad}${u.tipo ? ` · ${u.tipo}` : ''}`} volver="/">
+      <Cabecera titulo={nombre} marca={<PillMotel id={u.unidadId} nombre={u.unidad} />} sub={u.tipo} volver="/">
         {verHoja && <BotonDocumento ruta={`/api/ubicaciones/hojas/pdf?ids=${u.id}`} modo="descargar" texto="Hoja de vida (PDF)" className="btn solo-escritorio" />}
         <Link to={`/chequeo?ubicacion=${u.id}`} className="btn" title="Lista de chequeo"><Icon n="lista" /><span className="solo-escritorio">Revisar</span></Link>
-        <Link to={`/reportar?ubicacion=${u.id}`} className="btn btn-primario"><Icon n="camara" /><span className="solo-escritorio">Reportar aquí</span></Link>
+        <Link to={`/reportar?ubicacion=${u.id}`} className="btn btn-accion"><Icon n="camara" /><span className="solo-escritorio">Reportar aquí</span></Link>
       </Cabecera>
       <div className="contenido">
         {u.fueraDesde && <div className="banda peligro"><Icon n="bloqueo" />Fuera de servicio hace {duracion(ahora - ms(u.fueraDesde))} (desde {fechaHora(u.fueraDesde)})</div>}
@@ -71,7 +73,7 @@ export default function Ubicacion() {
             <div className="panel-cab"><h2>Activos aquí ({hoja.activos.length})</h2></div>
             <div className="tabla-envoltura"><table className="tabla">
               <thead><tr><th>Código</th><th>Nombre</th><th>Marca y modelo</th><th>Estado</th><th>Último mantenimiento</th><th>Próximo</th></tr></thead>
-              <tbody>{hoja.activos.map((q) => <tr key={q.id}><td><Link to={`/activos/${q.id}`} className="codigo-activo">{q.codigo}</Link></td><td>{q.nombre}</td>
+              <tbody>{hoja.activos.map((q) => <tr key={q.id}><td><Enlace to={`/activos/${q.id}`} className="codigo-activo">{q.codigo}</Enlace></td><td>{q.nombre}</td>
                 <td>{[q.marca, q.modelo].filter(Boolean).join(' ') || '—'}</td><td><PillEstadoActivo estado={q.estado} /></td>
                 <td>{q.ultimoMantenimiento ? formatoFecha(q.ultimoMantenimiento) : '—'}</td><td>{q.proximoMantenimiento ? formatoFecha(q.proximoMantenimiento) : '—'}</td></tr>)}</tbody>
             </table></div>
@@ -81,14 +83,14 @@ export default function Ubicacion() {
             <div className="panel-cab"><h2>Activos aquí</h2><Link className="btn btn-chico" to={`/activos?ubicacion=${d.ubicacion.id}`}>Ver todos</Link></div>
             <ul className="lista-simple panel-cuerpo">
               {d.equipos.map((q) => (
-                <li key={q.id}><Icon n="activo" /><Link to={`/activos/${q.id}`} className="crece"><span className="codigo-activo peq">{q.codigo}</span> {q.nombre || q.tipo}</Link>
+                <li key={q.id}><Icon n="activo" /><Enlace to={`/activos/${q.id}`} className="crece"><span className="codigo-activo peq">{q.codigo}</span> {q.nombre || q.tipo}</Enlace>
                   <span className="tenue peq">{[q.marca, q.modelo].filter(Boolean).join(' ')}{q.garantia_hasta ? ` · garantía hasta ${formatoFecha(q.garantia_hasta)}` : ''}</span></li>
               ))}
             </ul>
           </section>
         )}
         <h2 className="seccion-titulo">Abiertos</h2>
-        {!abiertos.length ? <div className="panel"><Vacio titulo="Sin pendientes abiertos" /></div> : <div className="lista-tarjetas">{abiertos.map((r) => <TarjetaReporte key={r.id} r={r} />)}</div>}
+        {!abiertos.length ? <div className="panel"><Vacio titulo="Sin pendientes abiertos" /></div> : <div className="lista-tarjetas">{abiertos.map((r) => <TarjetaReporte key={r.id} r={r} conMotel={false} />)}</div>}
         <h2 className="seccion-titulo">Historial</h2>
         {!cerrados.length ? <p className="tenue">Todavía no hay arreglos cerrados aquí.</p> : (
           <div className="panel tabla-envoltura">
@@ -96,8 +98,8 @@ export default function Ubicacion() {
               <thead><tr><th>Número</th><th>Daño</th><th>Categoría</th><th>Reportado</th><th>Estado</th><th>Responsable</th></tr></thead>
               <tbody>
                 {(verTodos ? cerrados : cerrados.slice(0, 15)).map((r) => (
-                  <tr key={r.id}><td><Link to={`/pendiente/${r.id}`} className="codigo">{r.codigo}</Link></td><td>{r.titulo}</td><td>{r.categoria}</td>
-                    <td>{formatoFecha(r.creado)}</td><td>{r.estado === 'anulado' ? 'Anulado' : `Verificado ${formatoFecha(r.verificadoEn)}`}</td><td>{r.responsable || '—'}</td></tr>
+                  <tr key={r.id}><td><Enlace to={`/pendiente/${r.id}`} className="codigo">{r.codigo}</Enlace></td><td>{r.titulo}</td><td>{r.categoria}</td>
+                    <td>{formatoFecha(r.creado)}</td><td>{r.estado === 'anulado' ? 'Anulado' : `Cerrado ${formatoFecha(r.verificadoEn)}`}</td><td>{r.responsable || '—'}</td></tr>
                 ))}
               </tbody>
             </table>

@@ -3,6 +3,8 @@ import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import qrcode from 'qrcode-generator';
 import { useApp } from '../estado.jsx';
+import { nombreLugar } from '../ui/lugares.jsx';
+import { compararLugares } from '@logica/orden.js';
 
 /** Dibuja el QR como un solo trazo SVG (sin HTML incrustado). */
 export function CodigoQR({ texto, tam = 150 }) {
@@ -23,12 +25,12 @@ export function CodigoQR({ texto, tam = 150 }) {
 }
 
 export default function CodigosQR() {
-  const { catalogo, unidadSel } = useApp();
+  const { catalogo } = useApp();
   const [p] = useSearchParams();
-  const [unidadId, setUnidadId] = useState(Number(p.get('unidad')) || unidadSel || catalogo.unidades.find((u) => u.activa)?.id || null);
+  const [unidadId, setUnidadId] = useState(Number(p.get('unidad')) || catalogo.unidades.find((u) => u.activa)?.id || null);
   const [clase, setClase] = useState('todas');
   const unidad = catalogo.unidades.find((u) => u.id === unidadId);
-  const lista = catalogo.ubicaciones.filter((u) => u.activa && u.unidadId === unidadId && (clase === 'todas' || u.clase === clase));
+  const lista = catalogo.ubicaciones.filter((u) => u.activa && u.unidadId === unidadId && (clase === 'todas' || u.clase === clase)).sort(compararLugares);
   const origen = window.location.origin;
   return (
     <div className="hoja">
@@ -45,11 +47,11 @@ export default function CodigosQR() {
       </div>
       <div className="qr-hoja">
         {lista.map((u) => (
-          <div key={u.id} className="qr-ficha">
-            <div style={{ fontSize: 11, color: '#555' }}>{unidad?.nombre} · Reportar un daño</div>
+          <div key={u.id} className="qr-ficha" style={{ borderTop: `6px solid ${unidad?.color || '#555'}` }}>
+            <div style={{ fontSize: 13, fontWeight: 700, color: unidad?.color || '#555' }}>{unidad?.nombre.toUpperCase()}</div>
             <CodigoQR texto={`${origen}/reportar?ubicacion=${u.id}`} />
-            <strong>{u.clase === 'habitacion' ? `Habitación ${u.nombre}` : u.nombre}</strong>
-            <div style={{ fontSize: 10, color: '#777' }}>Escanee con la cámara del celular · Logbook</div>
+            <strong>{nombreLugar(u, unidad)}</strong>
+            <div style={{ fontSize: 10, color: '#777' }}>Para reportar un daño, escanee con la cámara del celular · Logbook</div>
           </div>
         ))}
       </div>

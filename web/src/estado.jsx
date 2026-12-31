@@ -1,6 +1,7 @@
 // Estado global: sesión, catálogo (guardado en el celular para usarlo sin señal), unidad elegida, tema,
 // eventos en vivo, notificaciones y reloj para los semáforos.
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api } from './api.js';
 import { fijarContextoExcel } from './ui/contextoExcel.js';
 import { NOMBRE_ROL } from '@logica/constantes.js';
@@ -41,7 +42,6 @@ const CATALOGO_VACIO = { unidades: [], categorias: [], prioridades: [], ubicacio
 export function ProveedorApp({ children }) {
   const [usuario, setUsuario] = useState(undefined);
   const [catalogo, setCatalogo] = useState(() => ({ ...CATALOGO_VACIO, ...leerLocal('logbook:catalogo', CATALOGO_VACIO) }));
-  const [unidadSel, setUnidadSelRaw] = useState(() => leerLocal('logbook:unidad', null));
   const [tema, setTemaRaw] = useState(temaInicial);
   const [noLeidas, setNoLeidas] = useState(0);
   const [enLinea, setEnLinea] = useState(() => navigator.onLine);
@@ -71,7 +71,6 @@ export function ProveedorApp({ children }) {
     const c = { ...CATALOGO_VACIO, ...(await api.get('/api/catalogo')) };
     setCatalogo(c);
     guardarLocal('logbook:catalogo', c);
-    setUnidadSelRaw((u) => (u && !c.unidades.some((x) => x.id === u) ? null : u));
   }, []);
 
   useEffect(() => { fijarContextoExcel({ catalogo, usuario }); }, [catalogo, usuario]);
@@ -100,7 +99,7 @@ export function ProveedorApp({ children }) {
     let fuente, reintento, cerrado = false;
     const conectar = () => {
       fuente = new EventSource('/api/eventos');
-      for (const tipo of ['reporte', 'catalogo', 'notificacion', 'permisos']) {
+      for (const tipo of ['reporte', 'catalogo', 'notificacion', 'permisos', 'activo', 'cronograma', 'inventario', 'rutina']) {
         fuente.addEventListener(tipo, (e) => {
           const d = JSON.parse(e.data);
           if (tipo === 'catalogo') cargarCatalogo().catch(() => {});
@@ -120,18 +119,13 @@ export function ProveedorApp({ children }) {
     return () => { cerrado = true; fuente?.close(); clearTimeout(reintento); document.removeEventListener('visibilitychange', visible); };
   }, [usuario, cargarCatalogo, cargarNoLeidas, cargarSesion]);
 
-  // 13.6 La última unidad elegida se recuerda por usuario (no por dispositivo) y la usan todas las páginas
-  const claveUnidad = usuario?.id ? `logbook:unidad:${usuario.id}` : 'logbook:unidad';
-  const setUnidadSel = useCallback((id) => { setUnidadSelRaw(id); guardarLocal(claveUnidad, id); }, [claveUnidad]);
-  useEffect(() => { if (usuario?.id) setUnidadSelRaw(leerLocal(`logbook:unidad:${usuario.id}`, null)); }, [usuario?.id]);
-
   const valor = useMemo(() => {
     const rol = usuario?.rol;
     const unidadesActivas = catalogo.unidades.filter((u) => u.activa);
     const prioridadPorCodigo = Object.fromEntries(catalogo.prioridades.map((p) => [p.codigo, p]));
     const ordenPrioridad = Object.fromEntries(catalogo.prioridades.map((p) => [p.codigo, p.orden]));
     return {
-      usuario, setUsuario, cargarSesion, catalogo, cargarCatalogo, unidadSel, setUnidadSel, tema, setTema: setTemaRaw,
+      usuario, setUsuario, cargarSesion, catalogo, cargarCatalogo, tema, setTema: setTemaRaw,
       noLeidas, setNoLeidas, cargarNoLeidas, enLinea, ahora,
       rol, nombreRol: usuario?.nombreRol || NOMBRE_ROL[rol], puede: (permiso) => !!usuario && !!P[permiso]?.(usuario),
       /** ¿Tiene este permiso del catálogo (pendientes.asignar, activos.editar…)? */
@@ -152,8 +146,20 @@ export function ProveedorApp({ children }) {
       categoria: (id) => catalogo.categorias.find((x) => x.id === id),
       ubicacion: (id) => catalogo.ubicaciones.find((x) => x.id === id),
     };
-  }, [usuario, catalogo, unidadSel, setUnidadSel, tema, noLeidas, enLinea, ahora, cargarSesion, cargarCatalogo, cargarNoLeidas]);
+  }, [usuario, catalogo, tema, noLeidas, enLinea, ahora, cargarSesion, cargarCatalogo, cargarNoLeidas]);
   return <Ctx.Provider value={valor}>{children}</Ctx.Provider>;
+}
+
+/**
+ * §8.1 Motel elegido en ESTA pantalla: va en la dirección (?unidad=) y no cambia las demás.
+ * Devuelve [id o null, fijar]. Quien solo tiene un motel no elige.
+ */
+export function useUnidadPantalla(clave = 'unidad') {
+  const { unidadesActivas } = useApp();
+  const [p, setP] = useSearchParams();
+  const id = Number(p.get(clave)) || null;
+  const fijar = useCallback((v) => setP((x) => { const n = new URLSearchParams(x); if (v) n.set(clave, v); else n.delete(clave); return n; }, { replace: true }), [setP, clave]);
+  return [unidadesActivas.some((u) => u.id === id) ? id : null, fijar];
 }
 
 /** Ejecuta `fn` cuando llega un evento en vivo que cumple el filtro (o al reconectarse). */

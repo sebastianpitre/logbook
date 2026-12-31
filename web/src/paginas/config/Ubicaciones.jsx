@@ -1,9 +1,13 @@
 // Habitaciones y áreas por unidad. Se pueden agregar varias de una vez (101-120). Se puede borrar una que nunca se usó; si ya tiene historia, se desactiva.
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../../api.js';
 import { useApp } from '../../estado.jsx';
 import Icon from '../../ui/Icon.jsx';
+import { ChipsMotel, TituloMotel } from '../../ui/motel.jsx';
+import { Enlace } from '../../ui/ventana.jsx';
+import { buscador, textoBusqueda, textoLugar } from '@logica/busqueda.js';
+import { compararLugares } from '@logica/orden.js';
 import { Modal, useAvisos, useConfirmar } from '../../ui/componentes.jsx';
 
 /** «101-110, 201, 203» → ['101', …, '110', '201', '203'] */
@@ -18,17 +22,25 @@ export function expandirNombres(texto) {
 }
 
 export default function Ubicaciones() {
-  const { catalogo, cargarCatalogo, unidadSel, puede } = useApp();
+  const { catalogo, cargarCatalogo, unidadesActivas, puede } = useApp();
   const avisar = useAvisos();
-  const [unidadId, setUnidadId] = useState(unidadSel || catalogo.unidades.find((u) => u.activa)?.id || null);
+  const [params] = useSearchParams();
+  const [unidadId, setUnidadId] = useState(Number(params.get('unidad')) || unidadesActivas[0]?.id || null);
+  const [q, setQ] = useState('');
+  // §16.3 «hol 29» encuentra la 29 de Hollywood, esté en el motel que esté
+  const hallados = useMemo(() => {
+    if (!q.trim()) return null;
+    const cumple = buscador(q), un = new Map(catalogo.unidades.map((u) => [u.id, u]));
+    return catalogo.ubicaciones.filter((u) => cumple(textoBusqueda(un.get(u.unidadId)?.nombre, un.get(u.unidadId)?.sigla, textoLugar(u.clase, u.nombre), u.tipo))).sort((a, b) => a.unidadId - b.unidadId || compararLugares(a, b));
+  }, [q, catalogo]);
   const [lista, setLista] = useState([]);
   const [agregar, setAgregar] = useState(null);
   const [editar, setEditar] = useState(null);
   const [confirmar, nodoConfirmar] = useConfirmar();
   const cargar = () => unidadId && api.get(`/api/ubicaciones?unidad=${unidadId}`).then(setLista).catch((e) => avisar(e.message, 'error'));
   useEffect(() => { cargar(); }, [unidadId]); // eslint-disable-line react-hooks/exhaustive-deps
-  const habitaciones = useMemo(() => lista.filter((u) => u.clase === 'habitacion'), [lista]);
-  const areas = useMemo(() => lista.filter((u) => u.clase === 'area'), [lista]);
+  const habitaciones = useMemo(() => lista.filter((u) => u.clase === 'habitacion').sort(compararLugares), [lista]);
+  const areas = useMemo(() => lista.filter((u) => u.clase === 'area').sort(compararLugares), [lista]);
 
   const guardarLote = async ({ clase, texto, tipo }) => {
     const nombres = expandirNombres(texto);
@@ -49,6 +61,7 @@ export default function Ubicaciones() {
   };
 
   if (!catalogo.unidades.length) return <div className="banda info"><Icon n="info" />Primero cree una unidad en «Unidades».</div>;
+  const serie = [...habitaciones, ...areas].map((u) => `/ubicacion/${u.id}`);
   const bloque = (titulo, clase, l) => (
     <section className="panel">
       <div className="panel-cab"><h2>{titulo} <span className="tenue peq">({l.filter((x) => x.activa).length})</span></h2>
@@ -57,7 +70,7 @@ export default function Ubicaciones() {
         {l.map((u) => (
           <li key={u.id} className={u.activa ? '' : 'inactivo'}>
             <Icon n={clase === 'habitacion' ? 'cama' : 'puerta'} />
-            <Link to={`/ubicacion/${u.id}`} className="crece negrita">{u.nombre}</Link>
+            <Enlace to={`/ubicacion/${u.id}`} serie={serie} className="crece negrita">{clase === 'habitacion' ? `Hab. ${u.nombre}` : u.nombre}</Enlace>
             {u.tipo && <span className="tenue peq">{u.tipo}</span>}
             {u.fueraDeServicio && <span className="pill fuera">F. S.</span>}
             {!u.activa && <span className="pill">Inactiva</span>}
@@ -72,13 +85,25 @@ export default function Ubicaciones() {
     <>
       {nodoConfirmar}
       <div className="fila envolver">
-        <div className="chips">{catalogo.unidades.filter((u) => u.activa).map((u) => <button key={u.id} className="chip" aria-pressed={u.id === unidadId} onClick={() => setUnidadId(u.id)}>{u.nombre}</button>)}</div>
+        <input className="entrada crece" type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar: hol 29, lobby…" aria-label="Buscar habitación o área" style={{ minWidth: 180 }} />
         {puede('qr') && <Link to={`/qr?unidad=${unidadId}`} className="btn btn-chico" style={{ marginLeft: 'auto' }}><Icon n="qr" t={16} />Códigos QR</Link>}
       </div>
-      <div className="rejilla-informe">
-        {bloque('Habitaciones', 'habitacion', habitaciones)}
-        {bloque('Áreas', 'area', areas)}
-      </div>
+      {hallados ? (
+        <section className="panel"><ul className="lista-simple panel-cuerpo">
+          {hallados.map((u, i) => [
+            u.unidadId !== hallados[i - 1]?.unidadId && <li key={`m${u.unidadId}`} style={{ display: 'block' }}><TituloMotel id={u.unidadId} /></li>,
+            <li key={u.id} className={u.activa ? '' : 'inactivo'}><Icon n={u.clase === 'habitacion' ? 'cama' : 'puerta'} />
+              <Enlace to={`/ubicacion/${u.id}`} serie={hallados.map((x) => `/ubicacion/${x.id}`)} className="crece negrita">{u.clase === 'habitacion' ? `Hab. ${u.nombre}` : u.nombre}</Enlace>{u.tipo && <span className="tenue peq">{u.tipo}</span>}</li>,
+          ])}
+          {!hallados.length && <li className="tenue">Ninguna habitación o área coincide.</li>}
+        </ul></section>
+      ) : <>
+        <ChipsMotel valor={unidadId} onCambio={(id) => id && setUnidadId(id)} todas={null} />
+        <div className="rejilla-informe">
+          {bloque('Habitaciones', 'habitacion', habitaciones)}
+          {bloque('Áreas', 'area', areas)}
+        </div>
+      </>}
       {agregar && (
         <Modal titulo={agregar.clase === 'habitacion' ? 'Agregar habitaciones' : 'Agregar áreas'} onCerrar={() => setAgregar(null)}
           pie={<><button className="btn" onClick={() => setAgregar(null)}>Cancelar</button><button className="btn btn-primario" disabled={!expandirNombres(agregar.texto).length} onClick={() => guardarLote(agregar)}>Agregar {expandirNombres(agregar.texto).length || ''}</button></>}>

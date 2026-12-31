@@ -1,11 +1,13 @@
 // Piezas de la hoja de vida de activos: formulario con los campos de cada clase, diálogos (traslado, estado, baja,
 // mantenimiento, documentos), etiquetas QR en PDF e importación desde Excel.
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { api, qs } from '../api.js';
 import { useApp } from '../estado.jsx';
 import Icon from './Icon.jsx';
 import { BotonDocumento } from './documentos.jsx';
 import { Modal, normalizar, pesos, useAvisos } from './componentes.jsx';
+import { SelectorUbicacion } from './lugares.jsx';
+import { useBorrador } from './borrador.js';
 import { comprimirFoto } from './fotos.js';
 import { crearXlsx, leerXlsx, descargar } from './xlsx.js';
 import { unzipSync } from 'fflate';
@@ -35,64 +37,19 @@ export function valorCampoClase(c, v) {
   return `${v}${c.unidad ? ` ${c.unidad}` : ''}`;
 }
 
-/** Selector de ubicación agrupado (habitaciones y áreas) de una unidad. */
-export function SelectorUbicacion({ unidadId, valor, onCambio, vacio = 'Sin ubicación fija', excluir = null }) {
-  const { catalogo } = useApp();
-  const ubs = catalogo.ubicaciones.filter((u) => u.activa && u.unidadId === Number(unidadId) && u.id !== excluir);
-  return (
-    <select className="entrada" value={valor ?? ''} onChange={(e) => onCambio(e.target.value ? Number(e.target.value) : null)}>
-      <option value="">{vacio}</option>
-      <optgroup label="Habitaciones">{ubs.filter((u) => u.clase === 'habitacion').map((u) => <option key={u.id} value={u.id}>Hab. {u.nombre}</option>)}</optgroup>
-      <optgroup label="Áreas">{ubs.filter((u) => u.clase === 'area').map((u) => <option key={u.id} value={u.id}>{u.nombre}</option>)}</optgroup>
-    </select>
-  );
-}
-
-/** 12.5.1 Elegir varias habitaciones o áreas a la vez (por ejemplo, HAB-01, HAB-02 y Recepción). */
-export function ElegirUbicaciones({ unidadId, valor = [], onCambio }) {
-  const { catalogo } = useApp();
-  const [abierto, setAbierto] = useState(false);
-  const [sel, setSel] = useState(valor);
-  const [q, setQ] = useState('');
-  const ubs = catalogo.ubicaciones.filter((u) => u.activa && (!unidadId || u.unidadId === Number(unidadId)));
-  const sigla = (u) => (unidadId ? '' : `${catalogo.unidades.find((x) => x.id === u.unidadId)?.sigla || ''} `);
-  const nombre = (u) => `${sigla(u)}${u.clase === 'habitacion' ? `Hab. ${u.nombre}` : u.nombre}`;
-  const elegidas = ubs.filter((u) => valor.includes(u.id));
-  const resumen = !elegidas.length ? 'Todas las ubicaciones' : elegidas.length <= 2 ? elegidas.map(nombre).join(', ') : `${elegidas.slice(0, 2).map(nombre).join(', ')} +${elegidas.length - 2}`;
-  const visibles = ubs.filter((u) => !q.trim() || nombre(u).toLowerCase().includes(q.trim().toLowerCase()));
-  const marcar = (id) => setSel((l) => (l.includes(id) ? l.filter((x) => x !== id) : [...l, id]));
-  const grupo = (clase, titulo) => {
-    const l = visibles.filter((u) => u.clase === clase);
-    if (!l.length) return null;
-    return (
-      <div className="pila-chica"><div className="fila-entre"><strong className="peq">{titulo}</strong>
-        <button className="btn btn-chico btn-fantasma" onClick={() => setSel((x) => [...new Set([...x, ...l.map((u) => u.id)])])}>Todas</button></div>
-        <div className="rejilla-botones">{l.map((u) => <button key={u.id} className={clase === 'area' ? 'area' : ''} aria-pressed={sel.includes(u.id)} onClick={() => marcar(u.id)}>{sigla(u)}{u.nombre}</button>)}</div>
-      </div>
-    );
-  };
-  return (
-    <>
-      <button className="btn" onClick={() => { setSel(valor); setAbierto(true); }} aria-haspopup="dialog"><Icon n="cama" />{resumen}</button>
-      {abierto && (
-        <Modal titulo="Habitaciones y áreas" descripcion="Elija una o varias para ver sus activos y su hoja de vida." onCerrar={() => setAbierto(false)}
-          pie={<><button className="btn" onClick={() => setSel([])}>Quitar todas</button><button className="btn btn-primario" onClick={() => { onCambio(sel); setAbierto(false); }}>Ver {sel.length ? sel.length : 'todas'}</button></>}>
-          <input className="entrada" type="search" placeholder="Buscar" value={q} onChange={(e) => setQ(e.target.value)} />
-          {grupo('habitacion', 'Habitaciones')}
-          {grupo('area', 'Áreas')}
-        </Modal>
-      )}
-    </>
-  );
-}
-
 const vacioForm = (unidadId) => ({ unidadId, claseId: '', ubicacionId: null, nombre: '', marca: '', modelo: '', serie: '', capacidad: '', voltaje: '', refrigerante: '',
   dimensiones: '', material: '', accesorios: '', proveedorId: null, fechaCompra: '', factura: '', valor: '', garantiaHasta: '', vidaUtilAnos: '', notas: '', datos: {} });
 
 export function FormActivo({ d0, onCerrar, onListo }) {
   const { catalogo, unidadesActivas } = useApp();
   const avisar = useAvisos();
-  const [d, setD] = useState(() => ({ ...vacioForm(d0?.unidadId || unidadesActivas[0]?.id), ...Object.fromEntries(Object.entries(d0 || {}).map(([k, v]) => [k, v ?? (k === 'datos' ? {} : '')])) }));
+  const inicial = useState(() => ({ ...vacioForm(d0?.unidadId || (unidadesActivas.length === 1 ? unidadesActivas[0].id : '')), ...Object.fromEntries(Object.entries(d0 || {}).map(([k, v]) => [k, v ?? (k === 'datos' ? {} : '')])) }))[0];
+  const [d, setD] = useState(inicial);
+  // §16.4 Lo escrito queda en borrador mientras no se guarde
+  const borrador = useBorrador('activo');
+  const [pendiente, setPendiente] = useState(() => (d0?.id ? null : borrador.leer()));
+  const cambio = d !== inicial;
+  useEffect(() => { if (!d0?.id && cambio) borrador.guardar(d); }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
   const [proveedores, setProveedores] = useState(null);
   const [enviando, setEnviando] = useState(false);
   if (proveedores === null) { setProveedores([]); api.get('/api/proveedores').then((l) => setProveedores(l.filter((p) => p.activo))).catch(() => {}); }
@@ -119,6 +76,7 @@ export function FormActivo({ d0, onCerrar, onListo }) {
     try {
       const r = d0?.id ? await api.put(`/api/activos/${d0.id}`, cuerpo) : await api.post('/api/activos', cuerpo);
       avisar(d0?.id ? 'Hoja de vida guardada.' : `Activo creado: ${r.codigo}.`);
+      borrador.borrar();
       onListo(r);
     } catch (e) { avisar(e.message, 'error'); setEnviando(false); }
   };
@@ -133,8 +91,13 @@ export function FormActivo({ d0, onCerrar, onListo }) {
     return n;
   });
   return (
-    <Modal ancho titulo={d0?.id ? `Editar ${d0.codigo}` : 'Nuevo activo'} descripcion={d0?.id ? 'El código interno y el QR no cambian.' : 'El código interno (ej. ALD-AA-0012) se asigna solo al guardar.'} onCerrar={onCerrar}
+    <Modal ancho titulo={d0?.id ? `Editar ${d0.codigo}` : 'Nuevo activo'} descripcion={d0?.id ? 'El código interno y el QR no cambian.' : 'El código interno (ej. ALD-AA-0012) se asigna solo al guardar.'} onCerrar={onCerrar} sucio={cambio}
+      nota={d0?.id ? null : 'Lo que escribió queda como borrador en este equipo y puede seguir después.'}
       pie={<><button className="btn" onClick={onCerrar}>Cancelar</button><button className="btn btn-primario" disabled={!valido || enviando} onClick={guardar}>{enviando ? 'Guardando…' : 'Guardar'}</button></>}>
+      {pendiente && !cambio && (
+        <div className="banda info" style={{ flexWrap: 'wrap' }}><Icon n="editar" /><span className="crece">Quedó un activo sin guardar{pendiente.nombre ? `: «${pendiente.nombre}»` : ''}.</span>
+          <button className="btn btn-chico btn-primario" onClick={() => { setD(pendiente); setPendiente(null); }}>Seguir con ese</button><button className="btn btn-chico" onClick={() => { borrador.borrar(); setPendiente(null); }}>Descartar</button></div>
+      )}
       <div className="grupo-datos"><h3>Identificación</h3>
         <div className="rejilla-campos">
           <label className="campo"><span>Clase</span>
@@ -142,10 +105,11 @@ export function FormActivo({ d0, onCerrar, onListo }) {
               <option value="">Elegir…</option>
               {GRUPOS_ACTIVO.map((g) => <optgroup key={g} label={NOMBRE_GRUPO[g]}>{clases.filter((c) => c.grupo === g).map((c) => <option key={c.id} value={c.id}>{c.nombre} ({c.sigla})</option>)}</optgroup>)}
             </select></label>
-          {unidadesActivas.length > 1 && <label className="campo"><span>Unidad</span>
-            <select className="entrada" value={d.unidadId} onChange={(e) => setD({ ...d, unidadId: Number(e.target.value), ubicacionId: null })} disabled={!!d0?.id}>
+          {unidadesActivas.length > 1 && <label className="campo"><span>Motel</span>
+            <select className="entrada" value={d.unidadId} onChange={(e) => setD({ ...d, unidadId: Number(e.target.value) || '', ubicacionId: null })} disabled={!!d0?.id}>
+              <option value="">Elegir…</option>
               {unidadesActivas.map((u) => <option key={u.id} value={u.id}>{u.nombre}</option>)}</select></label>}
-          <label className="campo"><span>Ubicación</span><SelectorUbicacion unidadId={d.unidadId} valor={d.ubicacionId} onCambio={(v) => actualizarNombre({ ubicacionId: v })} /></label>
+          <div className="campo"><span>Habitación o área</span><SelectorUbicacion unidadId={d.unidadId || null} libre={!d0?.id} valor={d.ubicacionId} onCambio={(v, u) => actualizarNombre({ ubicacionId: v, ...(u ? { unidadId: u.unidadId } : {}) })} /></div>
           <label className="campo"><span>Nombre descriptivo</span><input className="entrada" value={d.nombre} onChange={(e) => set('nombre', e.target.value)} maxLength={80} placeholder="Aire hab. 101" /></label>
         </div>
       </div>
@@ -228,7 +192,7 @@ export function DialogoTraslado({ activo, onCerrar, onListo }) {
   return (
     <Modal titulo="Trasladar activo" descripcion={`${activo.codigo} · hoy en ${lugarActivo(activo)}. El QR sigue siendo el mismo.`} onCerrar={onCerrar}
       pie={<><button className="btn" onClick={onCerrar}>Cancelar</button><button className="btn btn-primario" disabled={!ubicacionId || enviando} onClick={enviar}><Icon n="traslado" />Trasladar</button></>}>
-      <label className="campo"><span>¿A dónde?</span><SelectorUbicacion unidadId={activo.unidadId} valor={ubicacionId} onCambio={setUbicacionId} vacio="Elegir…" excluir={activo.ubicacionId} /></label>
+      <div className="campo"><span>¿A dónde?</span><SelectorUbicacion unidadId={activo.unidadId} valor={ubicacionId} onCambio={(v) => setUbicacionId(v)} vacio="Elegir…" excluir={activo.ubicacionId} /></div>
       <label className="campo"><span>Motivo (opcional)</span><input className="entrada" value={motivo} onChange={(e) => setMotivo(e.target.value)} maxLength={300} placeholder="Ej.: cambio por uno nuevo" /></label>
     </Modal>
   );
@@ -320,9 +284,9 @@ export function DialogoEtiquetas({ inicial = {}, onCerrar }) {
       pie={<><button className="btn" onClick={onCerrar}>Cerrar</button><BotonDocumento className="btn btn-primario" ruta={url} modo="imprimir" texto="Generar PDF" /></>}>
       {f.ids ? <p className="peq"><strong>{plural(String(f.ids).split(',').length, 'activo elegido', 'activos elegidos')}</strong></p> : (
         <div className="rejilla-campos">
-          {unidadesActivas.length > 1 && <label className="campo"><span>Unidad</span><select className="entrada" value={f.unidad} onChange={(e) => setF({ ...f, unidad: Number(e.target.value), ubicacion: null })}>
+          {unidadesActivas.length > 1 && <label className="campo"><span>Motel</span><select className="entrada" value={f.unidad} onChange={(e) => setF({ ...f, unidad: Number(e.target.value), ubicacion: null })}>
             {unidadesActivas.map((u) => <option key={u.id} value={u.id}>{u.nombre}</option>)}</select></label>}
-          <label className="campo"><span>Ubicación</span><SelectorUbicacion unidadId={f.unidad} valor={f.ubicacion} onCambio={(v) => setF({ ...f, ubicacion: v })} vacio="Todas" /></label>
+          <div className="campo"><span>Habitación o área</span><SelectorUbicacion unidadId={f.unidad} valor={f.ubicacion} onCambio={(v) => setF({ ...f, ubicacion: v })} vacio="Todas" /></div>
           <label className="campo"><span>Clase</span><select className="entrada" value={f.clase} onChange={(e) => setF({ ...f, clase: e.target.value })}><option value="">Todas</option>
             {catalogo.clasesActivo.filter((c) => c.activa).map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}</select></label>
         </div>

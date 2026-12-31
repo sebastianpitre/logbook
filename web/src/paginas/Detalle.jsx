@@ -5,7 +5,10 @@ import { api } from '../api.js';
 import { useApp, useEvento, leerLocal, guardarLocal } from '../estado.jsx';
 import { Cabecera } from '../Marco.jsx';
 import Icon from '../ui/Icon.jsx';
-import { CampoFotos, Cargando, Espera, Galeria, Modal, PillEstado, PillPrioridad, Semaforo, Vacio, fechaHora, idsFotos, fotosListas, lugarDe, pesos, numero, useAvisos } from '../ui/componentes.jsx';
+import { CampoFotos, Cargando, Espera, Galeria, Modal, PillEstado, PillPrioridad, Semaforo, Vacio, fechaHora, idsFotos, fotosListas, pesos, numero, useAvisos } from '../ui/componentes.jsx';
+import { PillMotel } from '../ui/motel.jsx';
+import { Enlace } from '../ui/ventana.jsx';
+import { lugarCorto } from '@logica/unidades.js';
 import { BotonesAccion, CamposCostos, cuerpoCostos, useAcciones, ICONO_ACCION } from '../ui/acciones.jsx';
 import { NOMBRE_ESTADO } from '@logica/constantes.js';
 import { plural } from '@logica/texto.js';
@@ -14,7 +17,7 @@ import { tiempoPropio, tiempoEspera } from '@logica/tiempos.js';
 
 const TEXTO_ACCION = {
   reportar: 'Reportó el daño', asignar: 'Asignó', tomar: 'Tomó el trabajo', iniciar: 'Inició el trabajo', esperar: 'Puso en espera', reanudar: 'Reanudó el trabajo',
-  terminar: 'Terminó el trabajo', verificar: 'Verificó el arreglo', reabrir: 'Reabrió', anular: 'Anuló', prioridad: 'Cambió la prioridad', costos: 'Actualizó materiales y costos',
+  terminar: 'Terminó el trabajo', verificar: 'Revisó y quedó bien', reabrir: 'Reabrió', anular: 'Anuló', prioridad: 'Cambió la prioridad', costos: 'Actualizó materiales y costos',
 };
 
 export default function Detalle() {
@@ -46,7 +49,6 @@ export default function Detalle() {
 
   const antes = r.fotos.filter((f) => f.tipo === 'antes').map((f) => f.id);
   const despues = r.fotos.filter((f) => f.tipo === 'despues').map((f) => f.id);
-  const p = prioridad(r.prioridad);
   const comentar = async () => {
     if (usuario.compartido && !nombre.trim()) return avisar('Escriba su nombre.', 'error');
     setEnviando(true);
@@ -58,7 +60,7 @@ export default function Detalle() {
     } catch (e) { avisar(e.message, 'error'); } finally { setEnviando(false); }
   };
   const compartir = async () => {
-    const texto = `${r.codigo} · ${r.titulo}\n${lugarDe(r)}, ${r.unidad}\n${NOMBRE_ESTADO[r.estado]}${r.responsable ? ` · ${r.responsable}` : ''}\n${window.location.href}`;
+    const texto = `${r.unidad.toUpperCase()} · ${lugarCorto(r)}\n${r.titulo}\n${NOMBRE_ESTADO[r.estado]}${r.responsable ? ` · ${r.responsable}` : ''} · ${r.codigo}\n${window.location.href}`;
     try {
       if (navigator.share) await navigator.share({ title: r.codigo, text: texto });
       else { await navigator.clipboard.writeText(texto); avisar('Copiado. Péguelo en WhatsApp o donde necesite.'); }
@@ -67,15 +69,13 @@ export default function Detalle() {
 
   return (
     <>
-      <Cabecera titulo={r.codigo} sub={r.unidad} volver="/">
+      <Cabecera titulo={r.codigo} marca={<PillMotel id={r.unidadId} nombre={r.unidad} />} volver="/">
         <button className="btn btn-icono btn-fantasma" onClick={compartir} aria-label="Compartir"><Icon n="copiar" /></button>
       </Cabecera>
       <div className="contenido estrecho">
-        <section className="panel panel-cuerpo detalle-cab" style={{ borderTop: `5px solid ${p?.color || 'var(--linea)'}` }}>
+        <section className="panel panel-cuerpo detalle-cab">
+          <Enlace to={`/ubicacion/${r.ubicacionId}`} className="lugar-grande">{lugarCorto(r)}{r.ubicacionTipo && <small className="tenue">{r.ubicacionTipo}</small>}<Icon n="der" t={18} /></Enlace>
           <h2>{r.titulo}</h2>
-          <Link to={`/ubicacion/${r.ubicacionId}`} className="fila" style={{ fontWeight: 700, textDecoration: 'none' }}>
-            <Icon n={r.ubicacionClase === 'habitacion' ? 'cama' : 'puerta'} t={18} />{lugarDe(r)}{r.ubicacionTipo ? ` · ${r.ubicacionTipo}` : ''}<Icon n="der" t={16} />
-          </Link>
           <div className="fila envolver">
             <PillPrioridad codigo={r.prioridad} />
             <PillEstado estado={r.estado} />
@@ -87,6 +87,7 @@ export default function Detalle() {
             <Semaforo r={r} />
             <Espera r={r} />
             {r.origen === 'preventivo' && <span className="pill"><Icon n="repetir" t={12} />Preventivo</span>}
+            {r.rutinaId && <Enlace className="pill" to={`/rutina/${r.rutinaId}`}><Icon n="repetir" t={12} />Encontrado en la rutina {r.rutina}</Enlace>}
             {r.origen === 'chequeo' && <span className="pill"><Icon n="lista" t={12} />Lista de chequeo</span>}
           </div>
           {r.descripcion && <p className="suave" style={{ whiteSpace: 'pre-wrap' }}>{r.descripcion}</p>}
@@ -99,11 +100,13 @@ export default function Detalle() {
           )}
           {r.motivoPrioridad && <div className="banda info"><Icon n="bandera" />Fuera de servicio con prioridad {prioridad(r.prioridad)?.nombre?.toLowerCase()}: {r.motivoPrioridad}</div>}
           {r.bloqueadaPor?.length > 0 && (
-            <div className="banda info"><Icon n="bloqueo" /><span>Habitación bloqueada por {r.bloqueadaPor.map((b, i) => <span key={b.id}>{i ? ', ' : ''}<Link to={`/pendiente/${b.id}`}>{b.codigo}</Link></span>)}</span></div>
+            <div className="banda info"><Icon n="bloqueo" /><span>Habitación bloqueada por {r.bloqueadaPor.map((b, i) => <span key={b.id}>{i ? ', ' : ''}<Enlace to={`/pendiente/${b.id}`}>{b.codigo}</Enlace></span>)}</span></div>
           )}
           {r.estado === 'anulado' && <div className="banda"><Icon n="anular" />Anulado: {r.motivoAnulacion}</div>}
         </section>
 
+        {r.estado === 'terminado' && r.acciones.includes('verificar') && <p className="pregunta">¿Quedó bien arreglado?</p>}
+        {r.estado === 'terminado' && !r.acciones.includes('verificar') && <div className="banda info"><Icon n="reloj" /><span>Esperando que quien reportó, Recepción o el Administrador diga si quedó bien. Nadie revisa su propio trabajo.</span></div>}
         {r.acciones.length > 0 && <BotonesAccion reporte={r} acciones={r.acciones} onAccion={ejecutar} grande />}
 
         <section className="panel panel-cuerpo">
@@ -122,11 +125,12 @@ export default function Detalle() {
             <div><span>Tiempo objetivo</span><strong>{numero(r.horasObjetivo, 1)} h</strong></div>
             <div><span>{['terminado', 'verificado'].includes(r.estado) ? 'Tiempo de solución (propio)' : 'Tiempo propio'}</span><strong>{duracion(tiempoPropio(r, r.terminadoEn ?? r.anuladoEn ?? ahora))}</strong></div>
             {tiempoEspera(r, ahora) > 0 && <div><span>Tiempo en espera</span><strong>{duracion(tiempoEspera(r, r.terminadoEn ? ms(r.terminadoEn) : ahora))}</strong></div>}
-            {r.iniciadoEn && <div><span>Inició</span><strong>{fechaHora(r.iniciadoEn)}</strong></div>}
-            {r.terminadoEn && <div><span>Terminó</span><strong>{fechaHora(r.terminadoEn)}</strong></div>}
-            {r.verificadoEn && <div><span>Verificado</span><strong>{fechaHora(r.verificadoEn)}{r.verificacionAuto ? ' (automático)' : ''}</strong></div>}
+            {r.iniciadoEn && <div><span>Inició</span><strong>{fechaHora(r.iniciadoEn)}{r.inicioDeclarado ? ' (dicho al terminar)' : ''}</strong></div>}
+            {r.terminadoEn && <div><span>Terminó</span><strong>{fechaHora(r.terminadoEn)}{r.terminadoPor && r.terminadoPor !== r.responsable ? ` · ${r.terminadoPor}` : ''}</strong></div>}
+            {r.usoRepuestos != null && <div><span>Repuestos</span><strong>{r.usoRepuestos ? 'Se usaron' : 'No se usaron'}</strong></div>}
+            {r.verificadoEn && <div><span>{r.verificacionAuto ? 'Cierre automático' : 'Quedó bien'}</span><strong>{fechaHora(r.verificadoEn)}</strong></div>}
             {r.capturadoEn && <div><span>Capturado sin señal</span><strong>{fechaHora(r.capturadoEn)}</strong></div>}
-            {r.equipo && <div><span>Activo</span><strong><Link to={`/activos/${r.equipo.id}`}>{r.equipo.codigo ? `${r.equipo.codigo} · ` : ''}{r.equipo.nombre || r.equipo.tipo}</Link></strong></div>}
+            {r.equipo && <div><span>Activo</span><strong><Enlace to={`/activos/${r.equipo.id}`}>{r.equipo.nombre || r.equipo.tipo}{r.equipo.codigo ? ` · ${r.equipo.codigo}` : ''}</Enlace></strong></div>}
             {r.habitacionBloqueadaDesde && <div><span>Habitación bloqueada</span><strong className="texto-alta">{duracion(ahora - ms(r.habitacionBloqueadaDesde) + (r.segundosBloqueo || 0) * 1000)}</strong></div>}
             {!r.habitacionBloqueadaDesde && r.segundosBloqueo > 0 && <div><span>Estuvo bloqueada</span><strong>{duracion(r.segundosBloqueo * 1000)}</strong></div>}
           </div>
@@ -159,7 +163,7 @@ export default function Detalle() {
               {eventos.map((e) => (e.clase === 'h' ? (
                 <li key={`h${e.id}`} className={e.accion === 'reabrir' || e.accion === 'anular' ? 'malo' : e.accion === 'verificar' || e.accion === 'terminar' ? 'bueno' : ''}>
                   <span className="icono-evento"><Icon n={ICONO_ACCION[e.accion] || (e.accion === 'reportar' ? 'camara' : 'editar')} t={14} /></span>
-                  <div className="que">{TEXTO_ACCION[e.accion] || e.accion}{e.accion === 'asignar' && e.datos?.responsable ? ` a ${e.datos.responsable}` : ''}
+                  <div className="que">{e.accion === 'verificar' && e.datos?.automatico ? 'Cierre automático: nadie lo revisó a tiempo' : e.accion === 'reabrir' && e.de === 'terminado' ? 'Sigue dañado' : TEXTO_ACCION[e.accion] || e.accion}{e.accion === 'asignar' && e.datos?.responsable ? ` a ${e.datos.responsable}` : ''}
                     {e.accion === 'prioridad' && e.datos?.a ? `: ${prioridad(e.datos.de)?.nombre} → ${prioridad(e.datos.a)?.nombre}` : ''}
                     {e.de && e.a && e.de !== e.a && <span className="tenue peq"> · {NOMBRE_ESTADO[e.de]} → {NOMBRE_ESTADO[e.a]}</span>}</div>
                   <div className="cuando">{fechaHora(e.creado)} · {e.usuario || (e.datos?.automatico ? 'Sistema' : 'Sistema')}</div>

@@ -9,6 +9,7 @@ import { Cargando, Modal, normalizar, useAvisos } from '../../ui/componentes.jsx
 import { limpiarUsuario, usuarioValido, cedulaValida } from '@logica/constantes.js';
 import { formatoFechaHora, formatoHora, formatoFecha } from '@logica/fechas.js';
 import { useSearchParams } from 'react-router-dom';
+import { CodigoQR } from '../CodigosQR.jsx';
 
 const sugerirUsuario = (nombre, rol, sigla) => {
   const base = normalizar(nombre).replace(/[^a-z0-9 ]/g, '').trim().split(/\s+/).filter(Boolean);
@@ -28,6 +29,7 @@ export default function Usuarios() {
   const [rol, setRol] = useState('');
   const [editar, setEditar] = useState(null);
   const [clave, setClave] = useState(null);
+  const [enlace, setEnlace] = useState(null);
   const cargar = useCallback(() => api.get('/api/usuarios').then((l) => { setLista(l); return l; }).catch((e) => avisar(e.message, 'error')), [avisar]);
   useEffect(() => {
     cargar().then((l) => { const id = Number(params.get('id')); const u = id && l?.find((x) => x.id === id); if (u) setEditar(fichaDe(u)); });
@@ -50,13 +52,17 @@ export default function Usuarios() {
         avisar('Usuario guardado.');
       } else {
         const r = await api.post('/api/usuarios', cuerpo);
-        setClave({ nombre: d.nombre, usuario: r.usuario, clave: r.clave, nuevo: true });
+        setClave({ id: r.id, nombre: d.nombre, usuario: r.usuario, clave: r.clave, nuevo: true });
       }
       setEditar(null); cargar();
     } catch (e) { avisar(e.message, 'error'); }
   };
   const restablecer = async (u) => {
     try { const r = await api.post(`/api/usuarios/${u.id}/clave`); setClave({ nombre: u.nombre, usuario: r.usuario, clave: r.clave }); setEditar(null); cargar(); } catch (e) { avisar(e.message, 'error'); }
+  };
+  // §12 Enlace o QR de un solo uso: la persona crea su propia contraseña en su celular
+  const pedirEnlace = async (u) => {
+    try { const r = await api.post(`/api/usuarios/${u.id}/enlace`); setClave(null); setEditar(null); setEnlace({ ...r, id: u.id }); cargar(); } catch (e) { avisar(e.message, 'error'); }
   };
   const desbloquear = async (u) => {
     try { await api.post(`/api/usuarios/${u.id}/desbloquear`); avisar(`${u.nombre} puede volver a intentar.`); cargar(); } catch (e) { avisar(e.message, 'error'); }
@@ -99,9 +105,11 @@ export default function Usuarios() {
         )}
       </div>
       <IngresosNuevos onAbrir={(id) => { const u = lista?.find((x) => x.id === id); if (u) setEditar(fichaDe(u)); }} />
-      {editar && <FormUsuario d0={editar} roles={roles} permisos={permisos} proveedores={proveedores} onCerrar={() => setEditar(null)} onGuardar={guardar} onClave={restablecer} onCambio={cargar} />}
+      {editar && <FormUsuario d0={editar} roles={roles} permisos={permisos} proveedores={proveedores} onCerrar={() => setEditar(null)} onGuardar={guardar} onClave={restablecer} onEnlace={pedirEnlace} onCambio={cargar} />}
+      {enlace && <DialogoEnlace e={enlace} onCerrar={() => setEnlace(null)} />}
       {clave && (
         <Modal titulo={clave.nuevo ? 'Usuario creado' : 'Contraseña restablecida'} onCerrar={() => setClave(null)} pie={<button className="btn btn-primario" onClick={() => setClave(null)}>Listo</button>}>
+          {clave.nuevo && clave.id && <div className="banda info" style={{ flexWrap: 'wrap' }}><Icon n="qr" /><span className="crece">Más fácil: envíele un enlace por WhatsApp y que cree su propia contraseña.</span><button className="btn btn-chico btn-primario" onClick={() => pedirEnlace(clave)}>Crear enlace</button></div>}
           <p>Entréguele estos datos a <strong>{clave.nombre}</strong>. La clave se muestra <strong>solo esta vez</strong> y deberá cambiarla al entrar.</p>
           <div className="campo"><span>Usuario</span><div className="clave-mostrada">{clave.usuario}</div></div>
           <div className="campo"><span>Clave inicial</span><div className="clave-mostrada">{clave.clave}</div></div>
@@ -109,6 +117,25 @@ export default function Usuarios() {
         </Modal>
       )}
     </section>
+  );
+}
+
+/** Enlace de primer ingreso: QR para escanear al lado o mensaje de WhatsApp para enviar. */
+function DialogoEnlace({ e, onCerrar }) {
+  const avisar = useAvisos();
+  const mensaje = `Hola, ${e.nombre}. Este es su enlace para entrar a Logbook y crear su contraseña:\n${e.url}\nSu usuario es ${e.usuario}. Sirve una sola vez, hasta el ${formatoFechaHora(e.vence)}.`;
+  return (
+    <Modal titulo={`Enlace para ${e.nombre}`} descripcion={`Sirve una sola vez, hasta el ${formatoFechaHora(e.vence)}. La persona crea su contraseña en su celular; nadie más la conoce.`} onCerrar={onCerrar}
+      pie={<button className="btn" onClick={onCerrar}>Listo</button>}>
+      <div className="pila" style={{ alignItems: 'center' }}>
+        <div className="qr-2p"><CodigoQR texto={e.url} tam={210} /></div>
+        <p className="tenue peq" style={{ textAlign: 'center' }}>Si está al lado, que lo escanee con la cámara. Si no, envíeselo:</p>
+        <div className="fila envolver" style={{ justifyContent: 'center' }}>
+          <a className="btn btn-primario" href={`https://wa.me/?text=${encodeURIComponent(mensaje)}`} target="_blank" rel="noreferrer"><Icon n="enviar" />Enviar por WhatsApp</a>
+          <button className="btn" onClick={() => navigator.clipboard?.writeText(mensaje).then(() => avisar('Mensaje copiado.')).catch(() => {})}><Icon n="copiar" />Copiar mensaje</button>
+        </div>
+      </div>
+    </Modal>
   );
 }
 
@@ -137,7 +164,7 @@ function IngresosNuevos({ onAbrir }) {
 /** Ficha editable a partir del usuario que da el servidor. */
 const fichaDe = (u) => ({ ...u, cedula: u.cedula || '', cargo: u.cargo || '', todas: u.todasPropia, proveedorId: u.proveedorId || '', permisosMas: u.permisosMas || [], permisosMenos: u.permisosMenos || [] });
 
-function FormUsuario({ d0, roles, permisos, proveedores, onCerrar, onGuardar, onClave, onCambio }) {
+function FormUsuario({ d0, roles, permisos, proveedores, onCerrar, onGuardar, onClave, onEnlace, onCambio }) {
   const { catalogo } = useApp();
   const [d, setD] = useState(d0);
   const [pestana, setPestana] = useState('datos');
@@ -177,6 +204,7 @@ function FormUsuario({ d0, roles, permisos, proveedores, onCerrar, onGuardar, on
   return (
     <Modal titulo={d0.id ? 'Editar usuario' : 'Nuevo usuario'} onCerrar={onCerrar}
       pie={<>
+        {d0.id && d0.activo && d0.rol !== 'superadmin' && <button className="btn" onClick={() => onEnlace(d0)}><Icon n="qr" />Enlace para entrar</button>}
         {d0.id && <button className="btn" onClick={() => onClave(d0)} style={{ marginRight: 'auto' }}><Icon n="llave" />Restablecer clave</button>}
         <button className="btn" onClick={onCerrar}>Cancelar</button>
         <button className="btn btn-primario" disabled={!valido} onClick={() => onGuardar({ ...d, usuario: login, todas: puedeTodas ? d.todas : false, unidades: rol.todas || (puedeTodas && d.todas) ? [] : d.unidades })}>Guardar</button>

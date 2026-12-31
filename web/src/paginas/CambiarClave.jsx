@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { api } from '../api.js';
 import { useApp } from '../estado.jsx';
 import { useAvisos } from '../ui/componentes.jsx';
+import { CampoClave } from '../ui/ingresoRapido.jsx';
 import { Logo } from '../Marco.jsx';
 
 /** Formulario de cambio de contraseña. `obligatorio`: primer ingreso o clave restablecida (pantalla completa). */
@@ -25,16 +26,9 @@ export function FormClave({ alTerminar }) {
   };
   return (
     <form onSubmit={enviar} className="pila" noValidate>
-      <label className="campo"><span>Contraseña actual</span>
-        <input className="entrada" type="password" autoComplete="current-password" value={d.actual} onChange={(e) => setD({ ...d, actual: e.target.value })} />
-      </label>
-      <label className="campo"><span>Nueva contraseña</span>
-        <input className="entrada" type="password" autoComplete="new-password" value={d.nueva} onChange={(e) => setD({ ...d, nueva: e.target.value })} />
-        <small>Mínimo 8 caracteres. No use su cédula ni su usuario.</small>
-      </label>
-      <label className="campo"><span>Repita la nueva contraseña</span>
-        <input className="entrada" type="password" autoComplete="new-password" value={d.repetir} onChange={(e) => setD({ ...d, repetir: e.target.value })} />
-      </label>
+      <CampoClave etiqueta="Contraseña actual" valor={d.actual} onCambio={(actual) => setD({ ...d, actual })} autoComplete="current-password" />
+      <CampoClave etiqueta="Nueva contraseña" valor={d.nueva} onCambio={(nueva) => setD({ ...d, nueva })} autoComplete="new-password" nota="Mínimo 8 caracteres. No use su cédula ni su usuario." />
+      <CampoClave etiqueta="Repita la nueva contraseña" valor={d.repetir} onCambio={(repetir) => setD({ ...d, repetir })} autoComplete="new-password" />
       {error && <p role="alert" style={{ color: 'var(--alta)', fontWeight: 700 }}>{error}</p>}
       <button className="btn btn-primario btn-grande btn-bloque" disabled={enviando || !d.actual || !d.nueva}>{enviando ? 'Guardando…' : 'Cambiar contraseña'}</button>
     </form>

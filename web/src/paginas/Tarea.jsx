@@ -5,6 +5,8 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api, esSinConexion } from '../api.js';
 import { useApp, useEvento, leerLocal, guardarLocal } from '../estado.jsx';
 import { Cabecera } from '../Marco.jsx';
+import { PillMotel } from '../ui/motel.jsx';
+import { Enlace } from '../ui/ventana.jsx';
 import Icon from '../ui/Icon.jsx';
 import { BotonDocumento } from '../ui/documentos.jsx';
 import { Materiales, materialesValidos } from '../ui/acciones.jsx';
@@ -63,7 +65,7 @@ export default function Tarea() {
 
   return (
     <>
-      <Cabecera titulo={t.codigo} sub={t.unidad} volver="/cronograma" />
+      <Cabecera titulo={t.codigo} marca={<PillMotel id={t.unidadId} nombre={t.unidad} />} volver="/cronograma" />
       <div className="contenido estrecho">
         <section className="panel panel-cuerpo pila">
           <h2 style={{ fontSize: '1.2rem' }}>{t.nombre}</h2>
@@ -195,9 +197,9 @@ function RegistroActivo({ t, a, onCerrar, onListo, usuario }) {
         <button className="btn" onClick={onCerrar}>Cancelar</button>
         <button className="btn btn-primario" disabled={!!error || enviando || procesando} onClick={guardar} title={error || ''}>{enviando ? 'Guardando…' : 'Guardar'}</button>
       </> : <button className="btn" onClick={onCerrar}>Cerrar</button>}>
-      <div className="fila envolver"><Link className="btn btn-chico btn-fantasma" to={`/activos/${a.id}`}><Icon n="activo" t={15} />Hoja de vida</Link>
+      <div className="fila envolver"><Enlace className="btn btn-chico btn-fantasma" to={`/activos/${a.id}`}><Icon n="activo" t={15} />Hoja de vida</Enlace>
         {r0 && <span className="tenue peq">Registrado {fechaHora(r0.registradoEn)}{r0.usuario ? ` por ${r0.usuario}` : ''}</span>}
-        {r0?.reporteId && <Link className="pill estado-reabierto" to={`/pendiente/${r0.reporteId}`}>Ver pendiente</Link>}</div>
+        {r0?.reporteId && <Enlace className="pill estado-reabierto" to={`/pendiente/${r0.reporteId}`}>Ver pendiente</Enlace>}</div>
       <div className="campo"><span>Resultado</span>
         <div className="chips envolver" style={{ flexWrap: 'wrap' }}>
           {['realizado', 'observacion', 'no_realizado'].map((x) => <button key={x} className="chip" aria-pressed={d.resultado === x} disabled={!editable} onClick={() => set('resultado', x)}><Icon n={ICONO_RESULTADO[x]} t={14} />{NOMBRE_RESULTADO[x]}</button>)}

@@ -5,12 +5,15 @@ export class ErrorApi extends Error {
 /** Sin conexión (el celular no tiene señal o el servidor no responde). */
 export const esSinConexion = (e) => e instanceof ErrorApi && e.status === 0;
 
-async function pedir(metodo, url, cuerpo, { formulario = null } = {}) {
-  const opciones = { method: metodo, credentials: 'same-origin', headers: { 'x-logbook': '1' } };
+async function pedir(metodo, url, cuerpo, { formulario = null, signal } = {}) {
+  const opciones = { method: metodo, credentials: 'same-origin', headers: { 'x-logbook': '1' }, signal };
   if (formulario) opciones.body = formulario;
   else if (cuerpo !== undefined) { opciones.headers['Content-Type'] = 'application/json'; opciones.body = JSON.stringify(cuerpo); }
   let r;
-  try { r = await fetch(url, opciones); } catch { throw new ErrorApi(0, 'Sin conexión con el servidor. Revise su señal e intente de nuevo.'); }
+  try { r = await fetch(url, opciones); } catch (e) {
+    if (e.name === 'AbortError') throw e;
+    throw new ErrorApi(0, 'Sin conexión con el servidor. Revise su señal e intente de nuevo.');
+  }
   const tipo = r.headers.get('content-type') || '';
   const datos = tipo.includes('application/json') ? await r.json() : await r.text();
   if (!r.ok) {
@@ -25,7 +28,7 @@ async function pedir(metodo, url, cuerpo, { formulario = null } = {}) {
 }
 
 export const api = {
-  get: (u) => pedir('GET', u),
+  get: (u, opciones) => pedir('GET', u, undefined, opciones),
   post: (u, c = {}) => pedir('POST', u, c),
   put: (u, c = {}) => pedir('PUT', u, c),
   del: (u) => pedir('DELETE', u),
@@ -52,5 +55,7 @@ export const api = {
   },
 };
 
+/** ¿La consulta se canceló porque ya se pidió otra? */
+export const esCancelada = (e) => e?.name === 'AbortError';
 export const qs = (o) => new URLSearchParams(Object.entries(o).filter(([, v]) => v != null && v !== '' && v !== false)).toString();
 export const urlFoto = (id, mini = false) => `/api/fotos/${id}${mini ? '?m=1' : ''}`;

@@ -2,12 +2,17 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import Icon from './Icon.jsx';
+import { abrirCapa } from './historia.js';
+import { Enlace } from './ventana.jsx';
+import { PillMotel, estiloMotel } from './motel.jsx';
 import { useApp } from '../estado.jsx';
 import { api, urlFoto, esSinConexion } from '../api.js';
 import { comprimirFoto } from './fotos.js';
 import { NOMBRE_ESTADO } from '@logica/constantes.js';
 import { semaforo, NOMBRE_SEMAFORO, tiempoEspera } from '@logica/tiempos.js';
 import { duracion, formatoFechaHora, ms } from '@logica/fechas.js';
+import { lugarCorto } from '@logica/unidades.js';
+import { quitarTildes } from '@logica/busqueda.js';
 
 // ---------- Avisos (toast)
 const CtxAvisos = createContext(() => {});
@@ -39,27 +44,45 @@ export function ProveedorAvisos({ children }) {
 export const useAvisos = () => useContext(CtxAvisos);
 
 // ---------- Modal (hoja inferior en el celular, ventana en el computador)
-export function Modal({ titulo, onCerrar, children, pie, ancho = false, descripcion, sinCerrar = false }) {
+/** §16.4 Si ya se escribió algo, tocar afuera, la X, Escape o «Atrás» preguntan antes de cerrar (`sinPreguntar` lo evita). */
+export function Modal({ titulo, onCerrar, children, pie, ancho = false, descripcion, sinCerrar = false, sinPreguntar = false, sucio = false, nota = null }) {
   const ref = useRef(null);
+  const tocado = useRef(false);
+  const [preguntar, setPreguntar] = useState(false);
+  const pedir = useRef(null);
+  pedir.current = (forzar) => {
+    if (sinCerrar) return;
+    if (!forzar && !sinPreguntar && (sucio || tocado.current)) setPreguntar(true); else onCerrar();
+  };
+  useEffect(() => abrirCapa((forzar) => pedir.current(forzar)), []);
   useEffect(() => {
     const previo = document.activeElement;
-    const tecla = (e) => { if (e.key === 'Escape' && !sinCerrar) onCerrar(); };
+    const previoScroll = document.body.style.overflow;
+    // Con varias ventanas abiertas, Escape cierra solo la de encima
+    const tecla = (e) => { if (e.key === 'Escape' && [...document.querySelectorAll('.velo')].at(-1) === ref.current?.parentElement) { e.stopImmediatePropagation(); pedir.current(); } };
     document.addEventListener('keydown', tecla);
     const foco = ref.current?.querySelector('[data-foco], input:not([type=file]), select, textarea');
     (foco || ref.current)?.focus({ preventScroll: true });
     document.body.style.overflow = 'hidden';
-    return () => { document.removeEventListener('keydown', tecla); document.body.style.overflow = ''; previo?.focus?.({ preventScroll: true }); };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    return () => { document.removeEventListener('keydown', tecla); document.body.style.overflow = previoScroll; previo?.focus?.({ preventScroll: true }); };
+  }, []);
   return createPortal(
-    <div className="velo" onMouseDown={(e) => { if (e.target === e.currentTarget && !sinCerrar) onCerrar(); }}>
+    <div className="velo" onMouseDown={(e) => { if (e.target === e.currentTarget) pedir.current(); }}
+      onInput={(e) => { if (e.target.type !== 'search' && ref.current?.contains(e.target)) tocado.current = true; }}>
       <div className={`modal ${ancho ? 'ancho' : ''}`} role="dialog" aria-modal="true" aria-label={titulo} ref={ref} tabIndex={-1}>
         <div className="modal-cab">
           <div><h2>{titulo}</h2>{descripcion && <p className="tenue peq" style={{ marginTop: 4 }}>{descripcion}</p>}</div>
-          {!sinCerrar && <button className="btn btn-fantasma btn-icono" onClick={onCerrar} aria-label="Cerrar"><Icon n="cerrar" /></button>}
+          {!sinCerrar && <button className="btn btn-fantasma btn-icono" onClick={() => pedir.current()} aria-label="Cerrar"><Icon n="cerrar" /></button>}
         </div>
         <div className="modal-cuerpo">{children}</div>
         {pie && <div className="modal-pie">{pie}</div>}
       </div>
+      {preguntar && (
+        <Modal titulo="¿Salir sin guardar?" onCerrar={() => setPreguntar(false)} sinPreguntar
+          pie={<><button className="btn" onClick={() => { setPreguntar(false); onCerrar(); }}>Salir</button><button className="btn btn-primario" data-foco onClick={() => setPreguntar(false)}>Seguir aquí</button></>}>
+          <p className="suave">{nota || 'Lo que escribió aquí todavía no se ha guardado.'}</p>
+        </Modal>
+      )}
     </div>,
     document.body,
   );
@@ -70,7 +93,7 @@ export function useConfirmar() {
   const confirmar = (titulo, texto, boton = 'Confirmar') => new Promise((res) => setEstado({ titulo, texto, boton, res }));
   const cerrar = (v) => { estado.res(v); setEstado(null); };
   const nodo = estado && (
-    <Modal titulo={estado.titulo} onCerrar={() => cerrar(false)}
+    <Modal titulo={estado.titulo} sinPreguntar onCerrar={() => cerrar(false)}
       pie={<><button className="btn" onClick={() => cerrar(false)}>Cancelar</button><button className="btn btn-primario" data-foco onClick={() => cerrar(true)}>{estado.boton}</button></>}>
       <p className="suave">{estado.texto}</p>
     </Modal>
@@ -228,34 +251,36 @@ export const fotosListas = (fotos) => fotos.length > 0 && fotos.every((f) => f.e
 export const idsFotos = (fotos) => fotos.filter((f) => f.estado === 'listo').map((f) => f.id);
 
 // ---------- Tarjeta de un pendiente (tablero, mis tareas, historial)
-export function TarjetaReporte({ r, nueva = false, children }) {
-  const { prioridad } = useApp();
+/** §2 Primero el lugar, luego el daño; el código va al final. La franja y la etiqueta son del motel; la prioridad va escrita. */
+export function TarjetaReporte({ r, nueva = false, serie = null, conMotel = true, children }) {
+  const { unidad, prioridad, unidadesActivas } = useApp();
+  const u = unidad(r.unidadId) || {};
+  const abierto = !['verificado', 'anulado'].includes(r.estado);
   const p = prioridad(r.prioridad);
-  const lugar = r.ubicacionClase === 'habitacion' ? `Hab. ${r.ubicacion}` : r.ubicacion;
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
-      <Link to={`/pendiente/${r.id}`} className={`tarjeta ${nueva ? 'nueva' : ''}`} style={{ '--pc': p?.color }}>
+    <div className="tarjeta-caja">
+      <Enlace to={`/pendiente/${r.id}`} serie={serie} className={`tarjeta con-motel ${nueva ? 'nueva' : ''}`} style={estiloMotel(u.color)}>
         {r.fotoId ? <Foto id={r.fotoId} mini className="mini-foto" alt="" /> : <div className="mini-foto"><Icon n={r.categoriaIcono || 'herramienta'} t={28} /></div>}
-        <div style={{ minWidth: 0 }}>
+        <div className="tarjeta-cuerpo">
           <div className="linea1">
-            <span className="codigo">{r.codigo}</span><span>·</span>
-            <span className="cortar" style={{ color: 'var(--tinta)' }}>{lugar}</span>
-            {r.fueraDeServicio && !['verificado', 'anulado'].includes(r.estado) && <span className="pill fuera" title="Habitación fuera de servicio" style={{ marginLeft: 'auto' }}><Icon n="bloqueo" t={12} />F. S.</span>}
+            <strong className="lugar cortar">{lugarCorto(r)}</strong>
+            {r.fueraDeServicio && abierto && <span className="pill fuera" title="Habitación fuera de servicio"><Icon n="bloqueo" t={12} />F. S.</span>}
+            {conMotel && unidadesActivas.length > 1 && <PillMotel id={r.unidadId} nombre={u.nombre || r.unidad} />}
           </div>
           <div className="titulo">{r.titulo}</div>
-          {/* 13.5 Tarjeta compacta: prioridad, estado y tiempo en una sola línea; quién lo tiene, en la siguiente */}
-          <div className="linea3 una-linea">
-            <PillEstado estado={r.estado} />
-            <Semaforo r={r} />
-            {r.vecesReabierto > 0 && r.estado !== 'reabierto' && <span className="pill" title="Veces que se reabrió"><Icon n="deshacer" t={12} />{r.vecesReabierto}</span>}
+          <div className="linea-datos">
+            <span className="prio" style={{ '--pc': p?.color || `var(--p-${r.prioridad})` }}>{p?.nombre || r.prioridad}</span>
+            <span>{NOMBRE_ESTADO[r.estado] || r.estado}</span>
+            <span className="codigo">{r.codigo}</span>
           </div>
           <div className="linea4 tenue">
-            <PillPrioridad codigo={r.prioridad} />
+            <Semaforo r={r} />
             <span className="cortar">{r.responsable ? <><Icon n="persona" t={13} style={{ verticalAlign: '-2px' }} /> {r.responsable}</> : 'Sin asignar'}</span>
+            {r.vecesReabierto > 0 && <span title="Veces que se reabrió"><Icon n="deshacer" t={12} style={{ verticalAlign: '-2px' }} /> {r.vecesReabierto}</span>}
             {r.nComentarios > 0 && <span><Icon n="chat" t={13} style={{ verticalAlign: '-2px' }} /> {r.nComentarios}</span>}
           </div>
         </div>
-      </Link>
+      </Enlace>
       {children}
     </div>
   );
@@ -264,7 +289,19 @@ export function TarjetaReporte({ r, nueva = false, children }) {
 export const lugarDe = (r) => (r.ubicacionClase === 'habitacion' ? `Habitación ${r.ubicacion}` : r.ubicacion);
 export const numero = (n, d = 0) => new Intl.NumberFormat('es-CO', { maximumFractionDigits: d }).format(n || 0);
 export const pesos = (n) => new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(n || 0);
-export const normalizar = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+export const normalizar = quitarTildes;
 export const fechaHora = (v) => formatoFechaHora(v);
 export const horas = (h) => (h == null ? '—' : h < 48 ? `${numero(h, 1)} h` : `${numero(h / 24, 1)} d`);
 export const msDe = ms;
+
+/** ¿Pantalla de computador? Sirve para no cargar las tarjetas del celular en el computador (ni al revés). */
+export function useEscritorio() {
+  const [si, setSi] = useState(() => window.matchMedia('(min-width: 960px)').matches);
+  useEffect(() => {
+    const m = window.matchMedia('(min-width: 960px)');
+    const f = () => setSi(m.matches);
+    m.addEventListener('change', f);
+    return () => m.removeEventListener('change', f);
+  }, []);
+  return si;
+}
