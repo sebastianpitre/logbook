@@ -84,7 +84,7 @@ export async function borrarDatos(db, dirFotos) {
     const T = '(select id from tareas_programadas where unidad_id = any($1))';
     const UB = '(select id from ubicaciones where unidad_id = any($1))';
     const REP = '(select id from repuestos where demostracion)';
-    const { rows: fotos } = await q(`select archivo, miniatura from reporte_fotos where reporte_id in ${R}`);
+    const { rows: fotos } = await q(`select archivo, miniatura from reporte_fotos where reporte_id in ${R} or rutina_id in (select id from rutinas where unidad_id = any($1))`);
     const { rows: docs } = await q(`select archivo from activo_documentos where equipo_id in ${E}`).catch(() => ({ rows: [] }));
     archivos.push(...fotos.flatMap((f) => [f.archivo, f.miniatura]), ...docs.map((d) => d.archivo));
     const { rows: [cuenta] } = await q(`select count(*)::int as n from ${R} x`);
@@ -106,6 +106,8 @@ export async function borrarDatos(db, dirFotos) {
     await q(`delete from activo_documentos where equipo_id in ${E}`);
     await q('update reportes set tarea_programada_id = null, preventivo_id = null, equipo_id = null where unidad_id = any($1)');
     await q('delete from reportes where unidad_id = any($1)');
+    await q('delete from reporte_fotos where rutina_id in (select id from rutinas where unidad_id = any($1))');
+    await q('delete from rutinas where unidad_id = any($1)');
     await q('update tareas_programadas set reprogramacion_de = null where unidad_id = any($1)');
     await q('delete from tareas_programadas where unidad_id = any($1)');
     await q('delete from planes where unidad_id = any($1)');
@@ -115,7 +117,7 @@ export async function borrarDatos(db, dirFotos) {
     await q('delete from consecutivos_activo where unidad_id = any($1)');
     await c.query('delete from repuestos where demostracion');
     await q('delete from ubicaciones where unidad_id = any($1)');
-    await q('update unidades set consecutivo = 0 where id = any($1)');
+    await q('update unidades set consecutivo = 0, consecutivo_rutina = 0 where id = any($1)');
     await c.query('delete from sesiones where usuario_id = any($1)', [D]);
     return cuenta.n;
   });

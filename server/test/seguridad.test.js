@@ -265,8 +265,8 @@ describe('escalamiento de pendientes sin responsable (10.2.2)', () => {
     const avisos = (await c.pedir(Ge, 'GET', '/api/notificaciones?grupo=pendientes')).json();
     const mios = avisos.filas.filter((x) => x.reporteId === rep.id && x.tipo === 'sin_asignar');
     expect(mios).toHaveLength(1);
-    expect(mios[0]).toMatchObject({ veces: 2, leida: false, resuelta: false, unidad: 'ALD' });
-    expect(mios[0].titulo).toMatch(/hace 2 días/);
+    expect(mios[0]).toMatchObject({ veces: 2, leida: false, resuelta: false, unidad: 'Motel Aladdin' });
+    expect(mios[0].texto).toMatch(/hace 2 días/);
     expect((await c.pedir(Ge, 'GET', '/api/notificaciones?grupo=cronograma')).json().filas).toHaveLength(0);
     // Marcar uno como leído
     await c.pedir(Ge, 'POST', '/api/notificaciones/leer', { ids: [mios[0].id] });

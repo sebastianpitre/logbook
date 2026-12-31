@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import { tx } from './db.js';
 import { invalido, noEncontrado, prohibido, exigirUnidad, nombreActor } from './auth.js';
 import { auditar } from './auditoria.js';
-import { usuariosDeUnidad, leerEmpresa, entero, PERMISO_SQL, UNIDAD_SQL } from './comun.js';
+import { usuariosDeUnidad, leerEmpresa, entero, PERMISO_SQL, UNIDAD_SQL, quien } from './comun.js';
 import { crearReporte, leerReporte, avisarNuevo } from './reportes.js';
 import { nuevoCodigo, actualizarEstadoPorReportes } from './activos.js';
 import { esJpeg } from './logic/jpeg.js';
@@ -449,7 +449,7 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
         return { id: e.id, codigo: e.codigo, nombre: e.nombre, marca: e.marca, modelo: e.modelo, serie: e.serie, capacidad: e.capacidad, refrigerante: e.refrigerante, estado: e.estado,
           ubicacionId: e.ubicacion_id, ubicacion: e.ubicacion, ubicacionClase: e.ubicacion_clase,
           registro: r ? { resultado: r.resultado, motivo: r.motivo, actividades: r.actividades, mediciones: r.mediciones, datos: r.datos, materiales: r.materiales, costo: Number(r.costo),
-            observaciones: r.observaciones, estadoFinal: r.estado_final, reporteId: r.reporte_id, usuario: r.nombre_actor ? `${r.nombre_actor} (${r.usuario})` : r.usuario,
+            observaciones: r.observaciones, estadoFinal: r.estado_final, reporteId: r.reporte_id, usuario: quien(r.nombre_actor, r.usuario),
             registradoEn: r.registrado_en, fotosAntes: fotosDe(r.id).filter((f) => f.tipo === 'antes').map((f) => f.id), fotosDespues: fotosDe(r.id).filter((f) => f.tipo === 'despues').map((f) => f.id) } : null };
       }),
       documentos: docs.rows, reprogramaciones: reprog.rows,
@@ -541,7 +541,7 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
       for (const [tipo, l] of [['antes', b.fotosAntes], ['despues', b.fotosDespues]]) {
         const lista = [...new Set((l || []).map(Number))];
         if (!lista.length) continue;
-        const { rowCount } = await c.query(`update reporte_fotos set tarea_activo_id = $1, tipo = $2 where id = any($3) and reporte_id is null and tarea_activo_id is null and subido_por = $4`,
+        const { rowCount } = await c.query(`update reporte_fotos set tarea_activo_id = $1, tipo = $2 where id = any($3) and reporte_id is null and tarea_activo_id is null and rutina_id is null and subido_por = $4`,
           [reg.id, tipo, lista, u.id]);
         if (rowCount !== lista.length) throw invalido('Alguna foto no es válida o ya se usó. Tómela de nuevo.');
       }

@@ -119,7 +119,10 @@ export function nombreActor(u, dado) {
 }
 
 /** Límite de intentos: por IP y usuario (en un motel, varias personas entran desde el mismo wifi). */
-const claveLimite = (req) => `${req.ip}|${String(req.body?.usuario || '').trim().toLowerCase().slice(0, 30)}`;
+export const claveLimite = (req) => `${req.ip}|${limpiarUsuario(req.body?.usuario).slice(0, 40)}`;
+
+export const mensajeBloqueado = (hasta) => `Bloqueado hasta las ${formatoHora(hasta)} Pida ayuda a su administrador.`;
+const mensajeFallo = (quedan) => `Usuario o contraseña incorrectos. ${quedan === 1 ? 'Le queda 1 intento' : `Le quedan ${quedan} intentos`}.`;
 
 export function rutasAuth(app, { db, seguro, intentosIngreso = 8, notificar = null, correo = null, correoSuper = null, dosPasosSuper = true }) {
   const opcionesCookie = { path: '/', httpOnly: true, sameSite: 'strict', secure: seguro };
@@ -199,7 +202,8 @@ export function rutasAuth(app, { db, seguro, intentosIngreso = 8, notificar = nu
     const ruta = req.url.split('?')[0];
     if (!ruta.startsWith('/api/')) return;
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && req.headers['x-logbook'] !== '1') throw prohibido('Petición rechazada.');
-    const publica = ['/api/auth/login', '/api/auth/dos-pasos', '/api/salud'].includes(ruta) || (req.method === 'GET' && ruta.startsWith('/api/publico/'));
+    const publica = ['/api/auth/login', '/api/auth/dos-pasos', '/api/salud', '/api/auth/enlace/ver', '/api/auth/enlace/usar', '/api/auth/pin/entrar', '/api/auth/huella/opciones',
+      '/api/auth/huella/entrar'].includes(ruta) || (req.method === 'GET' && ruta.startsWith('/api/publico/'));
     if (publica) return;
     if (!req.usuario) {
       const e = new ErrorHttp(401, req.sesionCerrada ? mensajeSesionCerrada(req.sesionCerrada.motivo, req.sesionCerrada.detalle || {}) : 'Inicie sesión para continuar.');
@@ -216,8 +220,9 @@ export function rutasAuth(app, { db, seguro, intentosIngreso = 8, notificar = nu
     let e = req.cookies?.[COOKIE_EQUIPO];
     if (!e || !/^[A-Za-z0-9_-]{20,60}$/.test(e)) {
       e = tokenAleatorio(24);
-      reply.setCookie(COOKIE_EQUIPO, e, { path: '/', httpOnly: true, sameSite: 'lax', secure: seguro, maxAge: 5 * 365 * 24 * 3600 });
     }
+    // Se renueva en cada ingreso: los navegadores borran las cookies que pasan de 400 días
+    reply.setCookie(COOKIE_EQUIPO, e, { path: '/', httpOnly: true, sameSite: 'lax', secure: seguro, maxAge: 5 * 365 * 24 * 3600 });
     return sha(`equipo:${e}`);
   }
 
@@ -243,6 +248,7 @@ export function rutasAuth(app, { db, seguro, intentosIngreso = 8, notificar = nu
       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
     [sha(token), u.id, new Date(Date.now() + (sup ? SUPER_MS : DIEZ_ANIOS_MS)), req.ip, disp, ref, tipo, equipo, ciudad, String(ua || '').slice(0, 300)]);
     await db.query('update usuarios set ultimo_ingreso = now(), intentos_fallidos = 0, bloqueado_hasta = null where id = $1', [u.id]);
+    await resolverBloqueo(db, u.id);
     await db.query(`delete from sesiones where expira < now()`);
     await db.query(`delete from sesiones_cerradas where cerrada < now() - interval '60 days'`);
     await db.query(`delete from retos_ingreso where expira < now()`);
@@ -275,34 +281,70 @@ export function rutasAuth(app, { db, seguro, intentosIngreso = 8, notificar = nu
     const fallo = async (motivo) => {
       await auditar(db, req, 'ingreso_fallido', { usuario: login.slice(0, 30), motivo, dispositivo: disp });
     };
-    // Bloqueo temporal: no se revisa la clave hasta que pase el tiempo (o la administración restablezca la clave)
-    if (u?.activo && u.bloqueado_hasta && new Date(u.bloqueado_hasta) > new Date()) {
-      await fallo('usuario bloqueado');
-      throw new ErrorHttp(423, `Usuario bloqueado por intentos fallidos hasta las ${formatoHora(u.bloqueado_hasta).replace(/\.$/, "")}. Espere o pida a la administración que restablezca la contraseña.`);
+    // §12.4 Un usuario que no existe (o está inactivo) cuenta sus intentos y se bloquea igual: la respuesta no dice si existe
+    const real = !!u?.activo;
+    const { rows: [fantasma] } = real ? { rows: [] } : await db.query('select bloqueado_hasta from intentos_ingreso where usuario = $1', [login]);
+    const bloqueadoHasta = real ? u.bloqueado_hasta : fantasma?.bloqueado_hasta;
+    // Bloqueo temporal: no se revisa la clave hasta que pase el tiempo (o la administración lo desbloquee)
+    if (bloqueadoHasta && new Date(bloqueadoHasta) > new Date()) {
+      await fallo(real ? 'usuario bloqueado' : 'usuario no existe');
+      throw new ErrorHttp(423, mensajeBloqueado(bloqueadoHasta));
     }
     // Se compara siempre para no revelar por el tiempo de respuesta si el usuario existe
     const ok = await bcrypt.compare(req.body.clave, u?.clave_hash || HASH_FALSO);
     if (!u || !u.activo || !ok) {
       await fallo(!u ? 'usuario no existe' : !u.activo ? 'usuario inactivo' : 'contraseña incorrecta');
-      if (u?.activo) {
-        const { rows: [b] } = await db.query(`update usuarios set intentos_fallidos = case when intentos_fallidos + 1 >= $2 then 0 else intentos_fallidos + 1 end,
+      let b;
+      if (real) {
+        ({ rows: [b] } = await db.query(`update usuarios set intentos_fallidos = case when intentos_fallidos + 1 >= $2 then 0 else intentos_fallidos + 1 end,
             bloqueado_hasta = case when intentos_fallidos + 1 >= $2 then now() + make_interval(mins => $3) else bloqueado_hasta end
-          where id = $1 returning bloqueado_hasta, bloqueado_hasta > now() as bloqueado`, [u.id, INTENTOS_BLOQUEO, MINUTOS_BLOQUEO]);
+          where id = $1 returning intentos_fallidos as intentos, bloqueado_hasta, bloqueado_hasta > now() as bloqueado`, [u.id, INTENTOS_BLOQUEO, MINUTOS_BLOQUEO]));
         if (b.bloqueado) {
           await auditar(db, reqDe(req, u.id), 'usuario_bloqueado', { usuario: login, intentos: INTENTOS_BLOQUEO, minutos: MINUTOS_BLOQUEO });
-          throw new ErrorHttp(423, `Demasiados intentos fallidos: el usuario quedó bloqueado ${MINUTOS_BLOQUEO} minutos.`);
+          await avisarBloqueo(u.id, b.bloqueado_hasta);
         }
+      } else {
+        await db.query(`delete from intentos_ingreso where actualizado < now() - interval '1 day'`);
+        ({ rows: [b] } = await db.query(`insert into intentos_ingreso (usuario, intentos) values ($1, 1) on conflict (usuario) do update set
+            intentos = case when intentos_ingreso.intentos + 1 >= $2 then 0 else intentos_ingreso.intentos + 1 end,
+            bloqueado_hasta = case when intentos_ingreso.intentos + 1 >= $2 then now() + make_interval(mins => $3) else intentos_ingreso.bloqueado_hasta end, actualizado = now()
+          returning intentos, bloqueado_hasta, bloqueado_hasta > now() as bloqueado`, [login, INTENTOS_BLOQUEO, MINUTOS_BLOQUEO]));
       }
-      throw new ErrorHttp(401, 'Usuario o contraseña incorrectos.');
+      if (b.bloqueado) throw new ErrorHttp(423, mensajeBloqueado(b.bloqueado_hasta));
+      throw new ErrorHttp(401, mensajeFallo(INTENTOS_BLOQUEO - b.intentos));
     }
+    await revisarAcceso(req, u);
+    const equipo = equipoDe(req, reply);
+    const paso2 = await dosPasos(u, equipo);
+    return paso2 || abrirSesion(req, reply, u, equipo);
+  });
+
+  /** Rol bloqueado o usuario suspendido: no entra por ningún camino (contraseña, enlace, PIN o huella). */
+  async function revisarAcceso(req, u) {
     const sup = u.rol === SUPERADMIN;
+    const fallo = (motivo) => auditar(db, req, 'ingreso_fallido', { usuario: u.usuario, motivo });
     if (!sup && u.rol_bloqueado) { await fallo('rol bloqueado'); throw new ErrorHttp(423, mensajeSesionCerrada('rol_bloqueado')); }
     if (!sup && u.suspendido && (!u.suspendido_hasta || new Date(u.suspendido_hasta) > new Date())) {
       await fallo('usuario suspendido');
       throw new ErrorHttp(423, mensajeSesionCerrada('suspendido', { hasta: u.suspendido_hasta }));
     }
     if (u.suspendido) await db.query('update usuarios set suspendido = false, suspendido_hasta = null, suspension_motivo = null where id = $1', [u.id]); // venció el bloqueo
-    const equipo = equipoDe(req, reply);
+  }
+
+  /** §12.6 Le avisa al Superadministrador que alguien quedó bloqueado (en Avisos sale con el botón «Desbloquear»). */
+  async function avisarBloqueo(usuarioId, hasta) {
+    if (!notificar) return;
+    const { rows: [b] } = await db.query('select nombre, usuario from usuarios where id = $1', [usuarioId]);
+    const { rows: sa } = await db.query('select id from usuarios where rol = $1 and activo and id <> $2', [SUPERADMIN, usuarioId]);
+    if (sa.length) {
+      await notificar({ usuarios: sa.map((x) => x.id), tipo: 'usuario_bloqueado', titulo: `Bloqueado: ${b.nombre}`,
+        texto: `${b.usuario} falló la contraseña ${INTENTOS_BLOQUEO} veces. Bloqueado hasta las ${formatoHora(hasta)}`, enlace: `/configuracion/usuarios?id=${usuarioId}` }).catch(() => {});
+    }
+  }
+
+  /** Devuelve el reto del segundo paso si hace falta, o null. */
+  async function dosPasos(u, equipo) {
+    const sup = u.rol === SUPERADMIN;
     // Verificación en dos pasos: obligatoria para el Superadministrador; opcional por usuario o por rol.
     // En equipos ya reconocidos no se vuelve a pedir (salvo al Superadministrador).
     const pide = (sup && dosPasosSuper) || u.dos_pasos || u.rol_dos_pasos;
@@ -316,8 +358,8 @@ export function rutasAuth(app, { db, seguro, intentosIngreso = 8, notificar = nu
         return { dosPasos: 'codigo', reto };
       }
     }
-    return abrirSesion(req, reply, u, equipo);
-  });
+    return null;
+  }
 
   // Segundo paso: el código de la app autenticadora (y, la primera vez, deja configurado el secreto)
   app.post('/api/auth/dos-pasos', {
@@ -325,9 +367,10 @@ export function rutasAuth(app, { db, seguro, intentosIngreso = 8, notificar = nu
     schema: { body: { type: 'object', required: ['reto', 'codigo'], additionalProperties: false,
       properties: { reto: { type: 'string', maxLength: 80 }, codigo: { type: 'string', maxLength: 12 } } } },
   }, async (req, reply) => {
-    const { rows: [r] } = await db.query(`select r.*, u.totp_secreto, u.rol, u.compartido, u.sesiones_celular, u.sesiones_computador, u.activo
-      from retos_ingreso r join usuarios u on u.id = r.usuario_id where r.id = $1 and r.expira > now()`, [sha(req.body.reto)]);
+    const { rows: [r] } = await db.query(`select r.*, u.totp_secreto, u.usuario, u.suspendido, u.suspendido_hasta, ro.bloqueado as rol_bloqueado, u.rol, u.compartido, u.sesiones_celular, u.sesiones_computador, u.activo
+      from retos_ingreso r join usuarios u on u.id = r.usuario_id left join roles ro on ro.codigo = u.rol where r.id = $1 and r.expira > now()`, [sha(req.body.reto)]);
     if (!r || !r.activo) throw new ErrorHttp(401, 'El ingreso venció. Escriba de nuevo su usuario y contraseña.');
+    await revisarAcceso(req, { ...r, id: r.usuario_id });
     const secreto = r.secreto_nuevo || r.totp_secreto;
     if (!verificarTotp(secreto, req.body.codigo)) {
       const { rows: [x] } = await db.query('update retos_ingreso set intentos = intentos + 1 where id = $1 returning intentos', [r.id]);
@@ -351,7 +394,7 @@ export function rutasAuth(app, { db, seguro, intentosIngreso = 8, notificar = nu
   });
 
   app.get('/api/auth/yo', async (req) => {
-    const { rows } = await db.query('select id, nombre, sigla from unidades where ($1::boolean or id = any($2)) order by nombre', [req.usuario.todas, req.usuario.unidades]);
+    const { rows } = await db.query('select id, nombre, sigla, color from unidades where ($1::boolean or id = any($2)) order by nombre', [req.usuario.todas, req.usuario.unidades]);
     return { usuario: { ...usuarioPublico(req.usuario), unidadesDetalle: rows } };
   });
 
@@ -379,6 +422,7 @@ export function rutasAuth(app, { db, seguro, intentosIngreso = 8, notificar = nu
     await db.query(`update usuarios set suspendido = true, suspendido_hasta = null, suspension_motivo = 'Reportó un ingreso que no reconoce («No fui yo»)' where id = $1`, [u.id]);
     const { rows: otras } = await db.query('select id from sesiones where usuario_id = $1', [u.id]);
     await cerrarSesiones(otras.map((x) => x.id), 'suspendido');
+    await olvidarEquipos(db, u.id);
     await auditar(db, req, 'no_fui_yo', { dispositivo: s?.dispositivo || null, ip: s?.ip || null });
     const { rows: sa } = await db.query(`select id from usuarios where rol = $1 and activo`, [SUPERADMIN]);
     if (notificar && sa.length) {
@@ -413,11 +457,21 @@ export function rutasAuth(app, { db, seguro, intentosIngreso = 8, notificar = nu
     await db.query('update usuarios set clave_hash = $1, debe_cambiar_clave = false where id = $2', [await hashClave(req.body.nueva), req.usuario.id]);
     const t = req.cookies?.[COOKIE];
     await db.query('delete from sesiones where usuario_id = $1 and id <> $2', [req.usuario.id, sha(t)]);
+    await olvidarEquipos(db, req.usuario.id); // el PIN y la huella de los celulares se vuelven a activar
     await auditar(db, req, 'cambio_clave', {});
     return { ok: true };
   });
 
-  return { cerrarSesiones };
+  return { cerrarSesiones, abrirSesion, equipoDe, revisarAcceso, dosPasos };
+}
+
+/** El aviso de bloqueo se resuelve cuando la persona entra o la desbloquean. */
+export const resolverBloqueo = (db, usuarioId) => db.query(`update notificaciones set resuelta = true, leida = true, actualizado = now() where tipo = 'usuario_bloqueado' and not resuelta and enlace = $1`,
+  [`/configuracion/usuarios?id=${usuarioId}`]);
+/** Quita el PIN y las huellas de una persona en todos sus equipos. */
+export async function olvidarEquipos(db, usuarioId) {
+  await db.query('delete from pines where usuario_id = $1', [usuarioId]);
+  await db.query('delete from llaves_huella where usuario_id = $1', [usuarioId]);
 }
 
 /** Clave fuerte (la del Superadministrador): 14+ caracteres con mayúscula, minúscula, número y símbolo. */

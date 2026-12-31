@@ -85,6 +85,13 @@ export const PRIORIDAD_FUERA_DE_SERVICIO = 'muy_urgente';
 /** Bloqueo temporal del usuario después de varios intentos fallidos. */
 export const INTENTOS_BLOQUEO = 5;
 export const MINUTOS_BLOQUEO = 15;
+/** §12 Enlace de primer ingreso (un solo uso) y PIN del celular. */
+export const HORAS_ENLACE = 48;
+export const INTENTOS_PIN = 5;
+/** PIN de 6 dígitos que no sea evidente (111111, 123456, 654321…). */
+export const pinValido = (p) => /^\d{6}$/.test(String(p || '')) && !/^(\d)\1{5}$/.test(p) && !'01234567890'.includes(p) && !'09876543210'.includes(p);
+/** §6.3 Si entre «Iniciar» y «Terminar» pasan menos de estos minutos, se pregunta a qué hora empezó de verdad. */
+export const MINUTOS_INICIO_DUDOSO = 5;
 
 /** Código visible del pendiente: ALD-0001. */
 export const codigoReporte = (sigla, numero) => `${sigla}-${String(numero).padStart(4, '0')}`;
@@ -98,9 +105,12 @@ export function limpiarCedula(c) {
 }
 export const cedulaValida = (c) => /^\d{5,12}$/.test(limpiarCedula(c));
 
-/** Nombre de usuario: texto libre en minúscula, sin espacios (recepcion.aladdin, mtto.hollywood, 1000000001). */
+/**
+ * Nombre de usuario en minúscula, sin tildes ni espacios (recepcion.aladdin, mtto.hollywood, 1000000001).
+ * §12.1 Se acepta como lo escriba la persona: «Recepción Avenida» es recepcion.avenida.
+ */
 export function limpiarUsuario(u) {
-  const t = String(u ?? '').trim().toLowerCase();
-  return /^[\d.\s,-]+$/.test(t) ? limpiarCedula(t) : t;
+  const t = String(u ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+  return /^[\d.\s,-]+$/.test(t) ? limpiarCedula(t) : t.replace(/\s*\.\s*/g, '.').replace(/\s+/g, '.');
 }
 export const usuarioValido = (u) => /^[a-z0-9][a-z0-9._-]{2,39}$/.test(limpiarUsuario(u));

@@ -8,12 +8,13 @@ import { AREAS_INICIALES, ICONOS_CATEGORIA, siglaValida, MOTIVOS_ESPERA, TIPOS_H
 import { leerTabla, validarImportacion, normalizar } from './logic/importar.js';
 import { formatoNit } from './logic/texto.js';
 import { P } from './logic/permisos.js';
+import { colorInicial, colorUnidadValido, COLORES_UNIDAD } from './logic/unidades.js';
 
-const ORDEN_NATURAL = `nullif(substring(nombre from '^[0-9]+'), '')::numeric nulls last, lower(nombre)`;
+const ORDEN_NATURAL = `nullif(substring(nombre from '^[0-9]+'), '')::numeric nulls last, lower(substring(nombre from '^[0-9]*(.*)$'))`;
 
 import { cruzarTurnos, ordenarPorTurno, textoTurno } from './logic/mejoras.js';
 
-const mapUnidad = (r) => ({ id: r.id, nombre: r.nombre, sigla: r.sigla, activa: r.activa });
+const mapUnidad = (r) => ({ id: r.id, nombre: r.nombre, sigla: r.sigla, activa: r.activa, color: r.color || colorInicial(r.nombre) });
 const mapUbicacion = (r) => ({ id: r.id, unidadId: r.unidad_id, clase: r.clase, nombre: r.nombre, tipo: r.tipo, activa: r.activa, orden: r.orden, fueraDeServicio: !!r.fuera, fueraDesde: r.fuera_desde ?? null });
 const mapCategoria = (r) => ({ id: r.id, nombre: r.nombre, icono: r.icono, activa: r.activa, orden: r.orden });
 const mapPrioridad = (r) => ({ codigo: r.codigo, nombre: r.nombre, color: r.color, horasObjetivo: Number(r.horas_objetivo), orden: r.orden, uso: r.uso });
@@ -24,7 +25,7 @@ export async function leerUbicaciones(db, u, { soloActivas = false, unidadId = n
        from ubicaciones ub
        left join lateral (select min(desde) as desde from bloqueos where ubicacion_id = ub.id and hasta is null having count(*) > 0) b on true
       where ($1::boolean or ub.unidad_id = any($2)) and ($3::boolean = false or ub.activa) and ($4::int is null or ub.unidad_id = $4)
-      order by ub.unidad_id, ub.clase desc, ub.orden, ${ORDEN_NATURAL.replace(/nombre/g, 'ub.nombre')}`,
+      order by (select un.nombre from unidades un where un.id = ub.unidad_id), ub.unidad_id, ub.clase desc, ub.orden, ${ORDEN_NATURAL.replace(/nombre/g, 'ub.nombre')}`,
     [u.todas, u.unidades, soloActivas, unidadId]);
   return rows.map(mapUbicacion);
 }
@@ -58,14 +59,21 @@ export function rutasCatalogo(app, { db, eventos, alfil = null }) {
 
   // ---------- Unidades (moteles)
   const esquemaUnidad = { type: 'object', additionalProperties: false, properties: {
-    nombre: { type: 'string', minLength: 2, maxLength: 80 }, sigla: { type: 'string', minLength: 2, maxLength: 5 }, activa: { type: 'boolean' } } };
+    nombre: { type: 'string', minLength: 2, maxLength: 80 }, sigla: { type: 'string', minLength: 2, maxLength: 5 }, activa: { type: 'boolean' }, color: { type: 'string', maxLength: 7 } } };
+  const validarColor = (c) => {
+    if (c == null) return null;
+    if (!colorUnidadValido(c)) throw invalido(`Elija uno de los colores de la lista (${COLORES_UNIDAD.map((x) => x.nombre.toLowerCase()).join(', ')}): el rojo, el naranja, el amarillo y el verde ya indican prioridad y estado.`);
+    return c.toUpperCase();
+  };
 
   app.post('/api/unidades', { schema: { body: { ...esquemaUnidad, required: ['nombre', 'sigla'] } } }, async (req) => {
     exigirSuper(req);
     const sigla = req.body.sigla.trim().toUpperCase();
     if (!siglaValida(sigla)) throw invalido('La sigla debe tener de 2 a 5 letras o números, sin espacios (ej. ALD).');
+    const elegido = validarColor(req.body.color);
     const unidad = await tx(db, async (c) => {
-      const { rows } = await c.query('insert into unidades (nombre, sigla) values ($1, $2) returning *', [req.body.nombre.trim(), sigla]).catch((e) => errorUnico(e, `Ya existe una unidad con la sigla ${sigla}.`));
+      const { rows: usados } = await c.query('select color from unidades where color is not null');
+      const { rows } = await c.query('insert into unidades (nombre, sigla, color) values ($1, $2, $3) returning *', [req.body.nombre.trim(), sigla, elegido || colorInicial(req.body.nombre, usados.map((x) => x.color))]).catch((e) => errorUnico(e, `Ya existe una unidad con la sigla ${sigla}.`));
       for (const [i, n] of AREAS_INICIALES.entries()) await c.query(`insert into ubicaciones (unidad_id, clase, nombre, orden) values ($1, 'area', $2, $3)`, [rows[0].id, n, i]);
       return rows[0];
     });
@@ -79,8 +87,8 @@ export function rutasCatalogo(app, { db, eventos, alfil = null }) {
     const b = req.body;
     const sigla = b.sigla != null ? b.sigla.trim().toUpperCase() : null;
     if (sigla && !siglaValida(sigla)) throw invalido('La sigla debe tener de 2 a 5 letras o números, sin espacios.');
-    const { rows } = await db.query('update unidades set nombre = coalesce($2, nombre), sigla = coalesce($3, sigla), activa = coalesce($4, activa) where id = $1 returning *',
-      [req.params.id, b.nombre?.trim() ?? null, sigla, b.activa ?? null]).catch((e) => errorUnico(e, `Ya existe una unidad con la sigla ${sigla}.`));
+    const { rows } = await db.query('update unidades set nombre = coalesce($2, nombre), sigla = coalesce($3, sigla), activa = coalesce($4, activa), color = coalesce($5, color) where id = $1 returning *',
+      [req.params.id, b.nombre?.trim() ?? null, sigla, b.activa ?? null, validarColor(b.color)]).catch((e) => errorUnico(e, `Ya existe una unidad con la sigla ${sigla}.`));
     if (!rows[0]) throw noEncontrado();
     await auditar(db, req, 'unidad_editada', { id: rows[0].id, ...b });
     avisarCambio();

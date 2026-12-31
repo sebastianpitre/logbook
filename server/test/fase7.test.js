@@ -125,7 +125,7 @@ describe('repuestos ligados al trabajo (12.8)', () => {
     const plan = (await c.pedir(J, 'POST', '/api/planes', { unidadId: ald.id, nombre: 'Aires F', claseId: clase('AA').id, frecuencia: 'trimestral', inicio: sumarDias(hoyBogota(), 1), duracionDias: 5,
       responsableTipo: 'interno', responsableId: O.id, plantillaId: pl.id, actividades: pl.actividades.slice(0, 1), mediciones: [], diasAviso: 7 })).json();
     expect(plan.id).toBeGreaterThan(0);
-    const cr = (await c.pedir(O, 'GET', `/api/cronograma?unidad=${ald.id}`)).json();
+    const cr = (await c.pedir(O, 'GET', `/api/cronograma?unidad=${ald.id}&anio=${sumarDias(hoyBogota(), 1).slice(0, 4)}`)).json();
     const tarea = cr.tareas.find((x) => x.planId === plan.id);
     await c.pedir(J, 'POST', `/api/repuestos/${filtro.id}/movimientos`, { tipo: 'entrada', unidadId: ald.id, cantidad: 2, costoUnitario: 12000 });
     const reg = (cant) => c.pedir(O, 'PUT', `/api/tareas/${tarea.id}/activos/${aire.id}`, { resultado: 'realizado', actividades: { [pl.actividades[0].clave]: 'si' },
@@ -164,7 +164,7 @@ describe('herramientas (12.7)', () => {
     expect(a).toMatchObject({ herramientas: 1, calibraciones: 1 });
     expect((await app.inventario.avisos()).herramientas).toBe(0); // una vez al día
     const n = (await c.pedir(O, 'GET', '/api/notificaciones?grupo=inventario')).json().filas;
-    expect(n.find((x) => x.tipo === 'herramienta_sin_devolver')).toMatchObject({ titulo: 'Herramienta sin devolver: HER-0001', unidad: 'ALD' });
+    expect(n.find((x) => x.tipo === 'herramienta_sin_devolver')).toMatchObject({ titulo: 'MOTEL ALADDIN · Herramienta sin devolver: HER-0001', unidad: 'Motel Aladdin' });
     expect((await c.pedir(O, 'POST', `/api/herramientas/${her.id}/recibir`, { estadoDevolucion: 'danada' })).statusCode).toBe(400); // sin descripción
     const r = await c.pedir(O, 'POST', `/api/herramientas/${her.id}/recibir`, { estadoDevolucion: 'danada', nota: 'Pantalla rota' });
     expect(r.json()).toEqual({ ok: true, estado: 'en_reparacion' });

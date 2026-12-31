@@ -36,11 +36,11 @@ export function rutasFotos(app, { db, dirFotos }) {
   app.get('/api/fotos/:id', async (req, reply) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) throw noEncontrado();
-    const { rows } = await db.query(`select f.*, coalesce(r.unidad_id, t.unidad_id) as unidad_id from reporte_fotos f left join reportes r on r.id = f.reporte_id
+    const { rows } = await db.query(`select f.*, coalesce(r.unidad_id, t.unidad_id, ru.unidad_id) as unidad_id from reporte_fotos f left join reportes r on r.id = f.reporte_id left join rutinas ru on ru.id = f.rutina_id
       left join tarea_activos ta on ta.id = f.tarea_activo_id left join tareas_programadas t on t.id = ta.tarea_id where f.id = $1`, [id]);
     const f = rows[0];
     if (!f) throw noEncontrado('La foto no existe.');
-    if (f.reporte_id == null && f.tarea_activo_id == null) { if (f.subido_por !== req.usuario.id) throw prohibido(); } else exigirUnidad(req, f.unidad_id);
+    if (f.reporte_id == null && f.tarea_activo_id == null && f.rutina_id == null) { if (f.subido_por !== req.usuario.id) throw prohibido(); } else exigirUnidad(req, f.unidad_id);
     const rel = req.query.m === '1' && f.miniatura ? f.miniatura : f.archivo;
     const abs = path.resolve(dirFotos, rel);
     if (!abs.startsWith(path.resolve(dirFotos) + path.sep) || !fs.existsSync(abs)) throw noEncontrado('El archivo de la foto no está en el servidor.');
@@ -55,13 +55,13 @@ export async function adjuntarFotos(c, { ids, usuarioId, reporteId, tipo, coment
   if (!lista.length) return;
   const { rowCount } = await c.query(
     `update reporte_fotos set reporte_id = $1, tipo = $2, comentario_id = $3
-      where id = any($4) and reporte_id is null and subido_por = $5`, [reporteId, tipo, comentarioId, lista, usuarioId]);
+      where id = any($4) and reporte_id is null and tarea_activo_id is null and rutina_id is null and subido_por = $5`, [reporteId, tipo, comentarioId, lista, usuarioId]);
   if (rowCount !== lista.length) throw invalido('Alguna foto no es válida o ya se usó. Tómela de nuevo.');
 }
 
 /** Borra las fotos que se subieron pero nunca se adjuntaron (más de 24 h). */
 export async function limpiarFotosSueltas(db, dirFotos) {
-  const { rows } = await db.query(`delete from reporte_fotos where reporte_id is null and tarea_activo_id is null and creado < now() - interval '24 hours' returning archivo, miniatura`);
+  const { rows } = await db.query(`delete from reporte_fotos where reporte_id is null and tarea_activo_id is null and rutina_id is null and creado < now() - interval '24 hours' returning archivo, miniatura`);
   for (const f of rows) {
     for (const rel of [f.archivo, f.miniatura]) if (rel) await fsp.rm(path.join(dirFotos, rel), { force: true }).catch(() => {});
   }

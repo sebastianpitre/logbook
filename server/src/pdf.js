@@ -146,7 +146,14 @@ export function encabezadoEstandar(doc, { empresa = {}, unidad, direccion, titul
   doc.font(F.d).fontSize(16).fillColor(COLOR.tinta).text(cortar(doc, titulo, cw), cx, y - 1, { width: cw, lineBreak: false });
   const lineaEmpresa = [empresa.razonSocial || 'Empresa (configure la razón social)', empresa.nit ? `NIT ${formatoNit(empresa.nit)}` : ''].filter(Boolean).join(' · ');
   doc.font(F.m).fontSize(9).fillColor(COLOR.tinta2).text(cortar(doc, lineaEmpresa, cw), cx, y + 19, { width: cw, lineBreak: false });
-  doc.font(F.r).fontSize(9).fillColor(COLOR.tenue).text(cortar(doc, [unidad, direccion].filter(Boolean).join(' · ') || ' ', cw), cx, y + 31, { width: cw, lineBreak: false });
+  // §2.6 El motel, con su color y su nombre completo
+  const colorMotel = empresa.colores?.[unidad];
+  if (colorMotel) {
+    doc.save().roundedRect(cx, y + 31.5, 4, 9, 1.5).fill(colorMotel).restore();
+    doc.font(F.b).fontSize(9).fillColor(colorMotel).text(cortar(doc, unidad, cw - 9), cx + 9, y + 31, { width: cw - 9, lineBreak: false });
+    const wU = Math.min(cw, 9 + doc.widthOfString(unidad));
+    if (direccion && cw - wU > 40) doc.font(F.r).fontSize(9).fillColor(COLOR.tenue).text(cortar(doc, ` · ${direccion}`, cw - wU), cx + wU, y + 31, { width: cw - wU, lineBreak: false });
+  } else doc.font(F.r).fontSize(9).fillColor(COLOR.tenue).text(cortar(doc, [unidad, direccion].filter(Boolean).join(' · ') || ' ', cw), cx, y + 31, { width: cw, lineBreak: false });
   if (logoEmpresa) { try { doc.image(empresa.logo, x + ancho - der - logoEmpresa - 6, y, { fit: [logoEmpresa, logoEmpresa], align: 'center', valign: 'center' }); } catch { /* imagen dañada */ } }
   const rx = x + ancho - der;
   [['Código', codigo || 'Sin código'], ['Versión', version || '01'], ['Fecha', fecha || fechaCorta(new Date(Date.now() - 5 * 3600e3))]].forEach(([k, v], i) => {
@@ -233,6 +240,7 @@ export function tabla(doc, { x, y, columnas, filas, limite, nuevaPagina, tam = 8
     const h = Math.max(tam + 8, Math.min(70, Math.max(...altos) + 7));
     if (y + h > limite) { y = nuevaPagina(); cabecera(); }
     if (n % 2 === 1) doc.save().rect(x, y, ancho, h).fill(COLOR.alterna).restore();
+    if (f.color) doc.save().rect(x, y, 2.5, h).fill(f.color).restore();
     let cx = x;
     columnas.forEach((c, i) => {
       const v = f[i];
@@ -354,7 +362,7 @@ export function pieControlado(doc, { qrs = [], generadoPor = '' } = {}) { pieEst
 /**
  * Hoja de etiquetas: rejilla en carta con el tamaño pedido (cm). Cada etiqueta: QR a la izquierda; a la derecha,
  * el logo, el código interno, el nombre y la ubicación. Líneas de corte suaves.
- * activos: [{ codigo, nombre, clase, unidad, ubicacion }], url(codigo) → texto del QR.
+ * activos: [{ codigo, nombre, clase, unidad, color, ubicacion }] (franja del color del motel y su nombre completo), url(codigo) → texto del QR.
  */
 export async function pdfEtiquetas({ activos, url, ancho = 5, alto = 3, logo = null, empresa = '' }) {
   const { doc, terminar } = crearPdf({ titulo: 'Etiquetas de activos', margen: 0, bufferPages: false });
@@ -371,6 +379,7 @@ export async function pdfEtiquetas({ activos, url, ancho = 5, alto = 3, logo = n
     const k = i % porHoja;
     const x = x0 + (k % cols) * (W + sep), y = y0 + Math.floor(k / cols) * (H + sep);
     doc.save().roundedRect(x, y, W, H, 4).lineWidth(0.4).dash(2, { space: 2 }).stroke(COLOR.linea).undash().restore();
+    if (a.color) doc.save().roundedRect(x, y, W, H, 4).clip().rect(x, y, Math.max(3, W * 0.025), H).fill(a.color).restore();
     const q = H - 2 * pad;
     const qrTam = Math.min(q, W * 0.42);
     dibujarQR(doc, url(a.codigo), x + pad, y + (H - qrTam) / 2, qrTam);
@@ -390,8 +399,12 @@ export async function pdfEtiquetas({ activos, url, ancho = 5, alto = 3, logo = n
     ty += tc + 2.5 * escala;
     doc.font(F.r).fontSize(7 * escala).fillColor(COLOR.tinta);
     doc.text(a.nombre || a.clase || '', tx, ty, { width: tw, height: 17 * escala, ellipsis: true });
-    doc.font(F.r).fontSize(6 * escala).fillColor(COLOR.tenue);
-    doc.text(cortar(doc, a.ubicacion || a.unidad || '', tw), tx, y + H - pad - 7 * escala, { width: tw, lineBreak: false });
+    const yb = y + H - pad - 7 * escala;
+    if (a.unidad) {
+      doc.font(F.b).fontSize(6 * escala).fillColor(a.color || COLOR.tenue);
+      doc.text(cortar(doc, String(a.unidad).toUpperCase(), tw), tx, a.ubicacion ? yb - 7.5 * escala : yb, { width: tw, lineBreak: false });
+    }
+    if (a.ubicacion) doc.font(F.sb).fontSize(6.5 * escala).fillColor(COLOR.tinta).text(cortar(doc, a.ubicacion, tw), tx, yb, { width: tw, lineBreak: false });
   });
   if (!activos.length) doc.font(F.r).fontSize(12).fillColor(COLOR.tinta).text('No hay activos con esos filtros.', 2 * CM, 2 * CM);
   return terminar();

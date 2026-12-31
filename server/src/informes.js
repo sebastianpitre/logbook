@@ -5,6 +5,7 @@ import { calcularIndicadores } from './logic/indicadores.js';
 import { CERRADOS } from './logic/constantes.js';
 import { esFechaValida, finDia, hoyBogota, inicioDia, sumarDias } from './logic/fechas.js';
 import { P } from './logic/permisos.js';
+import { cumplimientoRutinas } from './logic/rutinas.js';
 
 export function rutasInformes(app, { db }) {
   app.get('/api/informes', async (req) => {
@@ -63,6 +64,13 @@ export function rutasInformes(app, { db }) {
       bloqueos: bloqueos.map((b) => ({ ubicacionId: b.ubicacion_id, ubicacion: b.ubicacion, unidadId: b.unidad_id, unidad: b.unidad, desde: b.desde, hasta: b.hasta, tarifa: Number(b.tarifa) || 0 })),
       agrupacion: ['dia', 'semana', 'mes'].includes(q.agrupacion) ? q.agrupacion : undefined,
     });
+    // §7.4 Las rutinas van en su propio bloque: no suman en fallas, categorías ni tiempos
+    if (sinFiltrosDePendiente) {
+      const { rows: ru } = await db.query(`select r.titulo, r.estado, r.unidad_id, r.ubicacion_id, un.nombre as unidad, ub.nombre as ubicacion, ub.clase as ubicacion_clase
+        from rutinas r join unidades un on un.id = r.unidad_id join ubicaciones ub on ub.id = r.ubicacion_id
+        where r.fecha >= $1 and r.fecha <= $2 and ($3::boolean or r.unidad_id = any($4)) and ($5::int is null or r.unidad_id = $5)`, [desde, hasta, u.todas, u.unidades, unidad]);
+      indicadores.rutinas = cumplimientoRutinas(ru.map((x) => ({ titulo: x.titulo, estado: x.estado, unidadId: x.unidad_id, ubicacionId: x.ubicacion_id, unidad: x.unidad, ubicacion: x.ubicacion_clase === 'habitacion' ? `Hab. ${x.ubicacion}` : x.ubicacion })));
+    } else indicadores.rutinas = null;
     // Sin «Ver costos y venta perdida» los informes no llevan plata
     if (!P.costos(u)) {
       indicadores.costos = null;

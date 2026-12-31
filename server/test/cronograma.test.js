@@ -168,7 +168,7 @@ describe('planes y tareas', () => {
     const g = (await c.pedir(J, 'POST', '/api/cronograma/generar', { unidadId: ald.id, anio: anio + 1 })).json();
     // Desde noviembre el año siguiente ya se generó solo; volver a generar no duplica
     expect(g.tareas).toBe(generarSiguiente(hoy) ? 0 : 4);
-    expect((await c.pedir(J, 'GET', `/api/cronograma?unidad=${ald.id}&anio=${anio + 1}`)).json().tareas.filter((t) => t.planId === plan)).toHaveLength(4);
+    expect((await c.pedir(J, 'GET', `/api/cronograma?unidad=${ald.id}&anio=${anio + 1}`)).json().tareas.filter((t) => t.planId === plan && !t.reprogramacionDe)).toHaveLength(4);
     expect((await c.pedir(O, 'GET', `/api/cronograma/pdf?unidad=${ald.id}&anio=${anio}`)).statusCode).toBe(403); // el técnico no exporta (9.3)
     const pdf = await c.pedir(A, 'GET', `/api/cronograma/pdf?unidad=${ald.id}&anio=${anio}`);
     expect(pdf.headers['content-type']).toBe('application/pdf');
@@ -204,7 +204,7 @@ describe('planes y tareas', () => {
   it('desactivar el plan cancela las tareas futuras que nadie ha tocado', async () => {
     expect((await c.pedir(J, 'PUT', `/api/planes/${plan}`, { activo: false })).statusCode).toBe(200);
     const cr = (await c.pedir(J, 'GET', `/api/cronograma?unidad=${ald.id}&anio=${anio + 1}`)).json();
-    expect(cr.tareas.filter((t) => t.planId === plan && t.id !== tarea)).toHaveLength(0); // la ya ejecutada se conserva
+    expect(cr.tareas.filter((t) => t.planId === plan && t.id !== tarea && !t.reprogramacionDe)).toHaveLength(0); // la ya ejecutada se conserva
     expect((await c.pedir(J, 'GET', `/api/tareas/${tarea}`)).json().estado).toBe('verificada');
   });
 });

@@ -79,8 +79,8 @@ export function rutasMejoras(app, { db, notificar }) {
     const porUnidad = new Map();
     for (const f of filas) porUnidad.set(f.unidadId, [...(porUnidad.get(f.unidadId) || []), f]);
     for (const [unidadId, l] of porUnidad) {
-      await notificar({ usuarios: await usuariosDeUnidad(db, unidadId, ['jefe', 'admin']), tipo: 'chequeo_pendiente',
-        titulo: `${plural(l.length, 'habitación', 'habitaciones')} sin chequeo · ${l[0].unidad}`,
+      await notificar({ usuarios: await usuariosDeUnidad(db, unidadId, ['jefe', 'admin']), tipo: 'chequeo_pendiente', unidadId,
+        titulo: `${plural(l.length, 'habitación', 'habitaciones')} sin chequeo`,
         texto: `Llevan más de ${chequeoCadaDias} días sin revisar: ${l.slice(0, 12).map((x) => x.ubicacion).join(', ')}${l.length > 12 ? '…' : ''}`, enlace: `/chequeo?pendientes=${unidadId}` });
     }
     return filas.length;

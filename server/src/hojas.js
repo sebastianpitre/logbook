@@ -169,14 +169,16 @@ export function rutasHojas(app, { db, dirFotos }) {
     const w = ctx.ancho;
     const { rows: pr } = await db.query('select codigo, nombre from prioridades');
     const nPri = Object.fromEntries(pr.map((p) => [p.codigo, p.nombre]));
-    ctx.tabla({ tam: 8, columnas: [{ t: 'Número', w: 62 }, { t: 'Ubicación', w: 80 }, { t: 'Daño', w: w - 62 - 80 - 76 - 76 - 100 - 86 - 60 - 90 }, { t: 'Prioridad', w: 76 }, { t: 'Estado', w: 76 },
-      { t: 'Responsable', w: 100 }, { t: 'Reportado', w: 86 }, { t: 'Tiempo', w: 60, al: 'right' }, { t: 'Semáforo', w: 90 }],
+    ctx.tabla({ tam: 8, columnas: [{ t: 'Lugar', w: 96 }, { t: 'Daño', w: w - 62 - 96 - 76 - 76 - 100 - 86 - 60 - 90 }, { t: 'Prioridad', w: 76 }, { t: 'Estado', w: 76 },
+      { t: 'Responsable', w: 100 }, { t: 'Reportado', w: 86 }, { t: 'Tiempo', w: 60, al: 'right' }, { t: 'Semáforo', w: 90 }, { t: 'Número', w: 62 }],
     filas: filas.map((r) => {
       const s = semaforo(r, ahora);
-      return [{ fuerte: r.codigo }, `${r.ubicacionClase === 'habitacion' ? `Hab. ${r.ubicacion}` : r.ubicacion}${r.fueraDeServicio && PENDIENTES.includes(r.estado) ? ' (F. S.)' : ''}`,
+      const fila = [`${unidades.length > 1 ? `${r.unidad.toUpperCase()}\n` : ''}${r.ubicacionClase === 'habitacion' ? `Hab. ${r.ubicacion}` : r.ubicacion}${r.fueraDeServicio && PENDIENTES.includes(r.estado) ? ' (F. S.)' : ''}`,
         `${r.titulo}${r.categoria ? `\n${r.categoria}` : ''}`, { pastilla: nPri[r.prioridad] || r.prioridad, clave: r.prioridad }, { pastilla: NOMBRE_ESTADO[r.estado], clave: r.estado },
         r.responsable || { tenue: 'Sin asignar' }, formatoFechaHora(r.creado), duracion((r.terminadoEn ? new Date(r.terminadoEn).getTime() : ahora) - new Date(r.creado).getTime()),
-        s ? { pastilla: NOMBRE_SEMAFORO[s.estado], clave: { vencido: 'vencida', fuera_de_tiempo: 'vencida', por_vencer: 'en_ejecucion' }[s.estado] || 'terminada' } : ''];
+        s ? { pastilla: NOMBRE_SEMAFORO[s.estado], clave: { vencido: 'vencida', fuera_de_tiempo: 'vencida', por_vencer: 'en_ejecucion' }[s.estado] || 'terminada' } : '', r.codigo];
+      fila.color = empresa.colores[r.unidad];
+      return fila;
     }) });
     if (total > filas.length) ctx.parrafo(`Se muestran ${filas.length} de ${total}. Use filtros para ver el resto.`, { tam: 8 });
     const pdf = await ctx.cerrar();

@@ -7,6 +7,7 @@ import multipart from '@fastify/multipart';
 import fstatic from '@fastify/static';
 import { crearPool, migrar } from './db.js';
 import { rutasAuth, ErrorHttp, hashClave } from './auth.js';
+import { rutasAcceso } from './acceso.js';
 import { rutasAuditoria } from './auditoria.js';
 import { rutasCatalogo } from './catalogo.js';
 import { rutasReportes } from './reportes.js';
@@ -14,6 +15,7 @@ import { rutasFotos } from './fotos.js';
 import { crearEventos } from './eventos.js';
 import { crearNotificador, prepararVapid, rutasNotificaciones } from './notificaciones.js';
 import { crearTareas } from './tareas.js';
+import { rutasRutinas, vencerRutinas } from './rutinas.js';
 import { rutasInformes } from './informes.js';
 import { rutasExtras, generarPreventivos, sembrarChequeo } from './extras.js';
 import { rutasActivos, prepararActivos } from './activos.js';
@@ -107,8 +109,9 @@ export async function crearApp({
 
   app.get('/api/salud', async () => ({ ok: true }));
   const correo = crearCorreo({ url: smtp.url, de: smtp.de, log: app.log });
-  const { cerrarSesiones } = rutasAuth(app, { db, seguro, intentosIngreso, notificar, correo, correoSuper: smtp.superadmin, dosPasosSuper });
+  const { cerrarSesiones, abrirSesion, equipoDe, revisarAcceso, dosPasos } = rutasAuth(app, { db, seguro, intentosIngreso, notificar, correo, correoSuper: smtp.superadmin, dosPasosSuper });
   rutasUsuarios(app, { db, eventos, cerrarSesiones });
+  rutasAcceso(app, { db, abrirSesion, equipoDe, revisarAcceso, dosPasos, cerrarSesiones });
   rutasAuditoria(app, { db });
   rutasCatalogo(app, { db, eventos, alfil });
   rutasFotos(app, { db, dirFotos });
@@ -116,6 +119,7 @@ export async function crearApp({
   rutasNotificaciones(app, { db, vapid: claves });
   rutasInformes(app, { db });
   rutasExtras(app, { db, eventos, notificar });
+  rutasRutinas(app, { db, eventos });
   const activos = rutasActivos(app, { db, eventos, dirFotos, notificar });
   const cronograma = rutasCronograma(app, { db, eventos, dirFotos, notificar });
   rutasEmpresa(app, { db, dirFotos });
@@ -133,7 +137,8 @@ export async function crearApp({
 
   const programadas = crearTareas({ db, eventos, notificar, log: app.log, dirFotos,
     extras: [
-      async () => ({ preventivos: (await generarPreventivos(db, { eventos, notificar })).length }),
+      async () => ({ rutinasNoRealizadas: await vencerRutinas(db, eventos) }),
+      async () => ({ preventivos: (await generarPreventivos(db, { eventos })).length }),
       async () => ({ garantias: await activos.avisarGarantias() }),
       () => cronograma.tareasDelCronograma(),
       async () => ({ certificaciones: await mejoras.avisarCertificaciones(), chequeos: await mejoras.avisarChequeos(), ...(await inventario.avisos()) }),

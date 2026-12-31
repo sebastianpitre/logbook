@@ -8,12 +8,14 @@ import crypto from 'node:crypto';
 import { tx } from './db.js';
 import { invalido, noEncontrado, prohibido, exigirUnidad, nombreActor } from './auth.js';
 import { auditar } from './auditoria.js';
-import { SQL_REPORTE, mapReporte, entero, leerEmpresa, urlPublica, usuariosDeUnidad } from './comun.js';
+import { SQL_REPORTE, mapReporte, entero, leerEmpresa, urlPublica, usuariosDeUnidad, quien } from './comun.js';
 import { esJpeg, quitarMetadatos } from './logic/jpeg.js';
 import { PENDIENTES } from './logic/constantes.js';
 import { esFechaValida, hoyBogota, sumarDias } from './logic/fechas.js';
 import { P } from './logic/permisos.js';
 import { normalizar } from './logic/importar.js';
+import { condiciones, SQL_TEXTO, SQL_LUGAR } from './logic/busqueda.js';
+import { lugarCorto } from './logic/unidades.js';
 import {
   CLASES_INICIALES, ESTADOS_ACTIVO, GRUPOS_ACTIVO, NOMBRE_ESTADO_ACTIVO, TIPOS_DOCUMENTO, codigoActivo, faltantes, indicadoresActivo,
   limpiarDatosClase, siglaClaseValida, validarCampos, leerTablaActivos, validarActivos, CAMPOS_BASE, siglaNueva,
@@ -170,11 +172,11 @@ export async function hojaDeVida(db, r, u) {
   ]);
   const historial = [
     ...hist.rows.map((h) => ({ id: h.id, tipo: h.tipo, descripcion: h.descripcion, datos: h.datos, costo: Number(h.costo), creado: h.creado,
-      usuario: h.nombre_actor ? (h.usuario ? `${h.nombre_actor} (${h.usuario})` : h.nombre_actor) : h.usuario })),
+      usuario: quien(h.nombre_actor, h.usuario) })),
     // Mantenimientos del cronograma: quedan en la hoja de vida de cada activo atendido
     ...crono.rows.map((x) => ({ id: `t${x.id}`, tipo: 'cronograma', descripcion: x.tarea, costo: Number(x.costo), creado: x.registrado_en,
       datos: { tareaId: x.tarea_id, codigo: x.tarea_codigo, resultado: x.resultado, motivo: x.motivo, observaciones: x.observaciones, reporteId: x.reporte_id, formato: x.formato },
-      usuario: x.nombre_actor ? `${x.nombre_actor} (${x.usuario})` : x.usuario })),
+      usuario: quien(x.nombre_actor, x.usuario) })),
   ].sort((a, b) => new Date(b.creado) - new Date(a.creado));
   const indicadores = indicadoresActivo({
     reportes, mantenimientos: historial.filter((h) => h.tipo === 'mantenimiento' || h.tipo === 'cronograma'), valor: r.valor,
@@ -267,12 +269,11 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
     if (q.ids) add('e.id = any(?)', String(q.ids).split(',').map(Number).filter(Number.isInteger).slice(0, 2000));
     const texto = String(q.q || '').trim().slice(0, 60);
     if (texto) {
-      val.push(`%${texto.replace(/[%_\\]/g, (m) => `\\${m}`)}%`);
-      const i = val.length;
-      cond.push(`(e.codigo ilike $${i} or e.nombre ilike $${i} or coalesce(e.serie, '') ilike $${i} or coalesce(e.marca, '') ilike $${i} or coalesce(ub.nombre, '') ilike $${i} or ca.nombre ilike $${i})`);
+      const donde = SQL_TEXTO(['u.nombre', 'u.sigla', SQL_LUGAR('ub'), 'e.codigo', 'e.nombre', 'e.serie', 'e.marca', 'e.modelo', 'ca.nombre']);
+      for (const x of condiciones(texto)) add(`${donde} ~ ?`, x);
     }
     const { rows } = await db.query(`${SQL_ACTIVO} where ${cond.join(' and ')}
-      order by u.nombre, ca.orden nulls last, nullif(substring(coalesce(ub.nombre, '') from '^[0-9]+'), '')::numeric nulls last, ub.nombre nulls first, e.codigo limit 3000`, val);
+      order by u.nombre, ca.orden nulls last, nullif(substring(coalesce(ub.nombre, '') from '^[0-9]+'), '')::numeric nulls last, lower(substring(ub.nombre from '^[0-9]*(.*)$')) nulls first, e.codigo limit 3000`, val);
     const basico = !completo(u);
     let lista = rows.map((r) => mapActivo(r, { basico }));
     if (q.faltantes === '1' && !basico) lista = lista.filter((a) => a.faltantes.length);
@@ -630,7 +631,7 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
     const empresa = await leerEmpresa(db, dirFotos);
     const base = urlPublica(req);
     const pdf = await pdfEtiquetas({
-      activos: lista.map((a) => ({ codigo: a.codigo, nombre: a.nombre, clase: a.clase, unidad: a.sigla, ubicacion: [a.sigla, a.ubicacion ? (a.ubicacionClase === 'habitacion' ? `Hab. ${a.ubicacion}` : a.ubicacion) : ''].filter(Boolean).join(' · ') })),
+      activos: lista.map((a) => ({ codigo: a.codigo, nombre: a.nombre, clase: a.clase, unidad: a.unidad, color: empresa.colores[a.unidad], ubicacion: a.ubicacion ? lugarCorto(a) : '' })),
       url: (codigo) => `${base}/activo/${encodeURIComponent(codigo)}`, ancho, alto, logo: empresa.logo, empresa: empresa.nombreCorto,
     });
     reply.header('Content-Disposition', `${req.query.descargar === '1' ? 'attachment' : 'inline'}; filename="Etiquetas de activos ${hoyBogota()}.pdf"`).type('application/pdf');
@@ -645,7 +646,7 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
       returning id, unidad_id, codigo, nombre, garantia_hasta`, [hoy, sumarDias(hoy, 30)]);
     for (const e of rows) {
       await notificar({ usuarios: await usuariosDeUnidad(db, e.unidad_id, ['jefe', 'gerencia']), reporte: null, tipo: 'garantia',
-        titulo: `Garantía por vencer: ${e.codigo}`, texto: `${e.nombre} · vence el ${e.garantia_hasta.split('-').reverse().join('/')}`, enlace: `/activo/${e.codigo}` });
+        unidadId: e.unidad_id, titulo: `Garantía por vencer: ${e.codigo}`, texto: `${e.nombre} · vence el ${e.garantia_hasta.split('-').reverse().join('/')}`, enlace: `/activo/${e.codigo}` });
     }
     return rows.length;
   }

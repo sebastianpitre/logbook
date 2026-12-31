@@ -1,4 +1,6 @@
 import pg from 'pg';
+import { colorInicial } from './logic/unidades.js';
+import { codigoRutina, listaDe } from './logic/rutinas.js';
 
 pg.types.setTypeParser(1082, (v) => v); // date → 'AAAA-MM-DD' sin zona horaria
 pg.types.setTypeParser(20, (v) => Number(v)); // bigint → number
@@ -740,7 +742,126 @@ alter table clases_activo add column if not exists demostracion boolean not null
 drop index if exists repuestos_nombre;
 create unique index if not exists repuestos_nombre_mundo on repuestos(lower(nombre), demostracion);
 update planes set responsable_id = null where responsable_id in (select id from usuarios where rol = 'superadmin');
+-- Mejoras 30/12/2026 (fase 1)
+-- §2 Color de cada motel (los que no tienen lo reciben en migrar())
+alter table unidades add column if not exists color text;
+-- §6 Quién terminó el trabajo (no lo puede verificar), hora de inicio declarada y si se usaron repuestos (null = no se registró)
+alter table reportes add column if not exists terminado_por int references usuarios(id);
+alter table reportes add column if not exists inicio_declarado boolean not null default false;
+alter table reportes add column if not exists uso_repuestos boolean;
+-- §7 Rutinas: lo repetitivo, aparte de los daños
+alter table unidades add column if not exists consecutivo_rutina int not null default 0;
+alter table preventivos add column if not exists lista jsonb;
+create table if not exists rutinas (
+  id serial primary key,
+  codigo text not null unique,
+  numero int not null,
+  unidad_id int not null references unidades(id),
+  ubicacion_id int not null references ubicaciones(id),
+  equipo_id int references equipos(id),
+  categoria_id int references categorias(id),
+  preventivo_id int references preventivos(id) on delete set null,
+  titulo text not null,
+  descripcion text,
+  fecha date not null,
+  hasta date not null,
+  estado text not null default 'pendiente' check (estado in ('pendiente','hecha','no_realizada')),
+  lista jsonb not null default '[]',
+  observaciones text,
+  responsable_id int references usuarios(id),
+  hecha_por int references usuarios(id),
+  nombre_actor text,
+  hecha_en timestamptz,
+  reporte_origen_id int references reportes(id) on delete set null,
+  creado timestamptz not null default now()
+);
+create index if not exists rutinas_fecha on rutinas(unidad_id, fecha desc);
+create index if not exists rutinas_pendientes on rutinas(hasta) where estado = 'pendiente';
+create unique index if not exists rutinas_origen on rutinas(reporte_origen_id) where reporte_origen_id is not null;
+alter table reportes add column if not exists rutina_id int references rutinas(id) on delete set null;
+alter table reporte_fotos add column if not exists rutina_id int references rutinas(id);
+-- §12 Ingreso sin trabas: intentos de usuarios que no existen (para responder igual), enlaces de primer ingreso, PIN y huella por equipo
+create table if not exists intentos_ingreso (
+  usuario text primary key,
+  intentos int not null default 0,
+  bloqueado_hasta timestamptz,
+  actualizado timestamptz not null default now()
+);
+create table if not exists enlaces_acceso (
+  id text primary key,
+  usuario_id int not null references usuarios(id) on delete cascade,
+  creado_por int references usuarios(id) on delete set null,
+  creado timestamptz not null default now(),
+  vence timestamptz not null,
+  usado_en timestamptz
+);
+create table if not exists pines (
+  usuario_id int not null references usuarios(id) on delete cascade,
+  equipo text not null,
+  pin_hash text not null,
+  intentos int not null default 0,
+  creado timestamptz not null default now(),
+  primary key (usuario_id, equipo)
+);
+create table if not exists llaves_huella (
+  id text primary key,
+  usuario_id int not null references usuarios(id) on delete cascade,
+  equipo text not null,
+  clave_publica text not null,
+  contador bigint not null default 0,
+  creado timestamptz not null default now()
+);
+create table if not exists retos_huella (
+  id text primary key,
+  usuario_id int not null references usuarios(id) on delete cascade,
+  equipo text not null,
+  tipo text not null,
+  expira timestamptz not null
+);
 `;
+
+/** Lo que la migración hace con lógica de la aplicación (idempotente, dentro del mismo candado). */
+async function completar(c) {
+  const { rows: us } = await c.query('select id, nombre, color from unidades order by id');
+  const usados = us.map((u) => u.color).filter(Boolean);
+  for (const u of us.filter((x) => !x.color)) {
+    const color = colorInicial(u.nombre, usados);
+    usados.push(color);
+    await c.query('update unidades set color = $2 where id = $1 and color is null', [u.id, color]);
+  }
+  await convertirEnRutinas(c, 'HOL', ['HOL-0004', 'HOL-0005', 'HOL-0006', 'HOL-0007', 'HOL-0009', 'HOL-0010']);
+}
+
+/**
+ * §7.6 Pasa a rutina reportes que creó un repetitivo. No borra nada: el reporte queda anulado con el motivo «Pasó a la
+ * rutina RUT-…», conserva sus fotos, comentarios e historial, y deja de contar como daño. Solo toca los que de verdad
+ * salieron de un repetitivo y que todavía no se han pasado.
+ */
+export async function convertirEnRutinas(c, sigla, codigos) {
+  const { rows } = await c.query(`select r.*, (r.creado at time zone 'America/Bogota')::date as dia, p.lista as lista_prev
+    from reportes r join unidades u on u.id = r.unidad_id and u.sigla = $1 left join preventivos p on p.id = r.preventivo_id
+    where r.codigo = any($2) and r.origen = 'preventivo' and not exists (select 1 from rutinas x where x.reporte_origen_id = r.id) order by r.numero`, [sigla, codigos]);
+  for (const r of rows) {
+    const hecha = r.terminado_en != null && ['terminado', 'verificado'].includes(r.estado);
+    await c.query('begin');
+    try {
+      const { rows: [n] } = await c.query('update unidades set consecutivo_rutina = consecutivo_rutina + 1 where id = $1 returning consecutivo_rutina as n', [r.unidad_id]);
+      const codigo = codigoRutina(sigla, n.n);
+      await c.query(`insert into rutinas (codigo, numero, unidad_id, ubicacion_id, equipo_id, categoria_id, preventivo_id, titulo, descripcion, fecha, hasta, estado, lista, observaciones,
+          responsable_id, hecha_por, hecha_en, reporte_origen_id, creado)
+        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+      [codigo, n.n, r.unidad_id, r.ubicacion_id, r.equipo_id, r.categoria_id, r.preventivo_id, r.titulo, r.descripcion, r.dia, hecha ? 'hecha' : 'no_realizada',
+        JSON.stringify(listaDe(r.titulo, r.lista_prev)), r.nota_cierre, r.responsable_id, hecha ? r.responsable_id : null, hecha ? r.terminado_en : null, r.id, r.creado]);
+      await c.query(`update reportes set estado = 'anulado', anulado_en = now(), motivo_anulacion = $2, actualizado = now() where id = $1 and estado <> 'anulado'`, [r.id, `Pasó a la rutina ${codigo}`]);
+      await c.query('update bloqueos set hasta = now() where reporte_id = $1 and hasta is null', [r.id]);
+      await c.query('update notificaciones set resuelta = true, leida = true, actualizado = now() where reporte_id = $1 and not resuelta', [r.id]);
+      await c.query(`insert into reporte_historial (reporte_id, accion, de_estado, a_estado, comentario, datos) values ($1, 'a_rutina', $2, 'anulado', $3, '{"automatico": true}')`,
+        [r.id, r.estado, `No era un daño: pasó a la rutina ${codigo}.`]);
+      await c.query('commit');
+    } catch (e) { await c.query('rollback'); throw e; }
+  }
+  return rows.length;
+}
 
 export async function migrar(db) {
   // Un candado evita que dos arranques simultáneos migren a la vez
@@ -749,6 +870,7 @@ export async function migrar(db) {
     await c.query('select pg_advisory_lock(84125)');
     await c.query(ESQUEMA);
     await c.query(CAMBIOS);
+    await completar(c);
   } finally {
     await c.query('select pg_advisory_unlock(84125)').catch(() => {});
     c.release();

@@ -57,7 +57,8 @@ describe('flujo de estados', () => {
   it('verificar: administrador, recepción, jefe o gerencia; nunca el operador', () => {
     const t = { estado: 'terminado', responsableId: 5 };
     for (const u of [adm, rec, jefe, ger]) expect(motivoNoPuede('verificar', t, u)).toBeNull();
-    expect(motivoNoPuede('verificar', t, op)).toMatch(/permiso/);
+    expect(motivoNoPuede('verificar', t, op)).toMatch(/su propio trabajo/);
+    expect(motivoNoPuede('verificar', { ...t, responsableId: 99 }, op)).toMatch(/permiso/);
     expect(motivoNoPuede('verificar', { estado: 'en_proceso' }, adm)).toMatch(/No se puede/);
   });
 
@@ -71,8 +72,9 @@ describe('flujo de estados', () => {
 
   it('espera, reapertura y anulación piden motivo o comentario', () => {
     expect(validarAccion('esperar', { estado: 'en_proceso', responsableId: 5 }, op, {}).error).toMatch(/motivo/);
-    expect(validarAccion('reabrir', { estado: 'terminado' }, adm, { comentario: '  ' }).error).toMatch(/por qué/);
-    expect(validarAccion('reabrir', { estado: 'terminado', responsableId: 5 }, adm, { comentario: 'Sigue goteando' })).toEqual({ estado: 'reabierto', responsableId: 5 });
+    expect(validarAccion('reabrir', { estado: 'verificado' }, adm, { comentario: '  ' }).error).toMatch(/por qué/);
+    expect(validarAccion('reabrir', { estado: 'terminado' }, adm, { comentario: 'Sigue goteando' }).error).toMatch(/foto/);
+    expect(validarAccion('reabrir', { estado: 'terminado', responsableId: 5 }, adm, { fotos: [1] })).toEqual({ estado: 'reabierto', responsableId: 5 });
     expect(validarAccion('anular', { estado: 'reportado' }, adm, {}).error).toMatch(/motivo/);
   });
 
@@ -340,8 +342,9 @@ describe('usuarios, textos y reloj en espera (fase 1 de mejoras)', () => {
     expect(limpiarUsuario(' MTTO.Hollywood ')).toBe('mtto.hollywood');
     expect(limpiarUsuario('1.000.000.001')).toBe('1000000001');
     expect(usuarioValido('ab')).toBe(false);
-    expect(usuarioValido('con espacio')).toBe(false);
-    expect(usuarioValido('ñandú')).toBe(false);
+    // §12.1 Con mayúsculas, tildes o espacios de más se entiende igual
+    expect(limpiarUsuario('  Recepción   Avenida ')).toBe('recepcion.avenida');
+    expect(usuarioValido('con#signo')).toBe(false);
   });
   it('singular y plural', () => {
     expect(plural(1, 'habitación', 'habitaciones')).toBe('1 habitación');

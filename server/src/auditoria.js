@@ -59,6 +59,14 @@ export const NOMBRE_ACCION = {
   cronograma_generado: 'Generó un cronograma',
   cronograma_copiado: 'Copió un cronograma a otra unidad',
   proveedor_editado: 'Editó un proveedor',
+  rutina_hecha: 'Cerró una rutina',
+  enlace_creado: 'Creó un enlace de primer ingreso',
+  enlace_usado: 'Creó su contraseña con el enlace',
+  pin_creado: 'Activó el PIN en un celular',
+  pin_quitado: 'Quitó el PIN de un celular',
+  pin_borrado: 'PIN borrado por intentos fallidos',
+  huella_creada: 'Activó la huella o el rostro en un celular',
+  huella_quitada: 'Quitó la huella o el rostro de un celular',
 };
 
 export function rutasAuditoria(app, { db }) {

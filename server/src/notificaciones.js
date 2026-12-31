@@ -2,10 +2,11 @@
 import webpush from 'web-push';
 import { invalido } from './auth.js';
 import { entero } from './comun.js';
+import { tituloAviso, colorInicial } from './logic/unidades.js';
 
 /** 12.9 Tipos que se ven en la lista de Avisos (lo operativo). Los demás llegan solo al celular. */
 export const TIPOS_LISTA = new Set(['muy_urgente', 'asignado', 'vencido', 'sin_asignar', 'terminado', 'reabierto', 'compromiso',
-  'tarea_proxima', 'tarea_vencida', 'tarea_terminada', 'repuesto_bajo', 'herramienta_sin_devolver', 'calibracion']);
+  'tarea_proxima', 'tarea_vencida', 'tarea_terminada', 'repuesto_bajo', 'herramienta_sin_devolver', 'calibracion', 'usuario_bloqueado']);
 /** Grupos del filtro por tipo. */
 export const GRUPOS_AVISO = {
   pendientes: ['muy_urgente', 'asignado', 'vencido', 'sin_asignar', 'terminado', 'reabierto', 'compromiso'],
@@ -77,9 +78,17 @@ export function crearNotificador({ db, eventos, log, vapid, push = true }) {
    * y como push al celular. 12.9: en la lista de Avisos solo queda lo operativo (TIPOS_LISTA); lo demás va solo al
    * celular (push y WhatsApp). Un aviso por pendiente y tipo: si ya existe, se actualiza y vuelve a quedar sin leer.
    */
-  async function notificar({ usuarios, excepto = null, reporte, tipo, titulo, texto, enlace = null, unidadId = null }) {
+  async function notificar({ usuarios, excepto = null, reporte, tipo, titulo, texto, motivo = null, detalle = null, enlace = null, unidadId = null }) {
     const ids = [...new Set(usuarios.map((u) => (typeof u === 'object' ? u.id : u)))].filter((id) => id && id !== excepto);
     const url = reporte ? `/pendiente/${reporte.id}` : enlace || '/';
+    // §2.6 El motel primero: «HOLLYWOOD · Hab. 29 · Fuga en el lavamanos»; el motivo y el código van en la segunda línea
+    if (reporte && motivo) {
+      titulo = tituloAviso(reporte);
+      texto = [motivo, detalle, reporte.codigo].filter(Boolean).join(' · ');
+    } else if (unidadId) {
+      const { rows: [un] } = await db.query('select nombre from unidades where id = $1', [unidadId]);
+      if (un && !titulo.toLowerCase().includes(un.nombre.toLowerCase())) titulo = `${un.nombre.toUpperCase()} · ${titulo}`;
+    }
     titulo = limpiarTexto(titulo);
     texto = limpiarTexto(texto);
     const enLista = TIPOS_LISTA.has(tipo);
@@ -123,7 +132,7 @@ export function rutasNotificaciones(app, { db, vapid }) {
          select n.*, (n.tipo = any($2) and ($3::int is null or n.unidad_id = $3)) as en_vista
            from notificaciones n where n.usuario_id = $1 and n.tipo = any($5))
        select b.id, b.reporte_id, b.enlace, b.tipo, b.titulo, b.texto, b.leida, b.resuelta, b.creado, coalesce(b.actualizado, b.creado) as actualizado, b.veces,
-          un.sigla as unidad, b.en_vista,
+          un.nombre as unidad, un.sigla, un.color, b.unidad_id, b.en_vista,
           (select count(*)::int from base where not leida) as total_no_leidas,
           (select count(*)::int from base where not leida and en_vista) as vista_no_leidas
         from base b left join unidades un on un.id = b.unidad_id
@@ -137,7 +146,7 @@ export function rutasNotificaciones(app, { db, vapid }) {
     }
     const { rows: unidades } = await db.query(`select distinct un.id, un.sigla, un.nombre from notificaciones n join unidades un on un.id = n.unidad_id where n.usuario_id = $1 order by un.nombre`, [req.usuario.id]);
     return { noLeidas: c.n, noLeidasVista: c.v, unidades, filas: rows.map((r) => ({ id: r.id, reporteId: r.reporte_id, enlace: r.enlace, tipo: r.tipo, titulo: r.titulo, texto: limpiarTexto(r.texto),
-      leida: r.leida, resuelta: r.resuelta, creado: r.creado, actualizado: r.actualizado, veces: r.veces, unidad: r.unidad })) };
+      leida: r.leida, resuelta: r.resuelta, creado: r.creado, actualizado: r.actualizado, veces: r.veces, unidadId: r.unidad_id, unidad: r.unidad, sigla: r.sigla, color: r.color || (r.unidad ? colorInicial(r.unidad) : null) })) };
   });
 
   app.post('/api/notificaciones/leer', {

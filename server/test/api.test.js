@@ -73,12 +73,12 @@ describe('seguridad e ingreso', () => {
     expect((await c.pedir(s, 'PUT', '/api/auth/clave', { actual: r.json().clave, nueva: 'mtto.prueba' })).statusCode).toBe(400);
     expect((await c.pedir(s, 'PUT', '/api/auth/clave', { actual: r.json().clave, nueva: 'OtraClave99' })).statusCode).toBe(200);
     expect((await c.pedir(s, 'GET', '/api/catalogo')).statusCode).toBe(200);
-    // Sin cédula, con nombre repetido o con espacios: no
+    // Con nombre repetido o con signos raros: no
     expect((await c.pedir(G, 'POST', '/api/usuarios', { usuario: 'sin.cedula', nombre: 'Sin Cédula', rol: 'operador', unidades: [ald.id] })).statusCode).toBe(200);
     const rep = await c.pedir(G, 'POST', '/api/usuarios', { usuario: 'SIN.CEDULA', nombre: 'Otro', rol: 'operador', unidades: [ald.id] });
     expect(rep.statusCode).toBe(400);
     expect(rep.json().error).toMatch(/Ya existe el usuario/);
-    expect((await c.pedir(G, 'POST', '/api/usuarios', { usuario: 'con espacio', nombre: 'Otro', rol: 'operador', unidades: [ald.id] })).statusCode).toBe(400);
+    expect((await c.pedir(G, 'POST', '/api/usuarios', { usuario: 'con#signo', nombre: 'Otro', rol: 'operador', unidades: [ald.id] })).statusCode).toBe(400);
     // Una cuenta compartida no lleva cédula
     expect((await c.pedir(G, 'POST', '/api/usuarios', { usuario: 'rec.x', cedula: '1000000077', nombre: 'Rec X', rol: 'recepcion', unidades: [ald.id], compartido: true })).statusCode).toBe(400);
   });
@@ -91,7 +91,7 @@ describe('seguridad e ingreso', () => {
     // Ni con la clave correcta entra mientras está bloqueado
     const b = await app.inject({ method: 'POST', url: '/api/auth/login', headers: ua, payload: { usuario: 'bloqueo.prueba', clave: r.json().clave } });
     expect(b.statusCode).toBe(423);
-    expect(b.json().error).toMatch(/bloqueado/);
+    expect(b.json().error).toMatch(/^Bloqueado hasta las .* Pida ayuda a su administrador\.$/);
     const lista = (await c.pedir(G, 'GET', '/api/usuarios')).json();
     expect(lista.find((u) => u.usuario === 'bloqueo.prueba').bloqueadoHasta).toBeTruthy();
     const aud = (await c.pedir(G, 'GET', '/api/auditoria?accion=usuario_bloqueado')).json().filas;
@@ -192,7 +192,7 @@ describe('reportar un daño', () => {
     expect((await reportar(R)).statusCode).toBe(400);
     const r = await reportar(R, { nombreReportante: 'Laura Turno Noche' });
     expect(r.statusCode).toBe(200);
-    expect(r.json().reportadoPor).toBe('Laura Turno Noche (Recepción Aladdin)');
+    expect(r.json().reportadoPor).toBe('Laura Turno Noche · Recepción');
   });
   it('el consecutivo no se repite ni salta con reportes al mismo tiempo', async () => {
     const fotos = await Promise.all(Array.from({ length: 6 }, () => c.foto(J)));
@@ -255,7 +255,9 @@ describe('flujo completo de estados', () => {
   });
   it('el operador no verifica; recepción reabre con comentario y vuelve al mismo responsable', async () => {
     expect((await accion(O1, rep.id, 'verificar')).statusCode).toBe(400);
-    expect((await accion(R, rep.id, 'reabrir', { comentario: 'Sigue sin prender', nombre: 'Laura' })).json())
+    // §6.1 «Sigue dañado» pide foto
+    expect((await accion(R, rep.id, 'reabrir', { comentario: 'Sigue sin prender', nombre: 'Laura' })).json().error).toMatch(/foto/);
+    expect((await accion(R, rep.id, 'reabrir', { comentario: 'Sigue sin prender', nombre: 'Laura', fotos: [await c.foto(R)] })).json())
       .toMatchObject({ estado: 'reabierto', vecesReabierto: 1, responsable: 'Operador Uno', terminadoEn: null });
   });
   it('se vuelve a terminar y el administrador verifica', async () => {
@@ -269,7 +271,7 @@ describe('flujo completo de estados', () => {
     const d = (await c.pedir(G, 'GET', `/api/reportes/${rep.id}`)).json();
     expect(d.historial.map((h) => h.accion)).toEqual(['reportar', 'tomar', 'iniciar', 'esperar', 'reanudar', 'terminar', 'reabrir', 'terminar', 'verificar']);
     const re = d.historial.find((h) => h.accion === 'reabrir');
-    expect(re).toMatchObject({ de: 'terminado', a: 'reabierto', comentario: 'Sigue sin prender', usuario: 'Laura (Recepción Aladdin)' });
+    expect(re).toMatchObject({ de: 'terminado', a: 'reabierto', comentario: 'Sigue sin prender', usuario: 'Laura · Recepción' });
     expect(d.fotos.filter((f) => f.tipo === 'despues')).toHaveLength(2);
     expect(d.fotos.filter((f) => f.tipo === 'antes')).toHaveLength(1);
     expect(d.materiales).toEqual([expect.objectContaining({ descripcion: 'Bombillo LED', cantidad: 2, valorUnitario: 8000 })]);
@@ -347,7 +349,7 @@ describe('tablero, mis tareas y comentarios', () => {
     expect((await c.pedir(O1, 'POST', `/api/reportes/${rep.id}/comentarios`, { texto: 'Así está hoy', fotos: [f] })).statusCode).toBe(200);
     expect((await c.pedir(O1, 'POST', `/api/reportes/${rep.id}/comentarios`, {})).statusCode).toBe(400);
     const d = (await c.pedir(G, 'GET', `/api/reportes/${rep.id}`)).json();
-    expect(d.comentarios.map((k) => k.usuario)).toEqual(['Laura (Recepción Aladdin)', 'Operador Uno']);
+    expect(d.comentarios.map((k) => k.usuario)).toEqual(['Laura · Recepción', 'Operador Uno']);
     expect(d.comentarios[1].fotos).toHaveLength(1);
     expect(d.nComentarios).toBe(2);
   });
@@ -382,7 +384,7 @@ describe('notificaciones y tareas programadas', () => {
     expect(r.verificados).toBe(rows.length);
     const d = (await c.pedir(G, 'GET', `/api/reportes/${rows[0].id}`)).json();
     expect(d).toMatchObject({ estado: 'verificado', verificacionAuto: true });
-    expect(d.historial.at(-1).comentario).toMatch(/automáticamente/);
+    expect(d.historial.at(-1).comentario).toMatch(/^Cierre automático/);
   });
   it('avisa una sola vez cuando un pendiente se vence', async () => {
     const rep = (await reportar(O1, { titulo: 'Cortina rota', prioridad: 'urgente' })).json();
@@ -406,9 +408,9 @@ describe('cuentas compartidas y correcciones de lógica', () => {
     expect((await c.pedir(R, 'GET', '/api/auth/yo')).json().usuario.persona).toBe('Camila Ruiz');
     const r = await reportar(R, { ubicacionId: hab103Id(), titulo: 'Cortina dañada' });
     expect(r.statusCode, r.body).toBe(200);
-    expect(r.json().reportadoPor).toBe('Camila Ruiz (Recepción Aladdin)');
+    expect(r.json().reportadoPor).toBe('Camila Ruiz · Recepción');
     // Si escribe otro nombre en el reporte, gana el escrito
-    expect((await reportar(R, { ubicacionId: hab103Id(), titulo: 'Silla rota', nombreReportante: 'Laura' })).json().reportadoPor).toBe('Laura (Recepción Aladdin)');
+    expect((await reportar(R, { ubicacionId: hab103Id(), titulo: 'Silla rota', nombreReportante: 'Laura' })).json().reportadoPor).toBe('Laura · Recepción');
     await c.pedir(R, 'PUT', '/api/auth/persona', { persona: 'Laura' });
   });
   it('6.1: fuera de servicio sube sola a «Muy urgente», salvo que se escriba el motivo', async () => {
@@ -459,7 +461,8 @@ describe('cuentas compartidas y correcciones de lógica', () => {
     await app.tareas.ejecutar();
     const n = (await notis(J)).filas.filter((x) => x.reporteId === r.id && x.tipo === 'compromiso');
     expect(n).toHaveLength(1);
-    expect(n[0].titulo).toMatch(/fecha de compromiso/);
+    expect(n[0].titulo).toMatch(/^MOTEL ALADDIN · Hab\. 103 · /);
+    expect(n[0].texto).toMatch(/fecha de compromiso/);
   });
 });
 
@@ -468,7 +471,7 @@ describe('importación desde Excel', () => {
     habitaciones: [['Unidad', 'Habitación', 'Tipo'], ['ALD', '301', 'Suite'], ['ALD', '302', ''], ['HOL', '201', 'Suite']],
     areas: [['Unidad', 'Área'], ['HOL', 'Terraza']],
     usuarios: [['Usuario', 'Cédula', 'Nombre', 'Rol', 'Unidades', 'Compartido'], ['Recepcion.HOL', '', 'Camila Prueba', 'Recepción', 'HOL', 'sí'],
-      ['', '1.000.000.201', 'Mario Prueba', 'Operador', 'ALD, HOL', ''], ['con espacio', '', 'Malo', 'Operador', 'ALD', '']],
+      ['', '1.000.000.201', 'Mario Prueba', 'Operador', 'ALD, HOL', ''], ['con#signo', '', 'Malo', 'Operador', 'ALD', '']],
   };
   it('muestra vista previa con errores y omite lo que ya existe', async () => {
     const r = (await c.pedir(G, 'POST', '/api/importar', { hojas })).json();

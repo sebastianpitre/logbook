@@ -5,7 +5,7 @@ import { leerAjustes, usuariosDeUnidad } from './comun.js';
 import { PENDIENTES } from './logic/constantes.js';
 import { hoyBogota } from './logic/fechas.js';
 import { limpiarFotosSueltas } from './fotos.js';
-import { leerReporte, lugar } from './reportes.js';
+import { leerReporte } from './reportes.js';
 import { resolverAvisos } from './notificaciones.js';
 
 export function crearTareas({ db, eventos, notificar, log, dirFotos, extras = [] }) {
@@ -24,7 +24,7 @@ export function crearTareas({ db, eventos, notificar, log, dirFotos, extras = []
         if (!r.rowCount) return false;
         await c.query('update bloqueos set hasta = now() where reporte_id = $1 and hasta is null', [id]);
         await c.query(`insert into reporte_historial (reporte_id, accion, de_estado, a_estado, comentario, datos) values ($1, 'verificar', 'terminado', 'verificado', $2, '{"automatico": true}')`,
-          [id, `Verificado automáticamente: nadie lo verificó en ${horasVerificacionAuto} h.`]);
+          [id, `Cierre automático: nadie lo verificó en ${horasVerificacionAuto} h.`]);
         return true;
       });
       if (ok) { const rep = await leerReporte(db, id); eventos.emitir({ tipo: 'reporte', unidadId: rep.unidadId, id }); }
@@ -45,7 +45,7 @@ export function crearTareas({ db, eventos, notificar, log, dirFotos, extras = []
     for (const { id } of rows) {
       const rep = await leerReporte(db, id);
       await notificar({ usuarios: await usuariosDeUnidad(db, rep.unidadId, ['jefe', 'gerencia']), reporte: rep, tipo: 'vencido',
-        titulo: `Vencido: ${rep.codigo}`, texto: `${rep.titulo} · ${lugar(rep)} (${rep.sigla})${rep.responsable ? ` · ${rep.responsable}` : ' · sin asignar'}` });
+        motivo: 'Vencido', detalle: rep.responsable || 'sin asignar' });
       eventos.emitir({ tipo: 'reporte', unidadId: rep.unidadId, id });
     }
     return rows.length;
@@ -69,8 +69,7 @@ export function crearTareas({ db, eventos, notificar, log, dirFotos, extras = []
       const horas = Math.max(1, Math.floor((Date.now() - new Date(rep.creado).getTime()) / 3600e3));
       const hace = horas < 24 ? `hace ${horas} ${horas === 1 ? 'hora' : 'horas'}` : `hace ${Math.floor(horas / 24)} ${Math.floor(horas / 24) === 1 ? 'día' : 'días'}`;
       await notificar({ usuarios: await usuariosDeUnidad(db, rep.unidadId, ['jefe', 'gerencia']), reporte: rep, tipo: 'sin_asignar',
-        titulo: `Sin responsable ${hace}: ${rep.codigo}`,
-        texto: `${rep.prioridad === 'muy_urgente' ? 'Muy urgente' : 'Pendiente'}${vencido ? ', vencido' : ''} · ${rep.titulo} · ${lugar(rep)} (${rep.sigla}). Nadie lo ha tomado: asígnelo.` });
+        motivo: `Sin responsable ${hace}`, detalle: `${rep.prioridad === 'muy_urgente' ? 'muy urgente' : 'pendiente'}${vencido ? ', vencido' : ''}. Nadie lo ha tomado: asígnelo` });
     }
     return rows.length;
   }
@@ -85,8 +84,7 @@ export function crearTareas({ db, eventos, notificar, log, dirFotos, extras = []
     for (const { id } of rows) {
       const rep = await leerReporte(db, id);
       const usuarios = [...(await usuariosDeUnidad(db, rep.unidadId, ['jefe', 'gerencia'])), ...(rep.responsableId ? [rep.responsableId] : [])];
-      await notificar({ usuarios, reporte: rep, tipo: 'compromiso', titulo: `Se pasó la fecha de compromiso: ${rep.codigo}`,
-        texto: `${rep.titulo} · ${lugar(rep)} (${rep.sigla}) · esperando a ${rep.esperaQuien || 'un tercero'}` });
+      await notificar({ usuarios, reporte: rep, tipo: 'compromiso', motivo: 'Se pasó la fecha de compromiso', detalle: `esperando a ${rep.esperaQuien || 'un tercero'}` });
       eventos.emitir({ tipo: 'reporte', unidadId: rep.unidadId, id });
     }
     return rows.length;

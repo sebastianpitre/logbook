@@ -1,7 +1,7 @@
 // Sección 9: usuarios, roles y permisos. Todo esto es exclusivo del Superadministrador y nunca se delega.
 // Para los demás estas rutas no existen (responden 404, sin revelar nada).
 import { tx } from './db.js';
-import { invalido, noEncontrado, exigirSuper, hashClave, claveInicial } from './auth.js';
+import { invalido, noEncontrado, exigirSuper, hashClave, claveInicial, olvidarEquipos, resolverBloqueo } from './auth.js';
 import { auditar } from './auditoria.js';
 import { NOMBRE_ROL, cedulaValida, limpiarCedula, limpiarUsuario, usuarioValido } from './logic/constantes.js';
 import { CLAVES, AGREGADOS_DESPUES, PERMISOS, ROLES_INICIALES, SUPERADMIN, esPermiso, permisosEfectivos } from './logic/permisos.js';
@@ -286,6 +286,8 @@ export function rutasUsuarios(app, { db, eventos, cerrarSesiones }) {
     await db.query('update usuarios set clave_hash = $2, debe_cambiar_clave = true, intentos_fallidos = 0, bloqueado_hasta = null where id = $1', [actual.id, await hashClave(clave)]);
     const { rows } = await db.query('select id from sesiones where usuario_id = $1', [actual.id]);
     await cerrarSesiones(rows.map((x) => x.id), 'cerrada_admin');
+    await olvidarEquipos(db, actual.id);
+    await resolverBloqueo(db, actual.id);
     await auditar(db, req, 'clave_restablecida', { id: actual.id, usuario: actual.usuario, nombre: actual.nombre });
     return { usuario: actual.usuario, clave };
   });
@@ -294,6 +296,7 @@ export function rutasUsuarios(app, { db, eventos, cerrarSesiones }) {
     exigirSuper(req);
     const actual = await unUsuario(req.params.id);
     await db.query('update usuarios set intentos_fallidos = 0, bloqueado_hasta = null where id = $1', [actual.id]);
+    await resolverBloqueo(db, actual.id);
     await auditar(db, req, 'usuario_desbloqueado', { id: actual.id, usuario: actual.usuario, nombre: actual.nombre });
     return { ok: true };
   });

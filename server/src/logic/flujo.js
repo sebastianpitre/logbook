@@ -1,6 +1,6 @@
 // Flujo de estados de un pendiente: qué acción se puede hacer, desde qué estado, quién y con qué datos.
 // El servidor rechaza todo lo que no esté aquí; la web lo usa para mostrar solo los botones válidos.
-import { ABIERTOS, PENDIENTES, PRIORIDAD_FUERA_DE_SERVICIO } from './constantes.js';
+import { ABIERTOS, MINUTOS_INICIO_DUDOSO, PENDIENTES, PRIORIDAD_FUERA_DE_SERVICIO } from './constantes.js';
 import { tiene } from './permisos.js';
 
 export const ACCIONES = {
@@ -20,6 +20,15 @@ export const ACCIONES = {
 /** Acciones que un operador solo puede hacer si el pendiente es suyo. */
 const SOLO_RESPONSABLE = ['esperar', 'reanudar', 'terminar'];
 
+/** El usuario es quien tiene el trabajo a cargo o quien lo terminó. */
+export const esSuTrabajo = (reporte, usuario) => !!usuario && [reporte.responsableId, reporte.terminadoPorId].includes(usuario.id);
+
+/** §6.3 ¿Hay que preguntar a qué hora empezó? (terminó menos de 5 minutos después de iniciar, o nunca lo inició). */
+export function inicioDudoso(reporte, ahora = Date.now()) {
+  if (reporte.inicioDeclarado) return false;
+  return !reporte.iniciadoEn || ahora - new Date(reporte.iniciadoEn).getTime() < MINUTOS_INICIO_DUDOSO * 60000;
+}
+
 /**
  * ¿Puede `usuario` ({id, rol}) hacer `accion` sobre `reporte` ({estado, responsableId})?
  * Devuelve null si puede, o el motivo en texto si no.
@@ -27,7 +36,12 @@ const SOLO_RESPONSABLE = ['esperar', 'reanudar', 'terminar'];
 export function motivoNoPuede(accion, reporte, usuario) {
   const a = ACCIONES[accion];
   if (!a) return 'Acción desconocida.';
-  if (!usuario || !tiene(usuario, a.permiso)) return 'No tiene permiso para esta acción.';
+  // §6.1 Nadie verifica su propio trabajo; en cambio, quien reportó sí puede decir si quedó bien
+  const revisa = ['verificar', 'reabrir'].includes(accion) && reporte.estado === 'terminado';
+  if (accion === 'verificar' && esSuTrabajo(reporte, usuario)) return 'Nadie verifica su propio trabajo: lo revisa quien reportó, Recepción o el Administrador del motel.';
+  const esReportante = revisa && !!usuario && reporte.reportadoPorId === usuario.id && !esSuTrabajo(reporte, usuario) && tiene(usuario, 'pendientes.reportar')
+    && !tiene(String(usuario.rol), a.permiso); // si su rol lo trae de fábrica y no lo tiene, es porque se lo quitaron: se respeta
+  if (!usuario || !(tiene(usuario, a.permiso) || esReportante)) return 'No tiene permiso para esta acción.';
   if (a.de && !a.de.includes(reporte.estado)) return `No se puede «${a.nombre.toLowerCase()}» un pendiente en estado ${reporte.estado.replace('_', ' ')}.`;
   // Quien no asigna (técnico) solo trabaja lo suyo o lo que nadie tiene
   if (!tiene(usuario, 'pendientes.asignar')) {
@@ -99,7 +113,8 @@ export function validarAccion(accion, reporte, usuario, datos = {}) {
       if (!responsableId) responsableId = usuario.id;
       break;
     case 'reabrir':
-      if (!texto(datos.comentario)) return { error: 'Escriba por qué se reabre.' };
+      // «Sigue dañado» (al revisar lo terminado) pide una foto; reabrir algo ya cerrado pide escribir el motivo
+      if (reporte.estado === 'terminado') { if (!datos.fotos?.length) return { error: 'Tome una foto de cómo está el daño.' }; } else if (!texto(datos.comentario)) return { error: 'Escriba por qué se reabre.' };
       break;
     case 'anular':
       if (!texto(datos.motivo)) return { error: 'Escriba el motivo de la anulación.' };

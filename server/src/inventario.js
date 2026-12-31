@@ -673,7 +673,7 @@ export function rutasInventario(app, { db, eventos, dirFotos, notificar }) {
     const empresa = await leerEmpresa(db, dirFotos);
     const base = urlPublica(req);
     const tam = String(req.query.tam || '5x3').split('x').map(Number);
-    const pdf = await pdfEtiquetas({ activos: rows.map((h) => ({ codigo: h.codigo, nombre: h.nombre, clase: TIPOS_HERRAMIENTA[h.tipo], unidad: h.sigla, ubicacion: [h.sigla, h.bodega].filter(Boolean).join(' · ') })),
+    const pdf = await pdfEtiquetas({ activos: rows.map((h) => ({ codigo: h.codigo, nombre: h.nombre, clase: TIPOS_HERRAMIENTA[h.tipo], unidad: h.unidad, color: empresa.colores[h.unidad], ubicacion: h.bodega || '' })),
       url: (codigo) => `${base}/herramienta/${encodeURIComponent(codigo)}`, ancho: tam[0] || 5, alto: tam[1] || 3, logo: empresa.logo, empresa: empresa.nombreCorto });
     nombreArchivo(reply, 'Etiquetas de herramientas.pdf', { descargar: req.query.descargar === '1' }).type('application/pdf');
     return reply.send(pdf);

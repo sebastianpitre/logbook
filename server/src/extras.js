@@ -3,6 +3,8 @@ import { tx } from './db.js';
 import { invalido, noEncontrado, prohibido, exigirUnidad, nombreActor } from './auth.js';
 import { auditar } from './auditoria.js';
 import { crearReporte, leerReporte, avisarNuevo } from './reportes.js';
+import { crearRutina, leerRutina } from './rutinas.js';
+import { hastaDe, limpiarLista, listaDe } from './logic/rutinas.js';
 import { adjuntarFotos } from './fotos.js';
 import { ABIERTOS } from './logic/constantes.js';
 import { esFechaValida, hoyBogota, siguienteFecha } from './logic/fechas.js';
@@ -32,8 +34,11 @@ export async function sembrarChequeo(db) {
   }
 }
 
-/** Crea los pendientes de las tareas preventivas que vencen hoy o antes. Avanza la próxima fecha. */
-export async function generarPreventivos(db, { eventos, notificar }, { soloId = null, forzar = false } = {}) {
+/**
+ * Crea las rutinas de los repetitivos que tocan hoy o antes y avanza la próxima fecha. §7: es una rutina (RUT-HOL-0001),
+ * no un daño, y si el servidor estuvo apagado varios días solo queda la más reciente: no se acumulan.
+ */
+export async function generarPreventivos(db, { eventos }, { soloId = null, forzar = false } = {}) {
   const hoy = hoyBogota();
   const { rows } = await db.query(
     `select p.id from preventivos p join unidades u on u.id = p.unidad_id join ubicaciones ub on ub.id = p.ubicacion_id
@@ -44,22 +49,23 @@ export async function generarPreventivos(db, { eventos, notificar }, { soloId = 
       const { rows: [x] } = await c.query('select * from preventivos where id = $1 and activo and ($3::boolean or proxima <= $2) for update skip locked', [id, hoy, forzar]);
       if (!x) return null;
       const { rows: [resp] } = x.responsable_id ? await c.query('select id from usuarios where id = $1 and activo', [x.responsable_id]) : { rows: [] };
-      const r = await crearReporte(c, {
-        unidadId: x.unidad_id, ubicacionId: x.ubicacion_id, categoriaId: x.categoria_id, equipoId: x.equipo_id, titulo: x.titulo,
-        descripcion: x.descripcion, prioridad: x.prioridad, fotos: [], origen: 'preventivo', preventivoId: x.id, reportadoPor: null, responsableId: resp?.id || null,
-      });
+      let proxima = x.proxima, fecha = hoy, hasta = hoy;
       if (!forzar) {
-        let proxima = x.proxima;
-        while (proxima <= hoy) proxima = siguienteFecha(proxima, x.cada, x.unidad_tiempo);
+        while (proxima <= hoy) { fecha = proxima; proxima = siguienteFecha(proxima, x.cada, x.unidad_tiempo); }
+        hasta = hastaDe(fecha, x.cada, x.unidad_tiempo);
+        await c.query(`update rutinas set estado = 'no_realizada' where preventivo_id = $1 and estado = 'pendiente'`, [x.id]);
+      }
+      const r = await crearRutina(c, { unidadId: x.unidad_id, ubicacionId: x.ubicacion_id, categoriaId: x.categoria_id, equipoId: x.equipo_id, titulo: x.titulo,
+        descripcion: x.descripcion, preventivoId: x.id, responsableId: resp?.id || null, fecha, hasta, lista: listaDe(x.titulo, x.lista) });
+      if (!forzar) {
         await c.query('update preventivos set proxima = $2, ultima_generacion = $3 where id = $1', [x.id, proxima, x.proxima]);
       } else await c.query('update preventivos set ultima_generacion = $2 where id = $1', [x.id, hoy]);
       return r.id;
     });
     if (nuevo) {
-      const rep = await leerReporte(db, nuevo);
-      eventos.emitir({ tipo: 'reporte', unidadId: rep.unidadId, id: rep.id });
-      await avisarNuevo(db, notificar, rep, null);
-      creados.push(rep);
+      const rut = await leerRutina(db, nuevo);
+      eventos.emitir({ tipo: 'rutina', unidadId: rut.unidadId, id: rut.id });
+      creados.push(rut);
     }
   }
   return creados;
@@ -69,7 +75,7 @@ const mapPreventivo = (r) => ({
   id: r.id, unidadId: r.unidad_id, unidad: r.unidad, ubicacionId: r.ubicacion_id, ubicacion: r.ubicacion, ubicacionClase: r.ubicacion_clase,
   equipoId: r.equipo_id, equipo: r.equipo, categoriaId: r.categoria_id, categoria: r.categoria, titulo: r.titulo, descripcion: r.descripcion,
   prioridad: r.prioridad, cada: r.cada, unidadTiempo: r.unidad_tiempo, proxima: r.proxima, responsableId: r.responsable_id, responsable: r.responsable,
-  activo: r.activo, ultimaGeneracion: r.ultima_generacion, ultimoReporte: r.ultimo_id ? { id: r.ultimo_id, codigo: r.ultimo_codigo, estado: r.ultimo_estado } : null,
+  activo: r.activo, ultimaGeneracion: r.ultima_generacion, lista: listaDe(r.titulo, r.lista), ultimaRutina: r.ultimo_id ? { id: r.ultimo_id, codigo: r.ultimo_codigo, estado: r.ultimo_estado } : null,
 });
 
 export function rutasExtras(app, { db, eventos, notificar }) {
@@ -79,7 +85,7 @@ export function rutasExtras(app, { db, eventos, notificar }) {
       concat_ws(' · ', e.tipo, e.nombre) as equipo, ult.id as ultimo_id, ult.codigo as ultimo_codigo, ult.estado as ultimo_estado
     from preventivos p join unidades u on u.id = p.unidad_id join ubicaciones ub on ub.id = p.ubicacion_id join categorias c on c.id = p.categoria_id
     left join usuarios us on us.id = p.responsable_id left join equipos e on e.id = p.equipo_id
-    left join lateral (select id, codigo, estado from reportes r where r.preventivo_id = p.id order by r.id desc limit 1) ult on true`;
+    left join lateral (select id, codigo, estado from rutinas r where r.preventivo_id = p.id order by r.id desc limit 1) ult on true`;
 
   app.get('/api/preventivos', async (req) => {
     if (!P.preventivo(req.usuario)) throw prohibido();
@@ -90,7 +96,9 @@ export function rutasExtras(app, { db, eventos, notificar }) {
   const esquemaPrev = { type: 'object', additionalProperties: false, properties: {
     ubicacionId: { type: 'integer' }, equipoId: { type: ['integer', 'null'] }, categoriaId: { type: 'integer' }, titulo: { type: 'string', minLength: 3, maxLength: 80 },
     descripcion: { type: ['string', 'null'], maxLength: 1000 }, prioridad: { type: 'string', maxLength: 20 }, cada: { type: 'integer', minimum: 1, maximum: 365 },
-    unidadTiempo: { enum: ['dias', 'semanas', 'meses'] }, proxima: { type: 'string', maxLength: 10 }, responsableId: { type: ['integer', 'null'] }, activo: { type: 'boolean' } } };
+    unidadTiempo: { enum: ['dias', 'semanas', 'meses'] }, proxima: { type: 'string', maxLength: 10 }, responsableId: { type: ['integer', 'null'] }, activo: { type: 'boolean' },
+    lista: { type: ['array', 'null'], maxItems: 15, items: { type: 'object', additionalProperties: false, properties: { clave: { type: 'string', maxLength: 40 }, texto: { type: 'string', maxLength: 80 }, tipo: { enum: ['si', 'numero', 'foto'] }, unidad: { type: 'string', maxLength: 12 } } } } } };
+  const listaJson = (l) => { const x = limpiarLista(l); return x ? JSON.stringify(x) : null; };
 
   async function validarPrev(req, b, actual = {}) {
     const ubicacionId = b.ubicacionId ?? actual.ubicacion_id;
@@ -117,9 +125,9 @@ export function rutasExtras(app, { db, eventos, notificar }) {
     if (!P.preventivo(req.usuario)) throw prohibido();
     const b = req.body;
     const ub = await validarPrev(req, b);
-    const { rows: [p] } = await db.query(`insert into preventivos (unidad_id, ubicacion_id, equipo_id, categoria_id, titulo, descripcion, prioridad, cada, unidad_tiempo, proxima, responsable_id)
-      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning id`,
-    [ub.unidad_id, ub.id, b.equipoId || null, b.categoriaId, b.titulo.trim(), b.descripcion?.trim() || null, b.prioridad, b.cada, b.unidadTiempo, b.proxima, b.responsableId || null]);
+    const { rows: [p] } = await db.query(`insert into preventivos (unidad_id, ubicacion_id, equipo_id, categoria_id, titulo, descripcion, prioridad, cada, unidad_tiempo, proxima, responsable_id, lista)
+      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) returning id`,
+    [ub.unidad_id, ub.id, b.equipoId || null, b.categoriaId, b.titulo.trim(), b.descripcion?.trim() || null, b.prioridad, b.cada, b.unidadTiempo, b.proxima, b.responsableId || null, listaJson(b.lista)]);
     await auditar(db, req, 'preventivo_creado', { id: p.id, titulo: b.titulo });
     return mapPreventivo((await db.query(`${SQL_PREV} where p.id = $1`, [p.id])).rows[0]);
   });
@@ -133,22 +141,24 @@ export function rutasExtras(app, { db, eventos, notificar }) {
     const ub = await validarPrev(req, b, actual);
     await db.query(`update preventivos set unidad_id = $2, ubicacion_id = $3, equipo_id = $4, categoria_id = coalesce($5, categoria_id), titulo = coalesce($6, titulo),
       descripcion = case when $7::boolean then $8 else descripcion end, prioridad = coalesce($9, prioridad), cada = coalesce($10, cada), unidad_tiempo = coalesce($11, unidad_tiempo),
-      proxima = coalesce($12, proxima), responsable_id = $13, activo = coalesce($14, activo) where id = $1`,
+      proxima = coalesce($12, proxima), responsable_id = $13, activo = coalesce($14, activo), lista = case when $15::boolean then $16 else lista end where id = $1`,
     [actual.id, ub.unidad_id, ub.id, b.equipoId === undefined ? actual.equipo_id : b.equipoId, b.categoriaId ?? null, b.titulo?.trim() ?? null, 'descripcion' in b,
       b.descripcion?.trim() || null, b.prioridad ?? null, b.cada ?? null, b.unidadTiempo ?? null, b.proxima ?? null,
-      b.responsableId === undefined ? actual.responsable_id : b.responsableId, b.activo ?? null]);
+      b.responsableId === undefined ? actual.responsable_id : b.responsableId, b.activo ?? null, 'lista' in b, listaJson(b.lista)]);
     await auditar(db, req, 'preventivo_editado', { id: actual.id, cambios: b });
     return mapPreventivo((await db.query(`${SQL_PREV} where p.id = $1`, [actual.id])).rows[0]);
   });
 
-  // Crear ya el pendiente (sin mover la programación)
+  // Crear ya una rutina para hoy (sin mover la programación)
   app.post('/api/preventivos/:id/generar', async (req) => {
     if (!P.preventivo(req.usuario)) throw prohibido();
     const { rows: [p] } = await db.query('select unidad_id, activo from preventivos where id = $1', [Number(req.params.id) || 0]);
     if (!p) throw noEncontrado();
     exigirUnidad(req, p.unidad_id);
     if (!p.activo) throw invalido('La tarea está desactivada.');
-    const [rep] = await generarPreventivos(db, { eventos, notificar }, { soloId: Number(req.params.id), forzar: true });
+    const { rows: [ya] } = await db.query(`select codigo from rutinas where preventivo_id = $1 and estado = 'pendiente' and hasta >= $2`, [Number(req.params.id), hoyBogota()]);
+    if (ya) throw invalido(`Ya está por hacer (${ya.codigo}).`);
+    const [rep] = await generarPreventivos(db, { eventos }, { soloId: Number(req.params.id), forzar: true });
     return rep;
   });
 

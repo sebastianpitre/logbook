@@ -121,6 +121,14 @@ export function calcularIndicadores({ reportes, bloqueos = [], prioridades = [],
   const cumplidos = resueltos.filter(cumple).length;
   const cumplimiento = { n: resueltos.length, cumplidos, pct: pct(cumplidos, resueltos.length), porPrioridad };
 
+  // §6.2 Cuántos se cerraron solos porque nadie los verificó, y §6.4 en cuántos no se registró si hubo repuestos
+  const auto = cerradosRango.filter((r) => r.verificacionAuto).length;
+  const cierreAutomatico = { n: auto, cerrados: cerradosRango.length, pct: pct(auto, cerradosRango.length) };
+  const conCierre = validos.filter((r) => enRango(r.terminadoEn));
+  const repuestos = { terminados: conCierre.length, si: conCierre.filter((r) => r.usoRepuestos === true || Number(r.costo) > 0).length,
+    no: conCierre.filter((r) => r.usoRepuestos === false && !(Number(r.costo) > 0)).length,
+    sinRegistrar: conCierre.filter((r) => r.usoRepuestos == null && !(Number(r.costo) > 0)).length };
+
   const algunaVezTerminados = creadosRango.filter((r) => r.terminadoEn != null || Number(r.vecesReabierto) > 0);
   const reabiertos = algunaVezTerminados.filter((r) => Number(r.vecesReabierto) > 0).length;
   const retrabajo = { terminados: algunaVezTerminados.length, reabiertos, pct: pct(reabiertos, algunaVezTerminados.length) };
@@ -247,6 +255,8 @@ export function calcularIndicadores({ reportes, bloqueos = [], prioridades = [],
     tiempos,
     cumplimiento,
     vencidos: vencidos.slice(0, 50).map((r) => ({ id: r.id, codigo: r.codigo, titulo: r.titulo, ubicacion: r.ubicacion, unidad: r.unidad, prioridad: r.prioridad, responsable: r.responsable, horasVencido: redondear(r.horasVencido) })),
+    cierreAutomatico,
+    repuestos,
     antiguedad: antiguedad.map(({ clave, nombre, n }) => ({ clave, nombre, n })),
     retrabajo,
     fueraServicio,

@@ -1,10 +1,12 @@
 // Consultas y transformaciones compartidas por los módulos del servidor.
 import { AJUSTES_POR_DEFECTO } from './logic/constantes.js';
+import { personaCorta, colorInicial } from './logic/unidades.js';
 
 export const SQL_REPORTE = `
 select r.*, u.sigla, u.nombre as unidad_nombre, ub.nombre as ubicacion, ub.clase as ubicacion_clase, ub.tipo as ubicacion_tipo,
        c.nombre as categoria, c.icono as categoria_icono,
        resp.nombre as responsable, rep.nombre as reportado_por_nombre, rep.compartido as reportado_compartido,
+       rolrep.nombre as reportado_rol, term.nombre as terminado_por_nombre, rut.codigo as rutina_codigo, u.color as unidad_color,
        (select f.id from reporte_fotos f where f.reporte_id = r.id and f.tipo = 'antes' order by f.id limit 1) as foto_id,
        (select count(*) from comentarios k where k.reporte_id = r.id)::int as n_comentarios,
        coalesce((select sum(m.cantidad * m.valor_unitario) from materiales m where m.reporte_id = r.id), 0) + r.costo_contratista + r.costo_mano_obra as costo
@@ -13,11 +15,14 @@ select r.*, u.sigla, u.nombre as unidad_nombre, ub.nombre as ubicacion, ub.clase
   join ubicaciones ub on ub.id = r.ubicacion_id
   join categorias c on c.id = r.categoria_id
   left join usuarios resp on resp.id = r.responsable_id
-  left join usuarios rep on rep.id = r.reportado_por`;
+  left join usuarios rep on rep.id = r.reportado_por
+  left join roles rolrep on rolrep.codigo = rep.rol
+  left join usuarios term on term.id = r.terminado_por
+  left join rutinas rut on rut.id = r.rutina_id`;
 
 export function mapReporte(r) {
   const reportadoPor = r.nombre_reportante
-    ? (r.reportado_por_nombre && r.reportado_compartido ? `${r.nombre_reportante} (${r.reportado_por_nombre})` : r.nombre_reportante)
+    ? (r.reportado_compartido ? personaCorta(r.nombre_reportante, r.reportado_por_nombre, r.reportado_rol) : r.nombre_reportante)
     : r.reportado_por_nombre || (r.origen === 'preventivo' ? 'Mantenimiento preventivo' : null);
   return {
     id: r.id, codigo: r.codigo, numero: r.numero, unidadId: r.unidad_id, sigla: r.sigla, unidad: r.unidad_nombre,
@@ -33,7 +38,8 @@ export function mapReporte(r) {
     fotoId: r.foto_id ?? null, nComentarios: r.n_comentarios ?? 0, costo: Number(r.costo ?? 0),
     contratista: r.contratista, costoContratista: Number(r.costo_contratista ?? 0), costoManoObra: Number(r.costo_mano_obra ?? 0), actualizado: r.actualizado,
     esperaQuien: r.espera_quien ?? null, esperaProveedorId: r.espera_proveedor_id ?? null, esperaCompromiso: r.espera_compromiso ?? null,
-    motivoPrioridad: r.motivo_prioridad ?? null,
+    motivoPrioridad: r.motivo_prioridad ?? null, terminadoPorId: r.terminado_por ?? null, terminadoPor: r.terminado_por_nombre ?? null,
+    inicioDeclarado: !!r.inicio_declarado, usoRepuestos: r.uso_repuestos ?? null, rutinaId: r.rutina_id ?? null, rutina: r.rutina_codigo ?? null,
   };
 }
 
@@ -68,6 +74,9 @@ export async function usuariosDeUnidad(db, unidadId, roles) {
   return rows;
 }
 
+/** Quién hizo algo, para mostrar: «Jenny · Recepción» en una cuenta compartida; el nombre, en una personal. */
+export const quien = (nombreActor, cuenta, rol) => (nombreActor ? personaCorta(nombreActor, cuenta, rol) : cuenta || null);
+
 export const entero = (v) => (v == null || v === '' ? null : Number.isInteger(Number(v)) ? Number(v) : null);
 
 /** Dirección pública de la app (para los QR): URL_PUBLICA del .env o, si no hay, la de la petición. */
@@ -88,6 +97,8 @@ export async function leerEmpresa(db, dirFotos) {
   if (e.logo) {
     try { logo = await import('node:fs/promises').then((f) => f.readFile(`${dirFotos}/${e.logo}`)); } catch { logo = null; }
   }
-  return { razonSocial: e.razonSocial || '', nit: e.nit || '', direccion: e.direccion || '', telefono: e.telefono || '', logoArchivo: e.logo || null, logo,
+  // §2.6 Color de cada motel para la franja del encabezado de los PDF
+  const { rows: us } = await db.query('select nombre, color from unidades');
+  return { colores: Object.fromEntries(us.map((u) => [u.nombre, u.color || colorInicial(u.nombre)])), razonSocial: e.razonSocial || '', nit: e.nit || '', direccion: e.direccion || '', telefono: e.telefono || '', logoArchivo: e.logo || null, logo,
     nombreCorto: e.nombreCorto || e.razonSocial || 'Logbook', unidades: e.unidades || {} };
 }

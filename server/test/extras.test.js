@@ -77,23 +77,24 @@ describe('mantenimiento preventivo', () => {
     const p = (await c.pedir(J, 'POST', '/api/preventivos', base)).json();
     expect(p).toMatchObject({ titulo: 'Limpiar filtros de la campana', unidad: 'Motel B', activo: true });
   });
-  it('la tarea programada crea el pendiente en la fecha y pasa la próxima al mes siguiente', async () => {
+  it('la tarea programada crea la rutina en la fecha y pasa la próxima al mes siguiente', async () => {
     const r = await app.tareas.ejecutar();
     expect(r.preventivos).toBe(1);
     const p = (await c.pedir(J, 'GET', '/api/preventivos')).json()[0];
     expect(p.proxima).toBe(sumarMeses(sumarDias(hoyBogota(), -1), 1));
-    expect(p.ultimoReporte.codigo).toBe('MB-0001');
-    const rep = (await c.pedir(J, 'GET', `/api/reportes/${p.ultimoReporte.id}`)).json();
-    expect(rep).toMatchObject({ origen: 'preventivo', reportadoPor: 'Mantenimiento preventivo', estado: 'reportado' });
+    expect(p.ultimaRutina.codigo).toBe('RUT-MB-0001');
+    const rut = (await c.pedir(J, 'GET', `/api/rutinas/${p.ultimaRutina.id}`)).json();
+    expect(rut).toMatchObject({ estado: 'pendiente', fecha: sumarDias(hoyBogota(), -1), titulo: 'Limpiar filtros de la campana' });
+    expect((await c.pedir(J, 'GET', '/api/reportes?estado=todos&q=campana')).json().total).toBe(0); // no es un daño
     expect((await app.tareas.ejecutar()).preventivos).toBe(0); // no repite
   });
-  it('con responsable queda asignado; «generar ahora» no mueve la programación', async () => {
+  it('con responsable queda a su nombre; «crear ya» no mueve la programación', async () => {
     const p = (await c.pedir(J, 'POST', '/api/preventivos', { ubicacionId: hab.id, categoriaId: cats['Jacuzzi o sauna'], titulo: 'Revisar bomba del jacuzzi', prioridad: 'normal', cada: 2, unidadTiempo: 'semanas', proxima: sumarDias(hoyBogota(), 10), responsableId: O.id })).json();
     const r = (await c.pedir(J, 'POST', `/api/preventivos/${p.id}/generar`)).json();
-    expect(r).toMatchObject({ estado: 'asignado', responsable: 'Operador Prueba', origen: 'preventivo' });
+    expect(r).toMatchObject({ estado: 'pendiente', responsable: 'Operador Prueba', fecha: hoyBogota() });
+    expect((await c.pedir(J, 'POST', `/api/preventivos/${p.id}/generar`)).statusCode).toBe(400); // ya está por hacer
     expect((await c.pedir(J, 'GET', '/api/preventivos')).json().find((x) => x.id === p.id).proxima).toBe(sumarDias(hoyBogota(), 10));
-    const n = (await c.pedir(O, 'GET', '/api/notificaciones')).json().filas;
-    expect(n.some((x) => x.reporteId === r.id && x.tipo === 'asignado')).toBe(true);
+    expect((await c.pedir(O, 'GET', '/api/rutinas/hoy')).json().map((x) => x.id)).toContain(r.id);
   });
 });
 
