@@ -183,7 +183,7 @@ export async function cargarDemo({ databaseUrl, dirFotos, admin = {}, log = cons
       const unidades = [];
       for (const [nombre, sigla, pisos] of [['Motel Aladdin', 'ALD', [[101, 112]]], ['Motel Hollywood', 'HOL', [[201, 208], [301, 304]]]]) {
         const { rows: [u] } = await c.query('insert into unidades (nombre, sigla) values ($1, $2) returning *', [nombre, sigla]);
-        for (const [i, n] of AREAS_INICIALES.entries()) await c.query(`insert into ubicaciones (unidad_id, clase, nombre, orden) values ($1, 'area', $2, $3)`, [u.id, n, i]);
+        for (const [i, n] of [...AREAS_INICIALES, 'Piscina'].entries()) await c.query(`insert into ubicaciones (unidad_id, clase, nombre, orden) values ($1, 'area', $2, $3)`, [u.id, n, i]);
         for (const [a, b] of pisos) for (let n = a; n <= b; n++) {
           const tipo = n % 4 === 0 ? 'Suite' : n % 3 === 0 ? 'Jacuzzi' : 'Sencilla';
           await c.query(`insert into ubicaciones (unidad_id, clase, nombre, tipo) values ($1, 'habitacion', $2, $3)`, [u.id, String(n), tipo]);
@@ -323,6 +323,9 @@ async function cargarExtrasDemo(db) {
       await c.query(`insert into preventivos (unidad_id, ubicacion_id, equipo_id, categoria_id, titulo, prioridad, cada, unidad_tiempo, proxima, responsable_id)
         values ($1,$2,$3,$4,$5,'normal',$6,$7,$8,$9)`, [u.unidad_id, u.id, equipoId, await cat(catNom), titulo, cada, unidad, proxima, resp]);
     };
+    // §7 Rutinas diarias (cada una con su lista: cloro, pH, nivel, limpieza y foto)
+    await prev('ALD', 'Piscina', 'Jacuzzi o sauna', 'Revisar la piscina', 1, 'dias', hoy, null);
+    await prev('HOL', 'Piscina', 'Jacuzzi o sauna', 'Revisar la piscina', 1, 'dias', hoy, null);
     await prev('ALD', 'Cuarto de máquinas', 'Aire acondicionado', 'Limpiar filtros de todos los aires', 1, 'meses', sumarDias(hoy, 6), op1);
     await prev('ALD', 'Cuarto de máquinas', 'Plomería', 'Revisar motobomba principal', 3, 'meses', sumarDias(hoy, 21), op1, bombaAld);
     await prev('ALD', '103', 'Jacuzzi o sauna', 'Limpieza de tuberías del jacuzzi', 2, 'semanas', sumarDias(hoy, 2), op1);

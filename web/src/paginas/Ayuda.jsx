@@ -37,12 +37,12 @@ const SECCIONES = [
   {
     ver: (p, t) => t('pendientes.trabajar'), t: 'Atender pendientes',
     c: <>
-      <p>Todo lo suyo está en <strong>Mis tareas</strong>.</p>
+      <p>Todo lo suyo está en <strong>Mis tareas</strong>, separado por motel (cada uno con su color).</p>
       <ol>
         <li><strong>Tomar</strong>: si hay pendientes sin asignar, tómelos (quedan a su nombre).</li>
         <li><strong>Iniciar</strong>: cuando empiece el trabajo.</li>
         <li><strong>En espera</strong>: si falta un repuesto, un proveedor o una autorización. Indique de quién se espera y la fecha de compromiso.</li>
-        <li><strong>Terminar</strong>: tome la foto del arreglo y escriba qué hizo. Agregue materiales (del inventario si existen), mano de obra o contratista con su valor.</li>
+        <li><strong>Terminar</strong>: tome la foto del arreglo, escriba qué hizo y diga si usó repuestos. Si marcó «Iniciar» hace menos de 5 minutos, le pregunta a qué hora empezó de verdad. Agregue materiales (del inventario si existen), mano de obra o contratista con su valor.</li>
       </ol>
       <p>Use los comentarios para registrar avances, con foto si hace falta. Si lo reabren, vuelve a sus tareas con el comentario de por qué.</p>
     </>,
@@ -56,15 +56,19 @@ const SECCIONES = [
     </ul>,
   },
   {
-    ver: (p, t) => t('pendientes.verificar') || t('pendientes.reabrir'), t: 'Verificar un arreglo',
+    ver: (p, t) => t('pendientes.verificar') || t('pendientes.reabrir'), t: 'Decir si un arreglo quedó bien',
     c: <>
       <ol>
-        <li>Cuando mantenimiento termina, llega un aviso «Terminado: falta verificar».</li>
+        <li>Cuando mantenimiento termina, le llega un aviso para que diga si quedó bien.</li>
         <li>Abra el pendiente, mire la foto de <strong>Después</strong> junto a la de <strong>Antes</strong> y revise la habitación.</li>
-        <li>Si quedó bien, toque <strong>Verificar</strong>. Si no, toque <strong>Reabrir</strong> y escriba qué falta: vuelve al mismo técnico.</li>
+        <li>Toque <strong>Quedó bien</strong> o <strong>Sigue dañado</strong> (con una foto): en ese caso vuelve al mismo técnico.</li>
       </ol>
-      <p>Si nadie verifica en el tiempo configurado, el sistema lo verifica solo y lo deja anotado.</p>
+      <p>Nadie revisa su propio trabajo: lo hace quien reportó, Recepción o el Administrador. Si nadie responde en 48 horas, se cierra solo y queda como «Cierre automático».</p>
     </>,
+  },
+  {
+    ver: (p) => p('misTareas'), t: 'Rutinas de hoy',
+    c: <p>En <strong>Mis tareas</strong> salen las rutinas del día (por ejemplo, la piscina). Toque <strong>Hacer</strong>, llene la lista corta (cloro, pH, nivel, limpieza y foto) y listo. Si encuentra un daño, toque <strong>Reportar daño</strong> dentro de la rutina. La que no se hace queda «No realizada» y no se acumula.</p>,
   },
   { ver: (p, t) => t('pendientes.anular'), t: 'Anular', c: <p>Para duplicados o errores, siempre con motivo. No se borra: queda en el historial.</p> },
   {
@@ -74,7 +78,7 @@ const SECCIONES = [
   {
     ver: (p) => p('cronograma') || p('ejecutarTareas'), t: 'Cronograma',
     c: <>
-      <p>Los mantenimientos fijos (aires, tanques, extintores, colchones…) aparecen en el tablero unos días antes. En <strong>Cronograma</strong> está el año completo por motel (vistas Anual, Lista, Calendario, Planes y Repetitivos).</p>
+      <p>Los mantenimientos fijos (aires, tanques, extintores, colchones…) aparecen en el tablero unos días antes. En <strong>Cronograma</strong> está el año completo por motel (vistas Anual, Lista, Calendario, Planes y Rutinas).</p>
     </>,
   },
   {
@@ -82,10 +86,10 @@ const SECCIONES = [
     c: <p>Abra la tarea, vaya activo por activo (o escanee su QR) y marque actividades, mediciones y resultado. Puede hacerlo en varios días y sin señal. Cuando todos estén marcados, toque «Terminar»: lo «No realizado» pasa solo a una tarea de reprogramación.</p>,
   },
   {
-    ver: (p) => p('crearPlanes') || p('editarPlanes'), t: 'Planes y tareas repetitivas',
+    ver: (p) => p('crearPlanes') || p('editarPlanes'), t: 'Planes y rutinas',
     c: <ul>
       <li><strong>Planes</strong>: un mantenimiento por tipo de activo (aires cada trimestre, tanques cada seis meses) con su formato, responsable y días de aviso.</li>
-      <li><strong>Repetitivos</strong>: pendientes que se crean solos por habitación o área (filtros de la campana, bomba del jacuzzi).</li>
+      <li><strong>Rutinas</strong>: lo que se repite por habitación o área (piscinas, plantas, filtros), con su lista de verificación. No cuentan como daños.</li>
       <li><strong>Mover</strong> una fecha pide motivo y queda en auditoría.</li>
     </ul>,
   },
@@ -107,7 +111,7 @@ const SECCIONES = [
   {
     ver: (p) => p('sistema'), t: 'Administración del sistema',
     c: <ul>
-      <li><strong>Usuarios</strong>: crear, editar, bloquear temporalmente o desactivar; restablecer claves; dar o quitar permisos puntuales; ver y cerrar sesiones; exigir verificación en dos pasos y dar más sesiones.</li>
+      <li><strong>Usuarios</strong>: crear, enviar el <strong>enlace para entrar</strong> por WhatsApp o QR (la persona crea su contraseña), editar, bloquear temporalmente o desactivar; restablecer claves; dar o quitar permisos puntuales; ver y cerrar sesiones; exigir verificación en dos pasos y dar más sesiones.</li>
       <li><strong>Roles y permisos</strong>: roles en columnas y permisos en filas; los cambios aplican de inmediato. Bloquear un rol pide motivo. Topes de usuarios por rol y por motel.</li>
       <li><strong>Empresa, unidades, habitaciones, categorías, clases de activo, tiempos, tarifas, lista de chequeo e importación</strong>.</li>
       <li><strong>Auditoría</strong>: ingresos, dispositivos nuevos, sesiones cerradas, «No fui yo» y cambios de permisos.</li>
@@ -118,6 +122,7 @@ const SECCIONES = [
 
 const SIEMPRE = [
   { t: 'Sin señal', c: <p>Si no hay internet, lo que reporte o marque queda guardado en el celular y se envía solo cuando vuelve la señal, aunque haya tenido que volver a entrar.</p> },
+  { t: 'Entrar con PIN o huella', c: <p>En su celular, abra <strong>Mi cuenta</strong> y active la huella, el rostro o un PIN de 6 números. Sirve solo en ese celular.</p> },
   { t: 'Sesiones y seguridad', c: <p>Puede tener abierta una sesión en un computador y otra en un celular, sin que se cierren por tiempo. Si entra desde otro celular, el anterior se cierra. Cada ingreso desde un equipo nuevo le llega como aviso: si no fue usted, toque <strong>No fui yo</strong>. En <strong>Mi cuenta</strong> ve sus sesiones abiertas.</p> },
   { t: 'Avisos en el celular', c: <p>En <strong>Mi cuenta</strong> toque «Activar avisos». En Android funciona en Chrome y en la app. En iPhone los avisos solo llegan si agrega Logbook a la pantalla de inicio (Safari › Compartir › «Agregar a inicio»).</p> },
 ];

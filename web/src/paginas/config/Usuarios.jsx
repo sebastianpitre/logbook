@@ -123,15 +123,15 @@ export default function Usuarios() {
 /** Enlace de primer ingreso: QR para escanear al lado o mensaje de WhatsApp para enviar. */
 function DialogoEnlace({ e, onCerrar }) {
   const avisar = useAvisos();
-  const mensaje = `Hola, ${e.nombre}. Este es su enlace para entrar a Logbook y crear su contraseña:\n${e.url}\nSu usuario es ${e.usuario}. Sirve una sola vez, hasta el ${formatoFechaHora(e.vence)}.`;
+  const mensaje = `Hola, ${e.nombre}. Este es su enlace para entrar a Logbook y crear su contraseña:\n${e.url}\nSu usuario es ${e.usuario}. Sirve una sola vez, hasta el ${formatoFechaHora(e.vence)}`;
   return (
-    <Modal titulo={`Enlace para ${e.nombre}`} descripcion={`Sirve una sola vez, hasta el ${formatoFechaHora(e.vence)}. La persona crea su contraseña en su celular; nadie más la conoce.`} onCerrar={onCerrar}
+    <Modal titulo={`Enlace para ${e.nombre}`} descripcion={`Sirve una sola vez, hasta el ${formatoFechaHora(e.vence)} La persona crea su contraseña en su celular; nadie más la conoce.`} onCerrar={onCerrar}
       pie={<button className="btn" onClick={onCerrar}>Listo</button>}>
       <div className="pila" style={{ alignItems: 'center' }}>
-        <div className="qr-2p"><CodigoQR texto={e.url} tam={210} /></div>
+        <div className="qr-enlace"><CodigoQR texto={e.url} tam={210} /></div>
         <p className="tenue peq" style={{ textAlign: 'center' }}>Si está al lado, que lo escanee con la cámara. Si no, envíeselo:</p>
         <div className="fila envolver" style={{ justifyContent: 'center' }}>
-          <a className="btn btn-primario" href={`https://wa.me/?text=${encodeURIComponent(mensaje)}`} target="_blank" rel="noreferrer"><Icon n="enviar" />Enviar por WhatsApp</a>
+          <a className="btn btn-primario" href={`https://wa.me/?text=${encodeURIComponent(mensaje)}`} target="_blank" rel="noreferrer"><Icon n="chat" />Enviar por WhatsApp</a>
           <button className="btn" onClick={() => navigator.clipboard?.writeText(mensaje).then(() => avisar('Mensaje copiado.')).catch(() => {})}><Icon n="copiar" />Copiar mensaje</button>
         </div>
       </div>

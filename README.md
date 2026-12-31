@@ -60,7 +60,7 @@ Después, para actualizar: `cd ~/logbook && sudo ./logbook.sh actualizar`.
 ### Flujo de estados
 
 **Reportado → Asignado → En proceso → (En espera) → Terminado → Verificado**, más **Reabierto** y **Anulado**.
-Las transiciones válidas están en `server/src/logic/flujo.js` (con pruebas) y el servidor rechaza cualquier otra. Cada cambio queda en el historial: quién, cuándo, de qué estado a cuál y con qué comentario. Si un terminado no se verifica en 48 h (configurable), se verifica solo y queda anotado.
+Las transiciones válidas están en `server/src/logic/flujo.js` (con pruebas) y el servidor rechaza cualquier otra. Cada cambio queda en el historial: quién, cuándo, de qué estado a cuál y con qué comentario. Nadie verifica su propio trabajo. Si un terminado no se revisa en 48 h (configurable), se cierra solo como «Cierre automático».
 
 ### Notificaciones
 
@@ -68,7 +68,7 @@ Push de la PWA (Web Push, claves VAPID que crea `logbook.sh instalar`) y la mism
 
 - Nuevo **muy urgente** → jefe y operadores de esa unidad.
 - **Asignado** → el operador.
-- **Terminado** → administrador y recepción de esa unidad, para verificar.
+- **Terminado** → quien reportó, administrador y recepción de esa unidad, para decir si quedó bien (nunca a quien hizo el arreglo).
 - **Vencido** → jefe y gerencia (un solo aviso por pendiente).
 - **Fecha de compromiso vencida** de un pendiente en espera → jefe, gerencia y el responsable.
 
@@ -117,6 +117,8 @@ El documento «Logbook – Requerimientos de mejora para el programador» se ent
 | 6 | App para Android (APK) (sección 11) | Lista para compilar en el servidor (`sudo ./logbook.sh apk`); falta la verificación de desarrollador de Google, que hace el titular |
 | 7 | Marca, diseño, hojas de vida, estándar PDF/Excel, herramientas, repuestos y avisos (sección 12 y paso 1 de la 11) | Hecha |
 | 8 | Tercera revisión: íconos de la app, tabla de roles, barra inferior y vista de celular (sección 13) | Hecha |
+
+La «Nueva solicitud de mejoras» del 30/12/2026 va por fases (su sección 18): la 1 está hecha (ver más abajo).
 
 Decisiones de la fase 1:
 
@@ -204,7 +206,7 @@ Decisiones de la fase 8 (sección 13):
 93. **Contador de avisos (13.4)**: la campana y la lista salen de la misma consulta. `noLeidas` (campana) cuenta todo lo de la lista; `noLeidasVista` (el «N sin leer» de la página) cuenta lo mismo con el tipo y la unidad elegidos. «Solo sin leer» es un interruptor junto a las pestañas y la tarjeta de «Avisos en el celular» quedó en una franja corta que desaparece al activarlos.
 94. **Vista de celular (13.5)**: el buscador dice solo «Buscar»; la tarjeta de pendiente lleva estado y tiempo en una línea y prioridad con responsable en la siguiente. En Activos los filtros van en una hoja desde abajo y los puestos se ven como fichas que se quitan con la ×. La hoja del activo va por pestañas (Resumen, Datos, Historial, Documentos), las alertas ocupan todo el ancho, el QR pasó a una sección «Etiqueta» al final del resumen y las acciones quedaron fijas abajo (Reportar daño, Mantenimiento y «⋯» con Trasladar, Estado, Documento y Dar de baja). Cada activo sin foto muestra un ícono según su clase (aire, TV, cama, nevera, agua, extintor, iluminación, eléctrico, puerta, mueble, teléfono, cámara). Herramientas tiene lista en el celular. Deslizar hacia abajo actualiza Tablero, Avisos y Mis tareas; mientras carga se ven bloques grises en lugar de la pantalla en blanco. Los filtros principales quedan pegados bajo la cabecera.
 95. **Códigos con Inter**: los códigos usan Inter con cifras tabulares. Inter ensancha también el guion con cifras tabulares («ALD - 0003»), así que el guion se toma de la fuente del sistema (fuente «Guion», solo para ese carácter).
-96. **Unidad recordada (13.6)**: la última unidad elegida se guarda por usuario en el dispositivo y la usan Tablero, Activos, Cronograma, Herramientas, Informes, Avisos y Códigos QR.
+96. **Unidad recordada (13.6)**: reemplazada el 31/12/2026 por el filtro propio de cada pantalla (decisión 104).
 97. **Avisos de guardado y deshacer (13.6)**: los avisos cortos duran 3 s; al asignar dice «ALD-0012 asignado a Juan» con «Deshacer» (vuelve al responsable anterior) y al cambiar la prioridad también se puede deshacer.
 98. **Formularios largos (13.6)**: mientras se escribe en el celular se oculta la barra inferior y el botón de guardar queda fijo justo encima del teclado (`interactive-widget=resizes-content`); las ventanas ya tenían el pie fijo.
 99. **Superadministrador como responsable (13.6)**: una migración le quita al Superadministrador los pendientes abiertos, preventivos y planes donde quedó de responsable (un pendiente solo asignado vuelve a «reportado»). Ya no aparecía en la lista para asignar y el servidor lo rechaza. Los pendientes de prueba ALD-0001 a ALD-0004 se borran con `sudo ./logbook.sh limpiar-prueba`.
@@ -213,6 +215,20 @@ Decisiones de la fase 8 (sección 13):
 
 102. **Usuario de presentación**: `sudo ./logbook.sh presentacion` crea (o deja como nueva) la unidad de prueba «Motel Presentación» (sigla PRU) con 20 habitaciones dotadas (aire, televisor, parlante, minibar, colchón, base de cama, mesa de noche, espejo, cortinas, lámpara, lavamanos, llave del lavamanos, sanitario, ducha, cerradura electrónica y, en las de jacuzzi y suites, jacuzzi y sofá) y las áreas comunes (motobombas, calentador, planta, tanques, lavandería, extintores): 324 activos con marca, modelo, serie, factura, valor y garantía. Trae 95 pendientes con su historia de 90 días ligados a cada equipo, cronograma del año ejecutado, preventivos, chequeos, repuestos y herramientas. Marcas y modelos son productos reales de ejemplo; series, facturas, personas y valores son inventados. El usuario `presentacion` (clave que imprime el comando, o `--clave=…`) tiene todos los permisos operativos y trabaja con dos técnicos y una recepción ficticios que no pueden entrar.
     **Aislamiento en los dos sentidos** (columnas `demostracion` en unidades, usuarios, repuestos y clases de activo): «todas las unidades» ya no incluye las de presentación, así que nadie real ve sus pendientes, activos, informes, avisos, herramientas ni repuestos, ni recibe sus notificaciones; los usuarios de prueba no salen en Usuarios ni cuentan en los topes; las clases que la presentación agrega (Parlante, Lámpara, Lavamanos, Sanitario, Grifería, Ducha, Cerradura) no aparecen en el catálogo real; los repuestos de prueba (PRU-REP-…) y las herramientas (PRU-HER-…) llevan numeración propia y no gastan números reales; las series de prueba no chocan con las reales. Y el usuario de presentación solo ve PRU: nada de los moteles, la gente ni los repuestos reales. Arriba de cada pantalla se ve «Modo presentación: datos de prueba». No cambia catálogos compartidos (proveedores, plantillas, clases, lista de chequeo, tarifas, habitaciones). Volver a correr el comando borra lo que se hizo en la presentación y la carga de nuevo; `--borrar` la quita y deja al usuario sin acceso. Ninguno de los dos toca datos reales.
+
+### Solicitud de mejoras del 30/12/2026
+
+Fase 1 (secciones 2, 4 paso 1, 6, 7, 8, 12 y 16), hecha. Decisiones:
+
+103. **Color de cada motel (2)**: paleta cerrada de 12 colores en Configuración › Unidades; el servidor rechaza cualquier otro, para que no se confundan con prioridad o estado. La migración reparte colores distintos a los moteles que ya existen.
+104. **Filtro por pantalla (8)**: el motel elegido va en la dirección de cada pantalla y no pasa a las demás. Tablero y Mis tareas siempre abren en «Todas». Las vistas guardadas por la persona quedan en su dispositivo.
+105. **Quién revisa (6)**: quien reportó, Recepción o el Administrador. El Jefe también puede, menos lo que él mismo terminó. Quien reporta puede revisar aunque su rol no tenga el permiso, salvo que se le haya quitado a esa persona. «Sigue dañado» exige foto; el comentario es opcional.
+106. **Hora de inicio y repuestos (6)**: con menos de 5 minutos entre Iniciar y Terminar se pide la hora real (queda como «dicho al terminar»). «¿Se usaron repuestos?» es obligatorio; los arreglos anteriores aparecen como «sin registrar».
+107. **Rutinas (7)**: todo lo programado en Cronograma › Rutinas crea rutinas (RUT-HOL-0001), no pendientes. La diaria vence el mismo día; las demás se pueden hacer hasta el día antes de la siguiente. Los seis pendientes de piscina que nombra el documento se convierten solos al actualizar; el original queda anulado, con enlace a su rutina. No se borra nada.
+108. **Enlace de ingreso (12)**: un solo uso y 48 horas; crear otro anula el anterior. El token va después del `#`, así no queda en registros. PIN y huella: solo en celular, nunca el Superadministrador, y se borran al cambiar la contraseña. Cinco PIN malos lo borran de ese celular.
+109. **Mensajes de ingreso (12)**: los intentos que quedan y el bloqueo se muestran igual exista o no el usuario, para no revelar quién tiene cuenta.
+110. **Ficha en ventana (16)**: activos, pendientes, habitaciones, herramientas y rutinas se abren sobre la lista; con su enlace o su QR se abren como página. La ejecución de una tarea del cronograma sigue siendo página completa. Los repuestos no tienen ficha propia: su kardex ya se abre en ventana.
+111. **Borradores (16.4)**: Reportar y Nuevo activo guardan lo escrito 7 días en ese dispositivo, sin las fotos. Los demás formularios preguntan antes de cerrarse si hay cambios.
 
 ## Desarrollo
 

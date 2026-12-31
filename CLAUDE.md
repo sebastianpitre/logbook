@@ -19,10 +19,14 @@ Este archivo es el mapa: alcanza para empezar sin leer todo el repositorio.
 | Pendientes, flujo de estados, costos | `reportes.js`, `logic/flujo.js`, `logic/tiempos.js` | `paginas/Tablero.jsx`, `Reportar.jsx`, `Detalle.jsx`, `MisTareas.jsx` |
 | Activos, clases, QR, importación | `activos.js`, `logic/activos.js`, `logic/importar.js` | `paginas/Activos.jsx`, `Activo.jsx`, `ui/activos.jsx` |
 | Cronograma y ejecución por activo | `cronograma.js`, `logic/cronograma.js` | `paginas/Cronograma.jsx`, `Tarea.jsx`, `ui/cronograma.jsx` |
-| Preventivo y lista de chequeo | `extras.js` | `paginas/Preventivo.jsx`, `Chequeo.jsx` |
+| Rutinas (lo que se repite) y lista de chequeo | `rutinas.js`, `logic/rutinas.js`, `extras.js` | `paginas/Preventivo.jsx`, `Rutina.jsx`, `Chequeo.jsx`, `ui/rutinas.jsx` |
 | Repuestos y herramientas | `inventario.js`, `logic/inventario.js` | `paginas/Herramientas.jsx` |
 | Unidades, ubicaciones, categorías | `catalogo.js` | `paginas/Configuracion.jsx`, `paginas/config/` |
 | Usuarios, roles, permisos | `usuarios.js`, `auth.js`, `logic/permisos.js` | `paginas/config/` |
+| Ingreso: enlace, PIN, huella | `auth.js`, `acceso.js` | `paginas/Ingreso.jsx`, `Entrar.jsx`, `ui/ingresoRapido.jsx`, `ui/huella.js` |
+| Color y nombre del motel | `logic/unidades.js` | `ui/motel.jsx` |
+| Selector de habitación, búsqueda y orden | `logic/busqueda.js`, `logic/orden.js` | `ui/lugares.jsx` |
+| Ficha en ventana y «Atrás» | | `ui/ventana.jsx`, `ui/historia.js`, `ui/borrador.js` |
 | PDF y formatos de control | `pdf.js`, `formatos.js`, `hojas.js`, `empresa.js` | `ui/documentos.jsx` |
 | Informes | `informes.js`, `logic/indicadores.js` | `paginas/Informes.jsx` |
 | Avisos: campanita, push, WhatsApp, correo | `notificaciones.js`, `whatsapp.js`, `correo.js`, `tareas.js` (cada minuto) | `pwa.js` |
@@ -38,6 +42,9 @@ Este archivo es el mapa: alcanza para empezar sin leer todo el repositorio.
 - Toda escritura lleva la cabecera `x-logbook: 1` (CSRF). La lógica pura va en `server/src/logic/` y la web la importa como `@logica/…`: no se duplica.
 - Nunca subir datos reales del cliente (nombres, cédulas, salarios, Excel). Pruebas y demo, solo con datos ficticios.
 - En el servidor, **nunca** `docker compose down -v`, ni otro contenedor en 80/443, ni `default_server` en nginx.
+- El motel siempre con su color **y** su nombre (`PillMotel`, `NombreMotel`). Cada pantalla tiene su propio filtro (`useUnidadPantalla`); no hay unidad global.
+- Enlaces a fichas con `<Enlace>`, no `<Link>`: se abren en ventana. Cambios de dirección al cerrar un modal, con `alLiberar`.
+- Botones: coral (`btn-accion`) solo para reportar; petróleo (`btn-primario`) para la acción principal; rojo solo para dar de baja o anular.
 - Fechas dd/mm/aaaa en pantalla; revisar en 1366 px y en celular.
 
 ## Al terminar

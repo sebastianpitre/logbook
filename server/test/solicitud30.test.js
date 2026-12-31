@@ -109,6 +109,18 @@ describe('§2 color del motel', () => {
   });
 });
 
+describe('§16.1 selector de habitación', () => {
+  it('cuenta los activos y los que tienen datos por completar, solo de sus moteles', async () => {
+    const claseId = (await c.pedir(G, 'GET', '/api/catalogo')).json().clasesActivo[0].id;
+    const a = await c.pedir(G, 'POST', '/api/activos', { unidadId: hol.id, ubicacionId: hab29.id, claseId, nombre: 'Equipo de prueba' });
+    expect(a.statusCode, a.body).toBe(200);
+    const l = (await c.pedir(J, 'GET', '/api/ubicaciones/conteos')).json();
+    expect(l.find((x) => x.ubicacionId === hab29.id)).toEqual({ ubicacionId: hab29.id, activos: 1, incompletos: 1 });
+    const A = await c.crearUsuario(G, { usuario: 'admin.ald', nombre: 'Admin Aladdin', rol: 'admin', unidades: [ald.id] });
+    expect((await c.pedir(A, 'GET', '/api/ubicaciones/conteos')).json()).toEqual([]);
+  });
+});
+
 describe('§6 verificación, tiempos y costos', () => {
   it('el jefe no verifica su trabajo (el servidor lo rechaza) y el aviso le llega a quien reportó, con el motel primero', async () => {
     const r = await reportar(R, { nombreReportante: 'Jenny' });

@@ -805,7 +805,7 @@ details.rol-ayuda > div { padding: 0 1rem 1rem; }
 [data-tema='oscuro'] .con-motel { --um: var(--uo, var(--linea-fuerte)); --sobre-um: #0E1419; }
 .motel { display: inline-flex; align-items: center; flex: none; max-width: 100%; background: var(--um); color: var(--sobre-um); border-radius: 6px; padding: 0 .5rem; min-height: 22px;
   font: 700 .72rem/1.2 var(--fuente); letter-spacing: .03em; text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nombre-motel { display: inline-block; color: var(--um); font-weight: 700; font-size: .78rem; text-transform: uppercase; letter-spacing: .02em; }
+.nombre-motel { display: inline-block; white-space: nowrap; color: var(--um); font-weight: 700; font-size: .78rem; text-transform: uppercase; letter-spacing: .02em; }
 .borde-motel { border-left: 6px solid var(--um) !important; }
 .punto-motel { width: 12px; height: 12px; border-radius: 4px; background: var(--um); flex: none; }
 .chip { min-height: 40px; }
@@ -838,10 +838,11 @@ details.rol-ayuda > div { padding: 0 1rem 1rem; }
 .tarjeta-caja { display: flex; flex-direction: column; min-width: 0; }
 .tarjeta-caja > .tarjeta { flex: 1; }
 .tarjeta-cuerpo { min-width: 0; }
-.tarjeta .linea1 { justify-content: flex-start; color: inherit; }
+.tarjeta .linea1 { flex-wrap: wrap; gap: .15rem .4rem; color: inherit; }
 .tarjeta .linea1 .motel { margin-left: auto; flex: 0 1 auto; }
 .lugar { font-family: var(--fuente-titulo); font-size: 1.2rem; line-height: 1.2; color: var(--tinta); display: block; }
-.tarjeta .linea1 .lugar { flex: 0 1 auto; min-width: 4.2rem; }
+.tarjeta .linea1 .lugar { flex: 0 0 auto; max-width: 100%; }
+.tarjeta .linea4 .tiempo, .tarjeta .linea4 > :not(.cortar) { flex: none; white-space: nowrap; }
 .linea-datos { display: flex; align-items: center; flex-wrap: wrap; gap: 0 .35rem; font-size: .82rem; color: var(--tinta-2); }
 .linea-datos > span + span::before { content: '·'; margin-right: .35rem; color: var(--tinta-3); }
 .linea-datos .codigo { font-size: .75rem; color: var(--tinta-3); font-weight: 500; }
@@ -916,3 +917,17 @@ details.rol-ayuda > div { padding: 0 1rem 1rem; }
 [data-tema='oscuro'] .logo-ingreso .logo-vertical-oscuro { display: block; }
 .ingreso-forma > .pila { max-width: 380px; margin: 0 auto; }
 @media print { .velo-ventana { position: static; display: block; } .ventana { width: auto; height: auto; box-shadow: none; } }
+@media (max-width: 600px) {
+  .cabecera h1 .motel { margin-left: 0; margin-right: .4rem; font-size: .66rem; }
+  .cabecera h1 .codigo-cab { margin-right: .4rem; }
+  .ventana-cuenta { display: none; }
+  .franja-otros { margin-left: 0; font-size: .85rem; padding-bottom: .3rem; }
+}
+.lista-simple.panel-cuerpo { padding: .2rem .9rem .6rem; }
+.paleta button small { color: inherit; font-size: .74rem; }
+.qr-enlace { background: #fff; padding: 6px; border-radius: var(--r-s); line-height: 0; }
+.cabecera h1:has(.motel) { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .5rem; }
+.cabecera h1:has(.motel) :is(.motel, .codigo-cab) { margin: 0; }
+.banda svg { flex: none; }
+.opciones-grandes button { min-height: 50px; border: 1px solid var(--linea-fuerte); border-radius: var(--r-s); background: var(--panel); color: var(--tinta); font: 700 1rem var(--fuente); cursor: pointer; }
+.opciones-grandes button:is([aria-pressed='true'], [aria-checked='true']) { background: var(--tinta); border-color: var(--tinta); color: var(--panel); }

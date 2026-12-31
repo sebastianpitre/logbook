@@ -42,7 +42,7 @@ export default function Entrar() {
       <section className="ingreso-forma">
         {dos ? <SegundoPaso paso={dos} codigo={codigo} setCodigo={setCodigo} error={error} enviando={enviando} onVolver={() => nav('/ingresar', { replace: true })}
           onEnviar={(e) => hacer(e, async () => { await api.post('/api/auth/dos-pasos', { reto: dos.reto, codigo: codigo.replace(/\D/g, '') }); adentro(); })} />
-          : paso === 'rapido' ? <div className="pila"><div className="banda ok"><Icon n="check" />Contraseña creada. Su usuario es <strong>{q.usuario}</strong>.</div><IngresoRapido inicial onListo={seguir} /></div>
+          : paso === 'rapido' ? <div className="pila"><div className="banda ok"><Icon n="check" /><span>Contraseña creada. Su usuario es <strong>{q.usuario}</strong>.</span></div><IngresoRapido inicial onListo={seguir} /></div>
             : paso === 'malo' ? <div className="pila"><div className="logo-ingreso"><Logo v="vertical" alto={112} alt="Logbook" /><Logo v="vertical-oscuro" alto={112} alt="Logbook" /></div><div className="banda alerta"><Icon n="info" /><span>{error}</span></div><button className="btn btn-grande" onClick={() => nav('/ingresar', { replace: true })}>Entrar con usuario y contraseña</button></div>
               : (
                 <form onSubmit={crear} noValidate>
