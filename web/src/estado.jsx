@@ -7,6 +7,9 @@ import { fijarContextoExcel } from './ui/contextoExcel.js';
 import { NOMBRE_ROL } from '@logica/constantes.js';
 import { P, tiene } from '@logica/permisos.js';
 
+/** Número en el ícono de la app (Android, y iPhone con la app agregada a la pantalla de inicio). */
+export function ponerInsignia(n) { try { const p = n > 0 ? navigator.setAppBadge?.(n) : navigator.clearAppBadge?.(); p?.catch?.(() => {}); } catch { /* el equipo no lo permite */ } }
+
 const Ctx = createContext(null);
 export const useApp = () => useContext(Ctx);
 
@@ -31,23 +34,32 @@ export function recordarNombre(usuario, nombre) {
   guardarLocal(CUENTAS, l);
 }
 
-export function temaInicial() {
-  const t = leerLocal('logbook:tema');
-  if (t) return t;
-  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'oscuro' : 'claro';
-}
+// §17.4.10 El tema sigue al del teléfono («auto») hasta que la persona elija otro
+const CLAVE_TEMA = 'logbook:tema-elegido';
+const oscuroDelSistema = () => window.matchMedia?.('(prefers-color-scheme: dark)');
+const temaDe = (elegido) => (elegido === 'claro' || elegido === 'oscuro' ? elegido : oscuroDelSistema()?.matches ? 'oscuro' : 'claro');
+export const temaInicial = () => temaDe(leerLocal(CLAVE_TEMA, 'auto'));
 
 const CATALOGO_VACIO = { unidades: [], categorias: [], prioridades: [], ubicaciones: [], ajustes: {}, motivosEspera: [], tiposHabitacion: [], tiposEquipo: [], iconos: [], clasesActivo: [] };
 
 export function ProveedorApp({ children }) {
   const [usuario, setUsuario] = useState(undefined);
   const [catalogo, setCatalogo] = useState(() => ({ ...CATALOGO_VACIO, ...leerLocal('logbook:catalogo', CATALOGO_VACIO) }));
+  const [temaElegido, setTemaElegido] = useState(() => leerLocal(CLAVE_TEMA, 'auto'));
   const [tema, setTemaRaw] = useState(temaInicial);
+  const setTema = useCallback((t) => { setTemaElegido(t); guardarLocal(CLAVE_TEMA, t); }, []);
   const [noLeidas, setNoLeidas] = useState(0);
   const [enLinea, setEnLinea] = useState(() => navigator.onLine);
   const [ahora, setAhora] = useState(Date.now());
 
-  useEffect(() => { document.documentElement.dataset.tema = tema; guardarLocal('logbook:tema', tema); }, [tema]);
+  useEffect(() => {
+    const poner = () => setTemaRaw(temaDe(temaElegido));
+    poner();
+    const m = oscuroDelSistema();
+    m?.addEventListener?.('change', poner);
+    return () => m?.removeEventListener?.('change', poner);
+  }, [temaElegido]);
+  useEffect(() => { document.documentElement.dataset.tema = tema; }, [tema]);
   useEffect(() => { const t = setInterval(() => setAhora(Date.now()), 30000); return () => clearInterval(t); }, []);
   useEffect(() => {
     const on = () => setEnLinea(true), off = () => setEnLinea(false);
@@ -76,7 +88,8 @@ export function ProveedorApp({ children }) {
   useEffect(() => { fijarContextoExcel({ catalogo, usuario }); }, [catalogo, usuario]);
 
   const cargarNoLeidas = useCallback(() => {
-    api.get('/api/notificaciones').then((r) => setNoLeidas(r.noLeidas)).catch(() => {});
+    // §3.9 El número del ícono: los asignados sin iniciar
+    api.get('/api/insignia').then((r) => { setNoLeidas(r.noLeidas); ponerInsignia(r.n); }).catch(() => {});
   }, []);
 
   useEffect(() => { cargarSesion(); }, [cargarSesion]);
@@ -105,7 +118,7 @@ export function ProveedorApp({ children }) {
           if (tipo === 'catalogo') cargarCatalogo().catch(() => {});
           // 9.4.6 La administración cambió roles o permisos: el menú y los botones se ajustan sin volver a entrar
           if (tipo === 'permisos') cargarSesion();
-          if (tipo === 'notificacion') cargarNoLeidas();
+          if (tipo === 'notificacion' || tipo === 'reporte') cargarNoLeidas();
           window.dispatchEvent(new CustomEvent('logbook:evento', { detail: d }));
         });
       }
@@ -125,7 +138,7 @@ export function ProveedorApp({ children }) {
     const prioridadPorCodigo = Object.fromEntries(catalogo.prioridades.map((p) => [p.codigo, p]));
     const ordenPrioridad = Object.fromEntries(catalogo.prioridades.map((p) => [p.codigo, p.orden]));
     return {
-      usuario, setUsuario, cargarSesion, catalogo, cargarCatalogo, tema, setTema: setTemaRaw,
+      usuario, setUsuario, cargarSesion, catalogo, cargarCatalogo, tema, temaElegido, setTema,
       noLeidas, setNoLeidas, cargarNoLeidas, enLinea, ahora,
       rol, nombreRol: usuario?.nombreRol || NOMBRE_ROL[rol], puede: (permiso) => !!usuario && !!P[permiso]?.(usuario),
       /** ¿Tiene este permiso del catálogo (pendientes.asignar, activos.editar…)? */
@@ -146,7 +159,7 @@ export function ProveedorApp({ children }) {
       categoria: (id) => catalogo.categorias.find((x) => x.id === id),
       ubicacion: (id) => catalogo.ubicaciones.find((x) => x.id === id),
     };
-  }, [usuario, catalogo, tema, noLeidas, enLinea, ahora, cargarSesion, cargarCatalogo, cargarNoLeidas]);
+  }, [usuario, catalogo, tema, temaElegido, setTema, noLeidas, enLinea, ahora, cargarSesion, cargarCatalogo, cargarNoLeidas]);
   return <Ctx.Provider value={valor}>{children}</Ctx.Provider>;
 }
 

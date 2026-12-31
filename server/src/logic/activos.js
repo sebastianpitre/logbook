@@ -96,9 +96,12 @@ export function nombreObligatorio(clave, clase) {
   return NOMBRE_CAMPO_BASE[clave] || clave;
 }
 
+/** §9.8 «Faltan datos» solo se marca en los equipos donde importa: aires, TV, neveras, motobombas, calentadores y jacuzzis. */
+export const CLASES_CON_FALTANTES = ['AA', 'TV', 'NV', 'MB', 'CA', 'JC'];
+
 /** Datos importantes que le faltan al activo según su clase (dados de baja: ninguno). */
 export function faltantes(activo, clase) {
-  if (!clase || activo.estado === 'dado_de_baja') return [];
+  if (!clase || activo.estado === 'dado_de_baja' || !CLASES_CON_FALTANTES.includes(clase.sigla)) return [];
   return (clase.obligatorios || []).filter((k) => vacio(valorCampo(activo, k))).map((k) => nombreObligatorio(k, clase));
 }
 

@@ -7,41 +7,93 @@ import { useApp, useEvento, useUnidadPantalla } from '../estado.jsx';
 import { Cabecera } from '../Marco.jsx';
 import Icon from '../ui/Icon.jsx';
 import { BotonDocumento } from '../ui/documentos.jsx';
-import { Cargando, Indicador, Modal, Vacio, useAvisos, pesos } from '../ui/componentes.jsx';
+import { Cargando, Modal, Vacio, useAvisos, useEscritorio, pesos } from '../ui/componentes.jsx';
 import { Avance, FormPlan, Leyenda, PillTarea, cuandoTexto, exportarCronogramaExcel } from '../ui/cronograma.jsx';
-import { BotonesMotel, PillMotel } from '../ui/motel.jsx';
-import { NOMBRE_ESTADO_TAREA, semanaDelAnio } from '@logica/cronograma.js';
+import { ChipsMotel, NombreMotel, estiloMotel } from '../ui/motel.jsx';
+import { GRUPOS_LISTA, NOMBRE_ESTADO_TAREA, semanaDelAnio } from '@logica/cronograma.js';
 import { formatoFecha, hoyBogota, MESES, DIAS, sumarDias } from '@logica/fechas.js';
 import { plural } from '@logica/texto.js';
 
-const VISTAS = [{ k: 'anual', t: 'Anual', i: 'gantt' }, { k: 'lista', t: 'Lista', i: 'lista' }, { k: 'calendario', t: 'Calendario', i: 'calendario' }, { k: 'planes', t: 'Planes', i: 'repetir' },
+// §9.1 Lista primero (y por defecto en el celular); la vista anual queda para el computador
+const VISTAS = [{ k: 'lista', t: 'Lista', i: 'lista' }, { k: 'anual', t: 'Anual', i: 'gantt', soloPc: true }, { k: 'calendario', t: 'Calendario', i: 'calendario' }, { k: 'planes', t: 'Planes', i: 'repetir' },
   // 10.2.1 Preventivo ya no es un menú aparte: es una vista más del Cronograma
   { k: 'preventivos', t: 'Rutinas', i: 'herramienta', permiso: 'preventivo' }];
 const SIN_FILTROS = ['planes', 'preventivos'];
 const Preventivo = lazy(() => import('./Preventivo.jsx'));
 const mesCorto = (k) => MESES[k][0].toUpperCase() + MESES[k].slice(1, 3);
 
+const VACIOS = { clase: '', responsable: '', estado: '', desde: '', hasta: '' };
+const PasoAnio = ({ anio, onCambio }) => (
+  <div className="fila" role="group" aria-label="Año"><button className="btn btn-icono btn-fantasma" onClick={() => onCambio(anio - 1)} aria-label="Año anterior"><Icon n="izq" /></button><strong className="num">{anio}</strong>
+    <button className="btn btn-icono btn-fantasma" onClick={() => onCambio(anio + 1)} aria-label="Año siguiente"><Icon n="der" /></button></div>
+);
+
+/** §9.2 Lo de un motel de un vistazo: vencidas, las de este mes y la próxima fecha. */
+function ResumenMotel({ r }) {
+  return (<>
+    <span className={r.vencidas ? 'texto-alta' : ''}>{r.vencidas ? plural(r.vencidas, 'vencida', 'vencidas') : 'Sin vencidas'}</span>
+    <span>Este mes: {r.delMes}{r.proximos > 0 && ` · próximos 30 días: ${r.proximos}`}</span>
+    <span>{r.proxima ? `Próxima: ${formatoFecha(r.proxima)}` : 'Sin fechas programadas'}</span>
+  </>);
+}
+
+/** §9.1 Lo que viene, agrupado: Vencidas, Esta semana, Este mes y Después (de corrido, aunque cambie el año). */
+function ListaAgrupada({ lista, conMotel = false, filtro = () => true }) {
+  const l = lista.tareas.filter(filtro);
+  if (!l.length) return <div className="panel"><Vacio icono="calendario" titulo="Nada programado" texto="No hay mantenimientos pendientes con esos filtros." /></div>;
+  return GRUPOS_LISTA.map(([k, t]) => {
+    const g = l.filter((x) => x.grupo === k);
+    return g.length > 0 && (
+      <section key={k} className="pila-chica">
+        <h2 className={`seccion-titulo ${k === 'vencidas' ? 'texto-alta' : ''}`}>{t} <span className="cuenta-seccion">{g.length}</span></h2>
+        <div className="panel">{g.map((x) => <FilaTarea key={x.id} t={x} hoy={lista.hoy} conMotel={conMotel} />)}</div>
+      </section>
+    );
+  });
+}
+function FilaTarea({ t, hoy, conMotel }) {
+  return (
+    <Link to={`/cronograma/tarea/${t.id}`} className="tarea-fila">
+      <span className="dia"><strong>{t.fecha.slice(8, 10)}</strong><small>{mesCorto(Number(t.fecha.slice(5, 7)) - 1)}{t.fecha.slice(0, 4) !== hoy.slice(0, 4) && <><br />{t.fecha.slice(0, 4)}</>}</small></span>
+      <span style={{ minWidth: 0 }} className="pila-chica">
+        {conMotel && <NombreMotel id={t.unidadId} nombre={t.unidad} />}
+        <strong style={{ display: 'block' }}>{t.nombre.replace(` – ${t.unidad}`, '')}</strong>
+        <span className="peq tenue" style={{ display: 'block' }}>{t.estadoVisible === 'vencida' ? <span className="texto-alta">{cuandoTexto(t, hoy)}</span> : cuandoTexto(t, hoy)} · {t.marcados ? `${t.marcados} de ${t.total}` : plural(t.total, 'activo', 'activos')}{t.responsable ? ` · ${t.responsable}` : ''}</span>
+        {t.marcados > 0 && <Avance marcados={t.marcados} total={t.total} />}
+      </span>
+      <Icon n="der" t={16} />
+    </Link>
+  );
+}
+
 export default function Cronograma() {
-  const [unidadSel, setUnidadSel] = useUnidadPantalla();
+  const [unidadSel] = useUnidadPantalla();
   const { unidadesActivas, puede, catalogo } = useApp();
   const avisar = useAvisos();
   const [p, setP] = useSearchParams();
   const hoy = hoyBogota();
-  const vista = VISTAS.find((v) => v.k === p.get('vista') && (!v.permiso || puede(v.permiso)))?.k || 'anual';
+  const escritorio = useEscritorio();
+  const vistas = VISTAS.filter((v) => (!v.permiso || puede(v.permiso)) && (!v.soloPc || escritorio));
+  const vista = vistas.find((v) => v.k === p.get('vista'))?.k || (escritorio ? 'anual' : 'lista');
+  // «Todas» junta los moteles en la lista; las demás vistas son de un motel
+  const todas = p.get('todas') === '1' && unidadesActivas.length > 1;
   const anio = Number(p.get('anio')) || Number(hoy.slice(0, 4));
   const unidad = unidadSel || (unidadesActivas.length === 1 ? unidadesActivas[0].id : null);
-  const [f, setF] = useState({ clase: '', responsable: '', estado: '', desde: '', hasta: '' });
+  const [f, setF] = useState(VACIOS);
   const [d, setD] = useState(null);
   const [plan, setPlan] = useState(null);
   const [semanas, setSemanas] = useState(false);
   const [dialogo, setDialogo] = useState(null);
+  const [lista, setLista] = useState(null);
+  const [verFiltros, setVerFiltros] = useState(false);
   const cambiar = (cambios) => setP((x) => { const n = new URLSearchParams(x); for (const [k, v] of Object.entries(cambios)) { if (v) n.set(k, v); else n.delete(k); } return n; }, { replace: true });
   const filtrosQs = qs({ clase: f.clase, responsable: f.responsable, estado: f.estado, desde: f.desde, hasta: f.hasta });
   const cargar = useCallback(() => {
+    api.get(`/api/cronograma/lista${unidad ? `?unidad=${unidad}` : ''}`).then(setLista).catch((e) => avisar(e.message, 'error'));
     if (!unidad) return;
     api.get(`/api/cronograma?unidad=${unidad}&anio=${anio}&${filtrosQs}`).then(setD).catch((e) => avisar(e.message, 'error'));
   }, [unidad, anio, filtrosQs, avisar]);
-  useEffect(() => { setD(null); cargar(); }, [cargar]);
+  useEffect(() => { setD(null); setLista(null); cargar(); }, [cargar]);
   useEvento((e) => !e || e.tipo === 'cronograma', cargar);
   const unidadObj = catalogo.unidades.find((u) => u.id === unidad);
   const responsables = useMemo(() => {
@@ -52,12 +104,19 @@ export default function Cronograma() {
   const textoFiltros = [f.clase && catalogo.clasesActivo.find((c) => c.id === Number(f.clase))?.nombre, f.responsable && responsables.find(([k]) => k === f.responsable)?.[1],
     f.estado && NOMBRE_ESTADO_TAREA[f.estado], f.desde && `desde ${formatoFecha(f.desde)}`, f.hasta && `hasta ${formatoFecha(f.hasta)}`].filter(Boolean).join(' · ');
 
+  const elegirMotel = (id) => cambiar({ unidad: id, todas: id ? '' : '1' });
   if (!unidad) {
     return (
       <>
-        <Cabecera titulo="Cronograma" sub="¿De qué motel?" />
-        <div className="contenido estrecho">
-          <BotonesMotel onCambio={setUnidadSel} />
+        <Cabecera titulo="Cronograma" sub={todas ? 'Todos los moteles' : '¿De qué motel?'} />
+        <div className="contenido">
+          {todas && <ChipsMotel valor={null} onCambio={elegirMotel} />}
+          {!lista ? <Cargando /> : todas ? <ListaAgrupada lista={lista} conMotel /> : (
+            <div className="unidades-crono">
+              <button className="unidad-crono" onClick={() => elegirMotel(null)}><strong>Todas</strong><ResumenMotel r={lista.proximos30} /></button>
+              {lista.unidades.map((u) => <button key={u.id} className="unidad-crono con-motel" style={estiloMotel(catalogo.unidades.find((x) => x.id === u.id)?.color)} onClick={() => elegirMotel(u.id)}><strong>{u.nombre}</strong><ResumenMotel r={u} /></button>)}
+            </div>
+          )}
         </div>
       </>
     );
@@ -74,55 +133,58 @@ export default function Cronograma() {
 
   return (
     <>
-      <Cabecera titulo="Cronograma" marca={<PillMotel id={unidad} />}>
-        {unidadesActivas.length > 1 && (
-          <select className="entrada" style={{ width: 'auto', fontWeight: 700, maxWidth: '40vw' }} value={unidad} onChange={(e) => setUnidadSel(Number(e.target.value))} aria-label="Motel">
-            {unidadesActivas.map((u) => <option key={u.id} value={u.id}>{u.nombre}</option>)}</select>
-        )}
-        <div className="segmentado" role="group" aria-label="Año">
-          <button onClick={() => cambiar({ anio: anio - 1 })} aria-label="Año anterior"><Icon n="izq" t={15} /></button>
-          <button aria-pressed="true" style={{ pointerEvents: 'none' }}>{anio}</button>
-          <button onClick={() => cambiar({ anio: anio + 1 })} aria-label="Año siguiente"><Icon n="der" t={15} /></button>
-        </div>
-        {(puede('exportarCronograma') || puede('formatosPdf')) && <button className="btn btn-icono" onClick={() => setDialogo('exportar')} title="Exportar" aria-label="Exportar a Excel o PDF"><Icon n="descargar" /></button>}
-        {puede('crearPlanes') && <button className="btn btn-primario" onClick={() => setPlan({ unidadId: unidad })}><Icon n="mas" /><span className="solo-escritorio">Nuevo plan</span></button>}
-      </Cabecera>
+      <Cabecera titulo="Cronograma" sub={<NombreMotel id={unidad} />}
+        principal={puede('crearPlanes') && vista !== 'preventivos' ? { t: 'Nuevo plan', i: 'mas', onClick: () => setPlan({ unidadId: unidad }) } : null}
+        mas={[
+          (puede('exportarCronograma') || puede('formatosPdf')) && { i: 'descargar', t: 'Descargar Excel o PDF', onClick: () => setDialogo('exportar') },
+          puede('editarPlanes') && { i: 'calendario', t: `Generar las fechas de ${anio + 1}`, onClick: () => setDialogo('generar') },
+          puede('editarPlanes') && unidadesActivas.length > 1 && { i: 'copiar', t: 'Copiar los planes a otro motel', onClick: () => setDialogo('copiar') },
+        ]} />
       <div className="contenido">
+        <ChipsMotel valor={unidad} onCambio={elegirMotel} />
         <nav className="pestanas" aria-label="Vistas">
-          {VISTAS.filter((v) => !v.permiso || puede(v.permiso)).map((v) => <a key={v.k} href={`?vista=${v.k}&anio=${anio}&unidad=${unidad}`} className={v.k === vista ? 'activo' : ''} onClick={(e) => { e.preventDefault(); cambiar({ vista: v.k === 'anual' ? '' : v.k }); }}><Icon n={v.i} t={15} /> {v.t}</a>)}
+          {vistas.map((v) => <a key={v.k} href={`?vista=${v.k}&anio=${anio}&unidad=${unidad}`} className={v.k === vista ? 'activo' : ''} onClick={(e) => { e.preventDefault(); cambiar({ vista: v.k }); }}>{v.t}</a>)}
         </nav>
         {!SIN_FILTROS.includes(vista) && (
           <div className="fila envolver">
-            <select className="entrada" style={{ width: 'auto' }} value={f.clase} onChange={(e) => setF({ ...f, clase: e.target.value })} aria-label="Tipo de activo">
-              <option value="">Todos los tipos de activo</option>{catalogo.clasesActivo.filter((c) => (d?.planes || []).some((x) => x.claseId === c.id) || String(c.id) === f.clase).map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}</select>
-            <select className="entrada" style={{ width: 'auto' }} value={f.responsable} onChange={(e) => setF({ ...f, responsable: e.target.value })} aria-label="Responsable">
-              <option value="">Todos los responsables</option>{responsables.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select>
-            <select className="entrada" style={{ width: 'auto' }} value={f.estado} onChange={(e) => setF({ ...f, estado: e.target.value })} aria-label="Estado">
-              <option value="">Todos los estados</option>{['programada', 'en_ejecucion', 'vencida', 'terminada', 'verificada'].map((e) => <option key={e} value={e}>{NOMBRE_ESTADO_TAREA[e]}</option>)}</select>
-            <label className="fila peq"><span className="tenue">Desde</span><input className="entrada" type="date" value={f.desde} onChange={(e) => setF({ ...f, desde: e.target.value })} style={{ width: 'auto' }} /></label>
-            <label className="fila peq"><span className="tenue">Hasta</span><input className="entrada" type="date" value={f.hasta} onChange={(e) => setF({ ...f, hasta: e.target.value })} style={{ width: 'auto' }} /></label>
-            {textoFiltros && <button className="btn btn-chico btn-fantasma" onClick={() => setF({ clase: '', responsable: '', estado: '', desde: '', hasta: '' })}><Icon n="cerrar" t={14} />Quitar filtros</button>}
+            {vista !== 'lista' && <PasoAnio anio={anio} onCambio={(a) => cambiar({ anio: a })} />}
+            <button className="btn" onClick={() => setVerFiltros(true)}><Icon n="filtro" />Filtros{textoFiltros && ` (${Object.values(f).filter(Boolean).length})`}</button>
+            {textoFiltros && <button className="btn btn-fantasma" onClick={() => setF(VACIOS)}>Quitar filtros</button>}
           </div>
         )}
+        {vista === 'planes' && <PasoAnio anio={anio} onCambio={(a) => cambiar({ anio: a })} />}
         {!d ? <Cargando /> : (
           <>
-            {!SIN_FILTROS.includes(vista) && (
-              <div className="indicadores">
-                <Indicador etiqueta="Cumplimiento del año" valor={d.cumplimiento.pct == null ? '—' : `${String(d.cumplimiento.pct).replace('.', ',')} %`}
-                  nota={d.cumplimiento.total ? `${d.cumplimiento.aTiempo} de ${d.cumplimiento.total} a tiempo` : 'Aún no hay tareas por vencer'} estado={d.cumplimiento.pct != null && d.cumplimiento.pct < 80 ? 'malo' : ''} />
-                <Indicador etiqueta="Tareas programadas" valor={d.tareas.length} nota={plural(d.planes.length, 'plan', 'planes')} />
-                <Indicador etiqueta="Vencidas" valor={d.tareas.filter((t) => t.estadoVisible === 'vencida').length} estado={d.tareas.some((t) => t.estadoVisible === 'vencida') ? 'malo' : ''} />
-                <Indicador etiqueta="Próximos 30 días" valor={d.tareas.filter((t) => ['programada', 'en_ejecucion'].includes(t.estadoVisible) && t.fecha <= sumarDias(hoy, 30)).length} />
-              </div>
+            {vista !== 'lista' && !SIN_FILTROS.includes(vista) && (
+              <p className="linea-numeros">
+                <span>Cumplimiento {anio}: <strong className={d.cumplimiento.pct != null && d.cumplimiento.pct < 80 ? 'texto-alta' : ''}>{d.cumplimiento.pct == null ? 'sin datos todavía' : `${String(d.cumplimiento.pct).replace('.', ',')} %`}</strong>{d.cumplimiento.total > 0 && ` (${d.cumplimiento.aTiempo} de ${d.cumplimiento.total} a tiempo)`}</span>
+                <span>{plural(d.tareas.length, 'tarea', 'tareas')} de {plural(d.planes.length, 'plan', 'planes')}</span>
+                {lista && <span>{plural(lista.proximos30.vencidas, 'vencida', 'vencidas')}</span>}
+                {lista && <span>Próximos 30 días: {lista.proximos30.proximos}{lista.proximos30.activosProximos > 0 && ` (${plural(lista.proximos30.activosProximos, 'activo', 'activos')})`}</span>}
+              </p>
             )}
             {vista === 'anual' && <VistaAnual d={d} anio={anio} semanas={semanas} setSemanas={setSemanas} tareasPlan={tareasPlan} hoy={hoy} onPlan={puede('editarPlanes') ? setPlan : null} />}
-            {vista === 'lista' && <VistaLista tareas={d.tareas} hoy={hoy} />}
+            {vista === 'lista' && <VistaLista tareas={d.tareas} hoy={hoy} anio={anio} lista={lista} f={f} onAnio={(a) => cambiar({ anio: a })} />}
             {vista === 'calendario' && <VistaCalendario tareas={d.tareas} anio={anio} hoy={hoy} />}
             {vista === 'preventivos' && <Suspense fallback={<Cargando />}><Preventivo embebido unidad={unidad} /></Suspense>}
-            {vista === 'planes' && <VistaPlanes d={d} anio={anio} tareasPlan={tareasPlan} onPlan={puede('editarPlanes') ? setPlan : null} onCopiar={() => setDialogo('copiar')} onGenerar={() => setDialogo('generar')} />}
+            {vista === 'planes' && <VistaPlanes d={d} anio={anio} tareasPlan={tareasPlan} onPlan={puede('editarPlanes') ? setPlan : null} />}
           </>
         )}
       </div>
+      {verFiltros && (
+        <Modal titulo="Filtros" sinPreguntar onCerrar={() => setVerFiltros(false)} pie={<><button className="btn" onClick={() => setF(VACIOS)}>Limpiar</button><button className="btn btn-primario" onClick={() => setVerFiltros(false)}>Ver resultado</button></>}>
+          <label className="campo"><span>Tipo de activo</span><select className="entrada" value={f.clase} onChange={(e) => setF({ ...f, clase: e.target.value })}>
+            <option value="">Todos</option>{catalogo.clasesActivo.filter((c) => (d?.planes || []).some((x) => x.claseId === c.id) || String(c.id) === f.clase).map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}</select></label>
+          <label className="campo"><span>Responsable</span><select className="entrada" value={f.responsable} onChange={(e) => setF({ ...f, responsable: e.target.value })}>
+            <option value="">Todos</option>{responsables.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></label>
+          <label className="campo"><span>Estado</span><select className="entrada" value={f.estado} onChange={(e) => setF({ ...f, estado: e.target.value })}>
+            <option value="">Todos</option>{['programada', 'en_ejecucion', 'vencida', 'terminada', 'verificada'].map((e) => <option key={e} value={e}>{NOMBRE_ESTADO_TAREA[e]}</option>)}</select></label>
+          <div className="rejilla-campos">
+            <label className="campo"><span>Desde</span><input className="entrada" type="date" value={f.desde} onChange={(e) => setF({ ...f, desde: e.target.value })} /></label>
+            <label className="campo"><span>Hasta</span><input className="entrada" type="date" value={f.hasta} onChange={(e) => setF({ ...f, hasta: e.target.value })} /></label>
+          </div>
+        </Modal>
+      )}
       {plan && <FormPlan d0={plan} onCerrar={() => setPlan(null)} onListo={() => { setPlan(null); cargar(); }} />}
       {dialogo === 'exportar' && (
         <Modal titulo="Exportar cronograma" descripcion={textoFiltros ? `Con los filtros: ${textoFiltros}` : `${unidadObj?.nombre} · ${anio}`} onCerrar={() => setDialogo(null)}
@@ -188,27 +250,23 @@ function VistaAnual({ d, anio, semanas, setSemanas, tareasPlan, hoy, onPlan }) {
   );
 }
 
-function VistaLista({ tareas, hoy }) {
-  const [todas, setTodas] = useState(false);
-  const l = todas ? tareas : tareas.filter((t) => ['programada', 'en_ejecucion', 'vencida'].includes(t.estadoVisible));
-  return (
-    <section className="panel">
-      <div className="panel-cab"><h2>{todas ? 'Todas las tareas' : 'Pendientes por fecha'}</h2>
-        <div className="segmentado"><button aria-pressed={!todas} onClick={() => setTodas(false)}>Pendientes</button><button aria-pressed={todas} onClick={() => setTodas(true)}>Todas</button></div></div>
-      {l.length > 0 && <div className="solo-escritorio-bloque"><TablaTareas l={l} hoy={hoy} /></div>}
-      {!l.length ? <Vacio titulo="Nada pendiente" texto="No hay tareas programadas con esos filtros." /> : l.map((t) => (
-        <Link key={t.id} to={`/cronograma/tarea/${t.id}`} className="tarea-fila solo-movil-bloque">
-          <span className="dia"><strong>{t.fecha.slice(8, 10)}</strong><small>{mesCorto(Number(t.fecha.slice(5, 7)) - 1)}</small></span>
-          <span style={{ minWidth: 0 }} className="pila-chica">
-            <strong className="cortar">{t.nombre}</strong>
-            <Avance marcados={t.marcados} total={t.total} />
-            <span className="peq tenue">{t.marcados} de {t.total} · {cuandoTexto(t, hoy)}{t.responsable ? ` · ${t.responsable}` : ''}{t.costo ? ` · ${pesos(t.costo)}` : ''}</span>
-          </span>
-          <PillTarea estado={t.estadoVisible} />
-        </Link>
-      ))}
-    </section>
-  );
+function VistaLista({ tareas, hoy, anio, lista, f, onAnio }) {
+  const [modo, setModo] = useState('viene');
+  // Con filtro de estado o de fechas se busca en el año; si no, lo que viene va de corrido
+  const deAnio = modo === 'anio' || !!(f.estado || f.desde || f.hasta);
+  const cumple = (t) => (!f.clase || String(t.claseId) === f.clase) && (!f.responsable || f.responsable === (t.proveedorId ? `p${t.proveedorId}` : String(t.responsableId)));
+  return (<>
+    <div className="fila envolver">
+      <div className="segmentado" role="radiogroup" aria-label="Qué ver"><button aria-pressed={!deAnio} onClick={() => setModo('viene')}>Lo que viene</button><button aria-pressed={deAnio} onClick={() => setModo('anio')}>Todo el año</button></div>
+      {deAnio && <PasoAnio anio={anio} onCambio={onAnio} />}
+    </div>
+    {!deAnio ? (lista ? <ListaAgrupada lista={lista} filtro={cumple} /> : <Cargando />) : (
+      <section className="panel">
+        {tareas.length > 0 && <div className="solo-escritorio-bloque"><TablaTareas l={tareas} hoy={hoy} /></div>}
+        {!tareas.length ? <Vacio icono="calendario" titulo="Nada en este año" texto="No hay tareas con esos filtros." /> : <div className="solo-movil-bloque">{tareas.map((t) => <FilaTarea key={t.id} t={t} hoy={hoy} />)}</div>}
+      </section>
+    )}
+  </>);
 }
 
 /** 7.7 En escritorio, las tareas en tabla ordenable (fecha, avance, responsable, costo, estado). */
@@ -227,7 +285,7 @@ function TablaTareas({ l, hoy }) {
       <table className="tabla tabla-pendientes">
         <thead><tr>{COLS.map((c) => (
           <th key={c.k} className={c.der ? 'der' : ''} aria-sort={orden.k === c.k ? (orden.asc ? 'ascending' : 'descending') : 'none'}>
-            <button className="enlace" style={{ color: 'inherit', fontWeight: 700 }} onClick={() => setOrden({ k: c.k, asc: orden.k === c.k ? !orden.asc : true })}>{c.t}{orden.k === c.k ? (orden.asc ? ' ▲' : ' ▼') : ''}</button>
+            <button className="enlace" style={{ color: 'inherit' }} onClick={() => setOrden({ k: c.k, asc: orden.k === c.k ? !orden.asc : true })}>{c.t}{orden.k === c.k ? (orden.asc ? ' ▲' : ' ▼') : ''}</button>
           </th>))}</tr></thead>
         <tbody>{filas.map((t) => (
           <tr key={t.id} onClick={() => nav(`/cronograma/tarea/${t.id}`)} style={{ cursor: 'pointer' }}>
@@ -272,11 +330,10 @@ function VistaCalendario({ tareas, anio, hoy }) {
   );
 }
 
-function VistaPlanes({ d, anio, tareasPlan, onPlan, onCopiar, onGenerar }) {
+function VistaPlanes({ d, anio, tareasPlan, onPlan }) {
   return (
     <section className="panel">
-      <div className="panel-cab"><div><h2>Planes de mantenimiento</h2><p>Cada plan genera sus fechas del año. Nada se borra: un plan se desactiva.</p></div>
-        {onPlan && <div className="fila envolver"><button className="btn btn-chico" onClick={onGenerar}><Icon n="calendario" t={15} />Generar {anio + 1}</button><button className="btn btn-chico" onClick={onCopiar}><Icon n="copiar" t={15} />Copiar a otra unidad</button></div>}</div>
+      <div className="panel-cab"><div><h2>Planes de mantenimiento</h2><p>Cada plan genera sus fechas del año. Nada se borra: un plan se desactiva.</p></div></div>
       {!d.planes.length ? <Vacio icono="repetir" titulo="Sin planes" /> : (
         <div className="tabla-envoltura"><table className="tabla">
           <thead><tr><th>Mantenimiento</th><th>Tipo de activo</th><th>Frecuencia</th><th>Responsable</th><th className="der">Activos</th><th className="der">Fechas {anio}</th><th className="der">Costo estimado</th><th /></tr></thead>

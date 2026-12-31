@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../api.js';
 import { useApp } from '../../estado.jsx';
+import { BotonNuevo } from '../../ui/piezas.jsx';
 import Icon from '../../ui/Icon.jsx';
 import { Cargando, Modal, useAvisos } from '../../ui/componentes.jsx';
 import { formatoFecha, hoyBogota } from '@logica/fechas.js';
@@ -29,7 +30,7 @@ export default function Formatos() {
   return (
     <section className="panel">
       <div className="panel-cab"><div><h2>Formatos de mantenimiento</h2><p>Lo que se registra en cada activo y el encabezado controlado del PDF (código, versión y fecha). Si cambia el contenido, suba la versión.</p></div>
-        <button className="btn btn-primario" onClick={() => setEditar(nuevo)}><Icon n="mas" />Nuevo</button></div>
+        <BotonNuevo t="Nuevo formato" onClick={() => setEditar(nuevo)} /></div>
       {!lista ? <Cargando /> : (
         <ul className="lista-simple panel-cuerpo">
           {lista.map((p) => (

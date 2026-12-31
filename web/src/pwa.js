@@ -32,6 +32,23 @@ export async function estadoPush() {
   } catch { return { estado: 'inactivo' }; }
 }
 
+/** §9.6 Pasos para volver a permitir los avisos en este equipo. Devuelve { equipo, pasos }. */
+export async function pasosAvisos() {
+  const ua = navigator.userAgent;
+  if (esIOS()) return { equipo: 'iPhone', pasos: ['Abra Ajustes del iPhone.', 'Baje y toque Notificaciones, y busque Logbook.', 'Encienda «Permitir notificaciones», con sonido y globos.', 'Vuelva a abrir Logbook desde su ícono.'] };
+  if (!/Android/i.test(ua)) return { equipo: 'este computador', pasos: ['En la barra de direcciones toque el ícono a la izquierda de la dirección (candado o controles).', 'En Notificaciones elija «Permitir».', 'Recargue la página con Ctrl + Shift + R.'] };
+  let modelo = '';
+  try { modelo = (await navigator.userAgentData?.getHighEntropyValues?.(['model']))?.model || ''; } catch { /* no lo dice */ }
+  modelo ||= ua.match(/Android [^;]+; ([^;)]+?)(?: Build|\)|;)/)?.[1] || '';
+  const de = [[/^SM-|samsung/i, 'Samsung'], [/redmi|xiaomi|poco|^M2|^2\d{3}|^22/i, 'Xiaomi'], [/moto|^XT/i, 'Motorola'], [/huawei|honor/i, 'Huawei u Honor'], [/oppo|^CPH|realme|^RMX/i, 'Oppo o Realme'], [/vivo|^V2/i, 'Vivo'], [/pixel/i, 'Pixel']].find(([r]) => r.test(modelo) || r.test(ua))?.[1];
+  const nombre = de && modelo && modelo !== 'K' ? `${de} (${modelo})` : de || 'Android';
+  const abrir = { Samsung: 'Abra Ajustes › Notificaciones › Notificaciones de aplicación.', Xiaomi: 'Abra Ajustes › Notificaciones y centro de control › Notificaciones de apps.', Motorola: 'Abra Configuración › Notificaciones › Notificaciones de la app.',
+    'Huawei u Honor': 'Abra Ajustes › Notificaciones.', 'Oppo o Realme': 'Abra Ajustes › Notificaciones y barra de estado.', Vivo: 'Abra Ajustes › Notificaciones y barra de estado › Administrar notificaciones.' }[de] || 'Abra Ajustes › Notificaciones › Notificaciones de apps.';
+  return { equipo: nombre, pasos: [abrir, `Busque ${instalada() ? 'Logbook' : 'Chrome'} y encienda «Permitir notificaciones».`,
+    instalada() ? 'Si sigue bloqueado: abra Chrome › ⋮ › Configuración › Configuración de sitios › Notificaciones, y permita Logbook.' : 'En Logbook, toque el ícono a la izquierda de la dirección › Permisos › Notificaciones › Permitir.',
+    ...(de === 'Xiaomi' || de === 'Huawei u Honor' || de === 'Oppo o Realme' || de === 'Vivo' ? ['En la misma pantalla de la app, quite el ahorro de batería («Sin restricciones»): si no, el celular apaga los avisos.'] : []), 'Cierre Logbook y vuelva a abrirlo.'] };
+}
+
 const aBytes = (b64) => {
   const s = atob((b64 + '='.repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/'));
   return Uint8Array.from(s, (c) => c.charCodeAt(0));

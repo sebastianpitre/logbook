@@ -74,7 +74,7 @@ describe('hoja de vida', () => {
     colchon = co.id;
     const det = (await c.pedir(J, 'GET', `/api/activos/${colchon}`)).json();
     expect(det.datos).toEqual({ medida: 'Queen' });
-    expect(det.faltantes).toEqual(['Fecha de compra']);
+    expect(det.faltantes).toEqual([]); // §9.8: solo aires, TV, neveras, motobombas, calentadores y jacuzzis
     expect(det.vidaUtilAnos).toBe(8); // de la clase
   });
   it('el QR abre la hoja de vida por código; el valor de compra solo con su permiso', async () => {

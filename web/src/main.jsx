@@ -11,10 +11,13 @@ import Tablero from './paginas/Tablero.jsx';
 import Reportar from './paginas/Reportar.jsx';
 import Detalle from './paginas/Detalle.jsx';
 import { Ventana } from './ui/ventana.jsx';
+import { protegerSalida } from './ui/historia.js';
 import { registrarServicio } from './pwa.js';
 import { anotarVersionApk } from './ui/apk.jsx';
 import { iniciarDeslizables } from './ui/deslizables.js';
 
+const Completar = lazy(() => import('./paginas/Completar.jsx'));
+const Escanear = lazy(() => import('./paginas/Escanear.jsx'));
 const MisTareas = lazy(() => import('./paginas/MisTareas.jsx'));
 const Rutina = lazy(() => import('./paginas/Rutina.jsx'));
 const Entrar = lazy(() => import('./paginas/Entrar.jsx'));
@@ -23,6 +26,7 @@ const FueraServicio = lazy(() => import('./paginas/FueraServicio.jsx'));
 const Notificaciones = lazy(() => import('./paginas/Notificaciones.jsx'));
 const Configuracion = lazy(() => import('./paginas/Configuracion.jsx'));
 const Ayuda = lazy(() => import('./paginas/Ayuda.jsx'));
+const ListaInforme = lazy(() => import('./paginas/Informes.jsx').then((m) => ({ default: m.ListaInforme })));
 const Informes = lazy(() => import('./paginas/Informes.jsx'));
 const ImprimirInforme = lazy(() => import('./paginas/ImprimirInforme.jsx'));
 const ImprimirLista = lazy(() => import('./paginas/ImprimirLista.jsx'));
@@ -40,6 +44,7 @@ const Herramientas = lazy(() => import('./paginas/Herramientas.jsx'));
 const Herramienta = lazy(() => import('./paginas/Herramientas.jsx').then((m) => ({ default: m.Herramienta })));
 
 document.documentElement.dataset.tema = temaInicial();
+protegerSalida();
 registrarServicio();
 anotarVersionApk();
 
@@ -106,6 +111,7 @@ function App() {
           <Route path="herramienta/:ref" element={<Herramienta />} />
           <Route path="formatos" element={<Catalogo cual="formatos" />} />
           <Route path="reportar" element={<Reportar />} />
+          <Route path="escanear" element={<Escanear />} />
           <Route path="pendiente/:id" element={<Detalle />} />
           <Route path="mis-tareas" element={<MisTareas />} />
           <Route path="ubicacion/:id" element={<Ubicacion />} />
@@ -113,9 +119,11 @@ function App() {
           <Route path="fuera-de-servicio" element={<FueraServicio />} />
           <Route path="notificaciones" element={<Notificaciones />} />
           <Route path="informes" element={<Informes />} />
+          <Route path="informes/lista" element={<ListaInforme />} />
           <Route path="auditoria" element={<Auditoria />} />
           <Route path="preventivo" element={<Navigate to="/cronograma?vista=preventivos" replace />} />
           <Route path="activos" element={<Activos />} />
+          <Route path="activos/completar" element={<Completar />} />
           <Route path="activos/:id" element={<Activo />} />
           <Route path="activo/:codigo" element={<Activo />} />
           <Route path="equipos" element={<Navigate to="/activos" replace />} />

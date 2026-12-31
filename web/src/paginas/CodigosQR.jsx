@@ -48,10 +48,10 @@ export default function CodigosQR() {
       <div className="qr-hoja">
         {lista.map((u) => (
           <div key={u.id} className="qr-ficha" style={{ borderTop: `6px solid ${unidad?.color || '#555'}` }}>
-            <div style={{ fontSize: 13, fontWeight: 700, color: unidad?.color || '#555' }}>{unidad?.nombre.toUpperCase()}</div>
+            <div style={{ fontSize: 14, fontWeight: 700, color: unidad?.color || '#555' }}>{unidad?.nombre.toUpperCase()}</div>
             <CodigoQR texto={`${origen}/reportar?ubicacion=${u.id}`} />
             <strong>{nombreLugar(u, unidad)}</strong>
-            <div style={{ fontSize: 10, color: '#777' }}>Para reportar un daño, escanee con la cámara del celular · Logbook</div>
+            <div style={{ fontSize: 12, color: '#777' }}>Para reportar un daño, escanee con la cámara del celular · Logbook</div>
           </div>
         ))}
       </div>

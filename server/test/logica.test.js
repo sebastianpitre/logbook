@@ -2,7 +2,9 @@ import { describe, it, expect } from 'vitest';
 import { ACCIONES, accionesDisponibles, motivoNoPuede, siguienteEstado, validarAccion } from '../src/logic/flujo.js';
 import { semaforo, tiempoEspera, tiempoPropio, cumplio, duracionUnion, compararTablero } from '../src/logic/tiempos.js';
 import { duracion, fechaBogota, formatoFecha, formatoFechaHora, inicioDia, lunesDe, siguienteFecha, sumarMeses, esFechaValida } from '../src/logic/fechas.js';
-import { calcularIndicadores, mediana, promedio, agrupacionPara, clavesSerie } from '../src/logic/indicadores.js';
+import { calcularIndicadores, mediana, promedio, agrupacionPara, clavesSerie, pendientesDe } from '../src/logic/indicadores.js';
+import { leerPlaca } from '../src/logic/placa.js';
+import { activoUnico, frasesArreglo, frasesDano } from '../src/logic/frases.js';
 import { leerTabla, rolDesdeTexto, validarImportacion } from '../src/logic/importar.js';
 import { quitarMetadatos, tieneExif, esJpeg } from '../src/logic/jpeg.js';
 import { cedulaValida, codigoReporte, ESTADOS, PRIORIDADES_INICIALES, siglaValida, usuarioValido, limpiarUsuario } from '../src/logic/constantes.js';
@@ -368,5 +370,33 @@ describe('usuarios, textos y reloj en espera (fase 1 de mejoras)', () => {
     expect(semaforo(fin).estado).toBe('cumplido');
     expect(cumplio(fin)).toBe(true);
     expect(tiempoPropio(fin)).toBe(3 * H);
+  });
+});
+
+describe('fase 2: placa, frases e informe por partes', () => {
+  it('lee marca, modelo, serie y datos técnicos de una placa', () => {
+    expect(leerPlaca('SAMSUNG\nAIR CONDITIONER\nMODEL: AR12TXHQASIN\nSERIAL NO: 0B7WPAHT300123X\n220V~ 60Hz\n12.000 BTU/h R-410A'))
+      .toEqual({ marca: 'Samsung', modelo: 'AR12TXHQASIN', serie: '0B7WPAHT300123X', refrigerante: 'R410A', capacidad: '12000 BTU', voltaje: '220 V' });
+    expect(leerPlaca('Modelo\nXPT-55A1\nS/N\nZZ99-0012')).toMatchObject({ modelo: 'XPT-55A1', serie: 'ZZ99-0012' });
+    expect(leerPlaca('')).toEqual({});
+    expect(leerPlaca('texto que no es una placa')).toEqual({});
+  });
+  it('ofrece frases según la categoría y marca solo el único activo de esa clase', () => {
+    expect(frasesDano('Aire acondicionado')).toContain('No enfría');
+    expect(frasesDano('Plomería')).toContain('Sanitario tapado');
+    expect(frasesArreglo('Otra cosa')).toContain('Se reparó');
+    const l = [{ id: 1, claseSigla: 'AA' }, { id: 2, claseSigla: 'TV' }, { id: 3, claseSigla: 'TV' }];
+    expect(activoUnico(l, 'Aire acondicionado')?.id).toBe(1);
+    expect(activoUnico(l, 'TV y señal')).toBe(null);
+    expect(activoUnico(l, 'Pintura')).toBe(null);
+  });
+  it('los costos del informe se abren por mes, motel y categoría', () => {
+    const r = (x) => ({ estado: 'verificado', creado: '2026-05-01T12:00:00Z', terminadoEn: '2026-05-03T12:00:00Z', unidadId: 1, categoriaId: 7, costo: 1000, ...x });
+    const base = { reportes: [r({ id: 1 }), r({ id: 2, costo: 0 }), r({ id: 3, unidadId: 2, terminadoEn: '2026-06-02T12:00:00Z' })], desde: '2026-05-01', hasta: '2026-06-30' };
+    const ids = (grupo, clave) => pendientesDe({ ...base, grupo, clave }).map((x) => x.id).sort();
+    expect(ids('costoMes', '2026-05')).toEqual([1]);
+    expect(ids('costoUnidad', '2')).toEqual([3]);
+    expect(ids('costoCategoria', '7')).toEqual([1, 3]);
+    expect(pendientesDe({ ...base, grupo: 'constructor' })).toBe(null);
   });
 });

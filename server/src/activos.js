@@ -28,7 +28,7 @@ const PEND = `(${PENDIENTES.map((e) => `'${e}'`).join(',')})`;
 export const SQL_ACTIVO = `
 select e.*, u.sigla as unidad_sigla, u.nombre as unidad_nombre, ub.nombre as ubicacion, ub.clase as ubicacion_clase,
        ca.nombre as clase_nombre, ca.sigla as clase_sigla, ca.grupo as clase_grupo, ca.campos as clase_campos, ca.obligatorios as clase_obligatorios,
-       pv.nombre as proveedor,
+       pv.nombre as proveedor, pv.telefono as proveedor_telefono,
        (select count(*) from reportes r where r.equipo_id = e.id and r.estado <> 'anulado')::int as fallas,
        (select count(*) from reportes r where r.equipo_id = e.id and r.estado in ${PEND})::int as abiertos,
        (select coalesce(sum(r.costo_contratista + r.costo_mano_obra), 0) + coalesce((select sum(m.cantidad * m.valor_unitario) from materiales m join reportes r2 on r2.id = m.reporte_id
@@ -53,7 +53,7 @@ function sinValores(a) {
 }
 
 export function mapActivo(r, { basico = false } = {}) {
-  const clase = { campos: r.clase_campos || [], obligatorios: r.clase_obligatorios || [] };
+  const clase = { sigla: r.clase_sigla, campos: r.clase_campos || [], obligatorios: r.clase_obligatorios || [] };
   const a = {
     id: r.id, codigo: r.codigo, nombre: r.nombre, claseId: r.clase_id, clase: r.clase_nombre || r.tipo, claseSigla: r.clase_sigla, grupo: r.clase_grupo,
     tipo: r.clase_nombre || r.tipo, unidadId: r.unidad_id, unidad: r.unidad_nombre, sigla: r.unidad_sigla, ubicacionId: r.ubicacion_id, ubicacion: r.ubicacion,
@@ -63,7 +63,7 @@ export function mapActivo(r, { basico = false } = {}) {
   };
   if (basico) return a;
   const out = {
-    ...a, proveedorId: r.proveedor_id, proveedor: r.proveedor, fechaCompra: r.fecha_compra, factura: r.factura, valor: r.valor == null ? null : Number(r.valor),
+    ...a, proveedorId: r.proveedor_id, proveedor: r.proveedor, proveedorTelefono: r.proveedor_telefono || null, fechaCompra: r.fecha_compra, factura: r.factura, valor: r.valor == null ? null : Number(r.valor),
     garantiaHasta: r.garantia_hasta, vidaUtilAnos: r.vida_util_anos == null ? null : Number(r.vida_util_anos), notas: r.notas, bajaMotivo: r.baja_motivo, bajaEn: r.baja_en,
     costo: Number(r.costo_danos || 0) + Number(r.costo_mantenimientos || 0), costoDanos: Number(r.costo_danos || 0), costoMantenimientos: Number(r.costo_mantenimientos || 0),
     creado: r.creado, estadoAuto: r.estado_auto,
@@ -164,7 +164,7 @@ export async function hojaDeVida(db, r, u) {
       from tarea_activos x join tareas_programadas t on t.id = x.tarea_id join planes p on p.id = t.plan_id left join plantillas pl on pl.id = p.plantilla_id
       left join usuarios us on us.id = x.usuario_id where x.equipo_id = $1 order by x.registrado_en desc`, [r.id]),
     // Tareas del cronograma que incluyen este activo (próximas o en curso)
-    db.query(`select t.id, t.nombre, t.fecha, t.estado, p.dias_aviso from tareas_programadas t join planes p on p.id = t.plan_id
+    db.query(`select t.id, t.nombre, t.fecha, t.estado, p.dias_aviso, p.id as plan_id, p.nombre as plan, p.frecuencia from tareas_programadas t join planes p on p.id = t.plan_id
       where t.unidad_id = $1 and t.estado in ('programada', 'en_ejecucion') and p.activo
         and (case when t.activos is not null then $2 = any(t.activos) when p.alcance = 'seleccion' then $2 = any(p.activos) else p.clase_id = $3 end)
         and not exists (select 1 from tarea_activos x where x.tarea_id = t.id and x.equipo_id = $2)
@@ -184,7 +184,7 @@ export async function hojaDeVida(db, r, u) {
   });
   const candidatos = [
     ...prevs.rows.map((p) => ({ tipo: 'preventivo', id: p.id, titulo: p.titulo, fecha: p.proxima })),
-    ...proximas.rows.filter((t) => t.fecha >= hoy || t.estado === 'en_ejecucion').map((t) => ({ tipo: 'cronograma', id: t.id, titulo: t.nombre, fecha: t.fecha })),
+    ...proximas.rows.filter((t) => t.fecha >= hoy || t.estado === 'en_ejecucion').map((t) => ({ tipo: 'cronograma', id: t.id, titulo: t.nombre, fecha: t.fecha, plan: t.plan, frecuencia: t.frecuencia })),
   ].sort((a, b) => (a.fecha < b.fecha ? -1 : 1));
   const proximo = candidatos[0] || null;
   // Para marcarlo desde el QR: tareas ya visibles en el tablero que lo incluyen y aún no lo tienen marcado

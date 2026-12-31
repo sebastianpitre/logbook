@@ -391,11 +391,11 @@ describe('notificaciones y tareas programadas', () => {
     await app.db.query(`update reportes set creado = now() - interval '30 hours' where id = $1`, [rep.id]);
     await app.tareas.ejecutar();
     await app.tareas.ejecutar();
-    const n = (await notis(J)).filas.filter((x) => x.reporteId === rep.id && x.tipo === 'vencido');
+    const n = (await notis(J)).filas.filter((x) => x.reporteId === rep.id && ['vencido', 'sin_asignar'].includes(x.tipo));
     expect(n).toHaveLength(1);
-    expect((await notis(Ge)).filas.some((x) => x.reporteId === rep.id && x.tipo === 'vencido')).toBe(true);
+    expect((await notis(Ge)).filas.some((x) => x.reporteId === rep.id && ['vencido', 'sin_asignar'].includes(x.tipo))).toBe(true);
     expect((await notis(G)).filas.some((x) => x.reporteId === rep.id)).toBe(false); // el Superadministrador no recibe avisos
-    expect((await notis(O1)).filas.some((x) => x.reporteId === rep.id && x.tipo === 'vencido')).toBe(false);
+    expect((await notis(O1)).filas.some((x) => x.reporteId === rep.id && ['vencido', 'sin_asignar'].includes(x.tipo))).toBe(false);
   });
 });
 

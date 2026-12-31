@@ -7,6 +7,7 @@ import { hoyBogota } from './logic/fechas.js';
 import { limpiarFotosSueltas } from './fotos.js';
 import { leerReporte } from './reportes.js';
 import { resolverAvisos } from './notificaciones.js';
+import { quienConsigue } from './compras.js';
 
 export function crearTareas({ db, eventos, notificar, log, dirFotos, extras = [] }) {
   let corriendo = false;
@@ -38,14 +39,14 @@ export function crearTareas({ db, eventos, notificar, log, dirFotos, extras = []
    */
   async function avisarVencidos() {
     const { rows } = await db.query(
-      `update reportes set aviso_vencido_en = now()
+      `update reportes set aviso_vencido_en = now(), escalado_en = case when responsable_id is null then null else escalado_en end
         where estado = any($1) and estado <> 'en_espera' and aviso_vencido_en is null
           and creado + make_interval(secs => horas_objetivo * 3600 + segundos_espera) < now()
         returning id`, [PENDIENTES]);
     for (const { id } of rows) {
       const rep = await leerReporte(db, id);
-      await notificar({ usuarios: await usuariosDeUnidad(db, rep.unidadId, ['jefe', 'gerencia']), reporte: rep, tipo: 'vencido',
-        motivo: 'Vencido', detalle: rep.responsable || 'sin asignar' });
+      // §9.4 Sin responsable: lo avisa el escalamiento de esta misma vuelta, en una sola línea con los dos motivos
+      if (rep.responsableId) await notificar({ usuarios: await usuariosDeUnidad(db, rep.unidadId, ['jefe', 'gerencia']), reporte: rep, tipo: 'vencido', motivo: 'Vencido', detalle: rep.responsable });
       eventos.emitir({ tipo: 'reporte', unidadId: rep.unidadId, id });
     }
     return rows.length;
@@ -69,7 +70,7 @@ export function crearTareas({ db, eventos, notificar, log, dirFotos, extras = []
       const horas = Math.max(1, Math.floor((Date.now() - new Date(rep.creado).getTime()) / 3600e3));
       const hace = horas < 24 ? `hace ${horas} ${horas === 1 ? 'hora' : 'horas'}` : `hace ${Math.floor(horas / 24)} ${Math.floor(horas / 24) === 1 ? 'día' : 'días'}`;
       await notificar({ usuarios: await usuariosDeUnidad(db, rep.unidadId, ['jefe', 'gerencia']), reporte: rep, tipo: 'sin_asignar',
-        motivo: `Sin responsable ${hace}`, detalle: `${rep.prioridad === 'muy_urgente' ? 'muy urgente' : 'pendiente'}${vencido ? ', vencido' : ''}. Nadie lo ha tomado: asígnelo` });
+        motivo: vencido ? `Vencido y sin responsable ${hace}` : `Sin responsable ${hace}`, detalle: rep.prioridad === 'muy_urgente' ? 'Muy urgente' : null });
     }
     return rows.length;
   }
@@ -83,7 +84,8 @@ export function crearTareas({ db, eventos, notificar, log, dirFotos, extras = []
         returning id`);
     for (const { id } of rows) {
       const rep = await leerReporte(db, id);
-      const usuarios = [...(await usuariosDeUnidad(db, rep.unidadId, ['jefe', 'gerencia'])), ...(rep.responsableId ? [rep.responsableId] : [])];
+      // §5.7 A quien debe conseguirlo (quien registra las compras) y al Administrador del motel, además del jefe y de quien lo tiene
+      const usuarios = [...(await usuariosDeUnidad(db, rep.unidadId, ['jefe', 'gerencia', 'admin'])), ...(await quienConsigue(db, rep.unidadId)), ...(rep.responsableId ? [rep.responsableId] : [])];
       await notificar({ usuarios, reporte: rep, tipo: 'compromiso', motivo: 'Se pasó la fecha de compromiso', detalle: `esperando a ${rep.esperaQuien || 'un tercero'}` });
       eventos.emitir({ tipo: 'reporte', unidadId: rep.unidadId, id });
     }

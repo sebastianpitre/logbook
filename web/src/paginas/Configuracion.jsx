@@ -4,7 +4,8 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { NavLink, Navigate, useParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { useApp } from '../estado.jsx';
-import { Cabecera } from '../Marco.jsx';
+import { Cabecera, ElegirTema } from '../Marco.jsx';
+import { PasosAvisos } from '../ui/piezas.jsx';
 import Icon from '../ui/Icon.jsx';
 import { Cargando, Modal, useAvisos } from '../ui/componentes.jsx';
 import { FormClave } from './CambiarClave.jsx';
@@ -73,7 +74,7 @@ export function NoDisponible() {
 }
 
 export function Cuenta() {
-  const { usuario, nombreRol, tema, setTema } = useApp();
+  const { usuario, nombreRol } = useApp();
   const avisar = useAvisos();
   const [push, setPush] = useState(null);
   useEffect(() => { estadoPush().then(setPush); }, []);
@@ -89,17 +90,11 @@ export function Cuenta() {
       <section className="panel panel-cuerpo pila">
         <div><h2>{usuario.nombre}</h2><p className="tenue">{nombreRol} · usuario {usuario.usuario}{usuario.cedula ? ` · cédula ${usuario.cedula}` : ''}{usuario.compartido ? ' · cuenta compartida' : ''}</p>
           <p className="peq suave" style={{ marginTop: 4 }}>{usuario.todas || usuario.todasUnidades ? 'Todas las unidades' : usuario.unidadesDetalle?.map((u) => u.nombre).join(', ')}</p></div>
-        <div className="fila envolver">
-          <span className="negrita peq">Tema</span>
-          <div className="segmentado">
-            <button aria-pressed={tema === 'claro'} onClick={() => setTema('claro')}><Icon n="sol" t={15} /> Claro</button>
-            <button aria-pressed={tema === 'oscuro'} onClick={() => setTema('oscuro')}><Icon n="luna" t={15} /> Oscuro</button>
-          </div>
-        </div>
+        <ElegirTema />
         <div className="pila-chica">
           <span className="negrita peq">Avisos en este dispositivo</span>
           {!push ? null : push.estado === 'no-soportado' ? <p className="peq suave">{push.motivo}</p>
-            : push.estado === 'bloqueado' ? <p className="peq suave">Bloqueados en el navegador. Actívelos en los permisos del sitio.</p>
+            : push.estado === 'bloqueado' ? <PasosAvisos />
               : <button className={`btn ${push.estado === 'activo' ? '' : 'btn-primario'}`} onClick={cambiarPush}><Icon n="campana" />{push.estado === 'activo' ? 'Desactivar avisos' : 'Activar avisos'}</button>}
         </div>
       </section>
@@ -155,7 +150,7 @@ function Unidades() {
   return (
     <section className="panel">
       <div className="panel-cab"><div><h2>Unidades de negocio</h2><p>Cada motel tiene su color, que se ve en todo el sistema, y su sigla: los pendientes se numeran ALD-0001, HOL-0001…</p></div>
-        <button className="btn btn-primario" onClick={() => setEditar({ nombre: '', sigla: '', activa: true })}><Icon n="mas" />Nueva</button></div>
+        <button className="btn btn-primario" onClick={() => setEditar({ nombre: '', sigla: '', activa: true })}><Icon n="mas" />Nuevo motel</button></div>
       <ul className="lista-simple panel-cuerpo">
         {catalogo.unidades.map((u) => (
           <li key={u.id} className={u.activa ? '' : 'inactivo'}>
@@ -207,7 +202,7 @@ function Categorias() {
   };
   return (
     <section className="panel">
-      <div className="panel-cab"><h2>Categorías de daño</h2><button className="btn btn-primario" onClick={() => setEditar({ nombre: '', icono: 'mas', activa: true })}><Icon n="mas" />Nueva</button></div>
+      <div className="panel-cab"><h2>Categorías de daño</h2><button className="btn btn-primario" onClick={() => setEditar({ nombre: '', icono: 'mas', activa: true })}><Icon n="mas" />Nueva categoría</button></div>
       <ul className="lista-simple panel-cuerpo">
         {catalogo.categorias.map((c) => (
           <li key={c.id} className={c.activa ? '' : 'inactivo'}><Icon n={c.icono} /><span className="crece negrita">{c.nombre}</span>{!c.activa && <span className="pill">Inactiva</span>}

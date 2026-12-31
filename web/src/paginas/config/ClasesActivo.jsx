@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../api.js';
 import { useApp } from '../../estado.jsx';
+import { BotonNuevo } from '../../ui/piezas.jsx';
 import Icon from '../../ui/Icon.jsx';
 import { Cargando, Modal, useAvisos } from '../../ui/componentes.jsx';
 import { CAMPOS_BASE, GRUPOS_ACTIVO, NOMBRE_GRUPO, TIPOS_CAMPO, claveDesdeNombre } from '@logica/activos.js';
@@ -28,7 +29,7 @@ export default function ClasesActivo() {
   return (
     <section className="panel">
       <div className="panel-cab"><div><h2>Clases de activo</h2><p>Cada clase define sus campos propios y los datos importantes que el sistema exige completar. La sigla forma el código (ALD-<strong>AA</strong>-0012).</p></div>
-        <button className="btn btn-primario" onClick={() => setEditar({ nombre: '', sigla: '', grupo: 'equipos', vidaUtilAnos: '', campos: [], obligatorios: ['marca'], activa: true })}><Icon n="mas" />Nueva</button></div>
+        <BotonNuevo t="Nueva clase" onClick={() => setEditar({ nombre: '', sigla: '', grupo: 'equipos', vidaUtilAnos: '', campos: [], obligatorios: ['marca'], activa: true })} /></div>
       {!lista ? <Cargando /> : GRUPOS_ACTIVO.map((g) => {
         const l = lista.filter((c) => c.grupo === g);
         if (!l.length) return null;

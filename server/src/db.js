@@ -818,6 +818,29 @@ create table if not exists retos_huella (
   tipo text not null,
   expira timestamptz not null
 );
+
+-- Solicitud 30/12/2026, fase 2. §5.6 Pedidos de repuesto que salen de un pendiente en espera (Lista de compras)
+create table if not exists compras_pedidas (
+  id serial primary key,
+  unidad_id int not null references unidades(id),
+  reporte_id int not null references reportes(id) on delete cascade,
+  repuesto_id int references repuestos(id),
+  descripcion text not null,
+  cantidad numeric(12,3) not null default 1,
+  proveedor_id int references proveedores(id),
+  compromiso date,
+  estado text not null default 'pedida' check (estado in ('pedida', 'recibida', 'cancelada')),
+  usuario_id int references usuarios(id) on delete set null,
+  nombre_actor text,
+  creado timestamptz not null default now(),
+  cerrada_en timestamptz,
+  cerrada_por int references usuarios(id) on delete set null
+);
+create index if not exists compras_pedidas_abiertas on compras_pedidas(unidad_id) where estado = 'pedida';
+create index if not exists compras_pedidas_reporte on compras_pedidas(reporte_id);
+-- §10 «Volvió a fallar»: el reporte nuevo queda unido al que ya se había cerrado
+alter table reportes add column if not exists repite_id int references reportes(id) on delete set null;
+create index if not exists reportes_repite on reportes(repite_id) where repite_id is not null;
 `;
 
 /** Lo que la migración hace con lógica de la aplicación (idempotente, dentro del mismo candado). */

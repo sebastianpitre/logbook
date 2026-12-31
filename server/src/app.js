@@ -10,10 +10,10 @@ import { rutasAuth, ErrorHttp, hashClave } from './auth.js';
 import { rutasAcceso } from './acceso.js';
 import { rutasAuditoria } from './auditoria.js';
 import { rutasCatalogo } from './catalogo.js';
-import { rutasReportes } from './reportes.js';
+import { rutasReportes, leerReporte } from './reportes.js';
 import { rutasFotos } from './fotos.js';
 import { crearEventos } from './eventos.js';
-import { crearNotificador, prepararVapid, rutasNotificaciones } from './notificaciones.js';
+import { crearNotificador, prepararVapid, resolverAvisos, rutasNotificaciones } from './notificaciones.js';
 import { crearTareas } from './tareas.js';
 import { rutasRutinas, vencerRutinas } from './rutinas.js';
 import { rutasInformes } from './informes.js';
@@ -22,6 +22,8 @@ import { rutasActivos, prepararActivos } from './activos.js';
 import { rutasCronograma, sembrarPlantillas } from './cronograma.js';
 import { rutasEmpresa } from './empresa.js';
 import { rutasHojas } from './hojas.js';
+import { rutasCompras } from './compras.js';
+import { rutasBuscar } from './buscar.js';
 import { rutasInventario } from './inventario.js';
 import { rutasMejoras } from './mejoras.js';
 import { rutasUsuarios, sembrarRoles } from './usuarios.js';
@@ -125,7 +127,9 @@ export async function crearApp({
   rutasEmpresa(app, { db, dirFotos });
   rutasFormatos(app, { db, dirFotos });
   const mejoras = rutasMejoras(app, { db, notificar });
-  const inventario = rutasInventario(app, { db, eventos, dirFotos, notificar });
+  const { avisarVuelta } = rutasCompras(app, { db, eventos, notificar, leerReporte, resolverAvisos });
+  const inventario = rutasInventario(app, { db, eventos, dirFotos, notificar, avisarVuelta });
+  rutasBuscar(app, { db });
   rutasHojas(app, { db, dirFotos });
   app.get('/api/integraciones', async () => ({ whatsapp: !!canalWhatsapp, alfil: !!alfil }));
 
@@ -166,6 +170,9 @@ export async function crearApp({
     if (!fs.existsSync(f)) return reply.code(404).send([]);
     return reply.header('Cache-Control', 'no-cache').type('application/json').send(fs.readFileSync(f));
   });
+
+  // Compartir una foto hacia Logbook la recibe el service worker; si aún no está activo, se abre el reporte sin la foto
+  app.post('/compartir', async (req, reply) => reply.redirect('/reportar', 303));
 
   app.setNotFoundHandler((req, reply) => {
     if (req.url.startsWith('/api/') || !webDir) return reply.code(404).send({ error: 'No encontrado.' });

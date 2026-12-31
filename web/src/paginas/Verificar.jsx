@@ -16,7 +16,7 @@ export default function Verificar() {
   const fila = (k, v) => (v == null || v === '' ? null : <div><span>{k}</span><strong>{v}</strong></div>);
   return (
     <div className="contenido estrecho" style={{ paddingTop: '2rem' }}>
-      <div className="fila" style={{ marginBottom: '1rem' }}><Logo v="horizontal" alto={40} alt="Logbook" /><strong style={{ fontFamily: 'var(--fuente-titulo)', fontSize: '1.05rem' }}>Verificación de documentos</strong></div>
+      <div className="fila" style={{ marginBottom: '1rem' }}><Logo v="horizontal" alto={40} alt="Logbook" /><strong style={{ fontFamily: 'var(--fuente-titulo)', fontSize: 16 }}>Verificación de documentos</strong></div>
       {!d ? <p className="tenue">Verificando…</p> : d.valido ? (
         <section className="panel panel-cuerpo pila">
           <div className="banda ok"><Icon n="escudo" />Documento auténtico: fue generado por Logbook.</div>

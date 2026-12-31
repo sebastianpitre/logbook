@@ -15,8 +15,7 @@ import { esFechaValida, hoyBogota, sumarDias, fechaBogota } from './logic/fechas
 import { P } from './logic/permisos.js';
 import {
   FRECUENCIAS, fechasDelAnio, generarSiguiente, nombreTarea, estadoTarea, fechaLimite, visibleDesde, cumplimientoCronograma, validarRegistro,
-  PLANTILLAS_INICIALES, RESULTADOS, NOMBRE_FRECUENCIA,
-} from './logic/cronograma.js';
+  PLANTILLAS_INICIALES, RESULTADOS, NOMBRE_FRECUENCIA, grupoLista, resumenLista } from './logic/cronograma.js';
 import { validarCampos } from './logic/activos.js';
 import { moverInventario, valorarMateriales } from './inventario.js';
 import { registrarDocumento, quienGenera, nombreArchivo } from './formatos.js';
@@ -319,6 +318,23 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
     const anio = entero(q.anio) || anioDe(hoyBogota());
     const unidades = await unidadesPedidas(req, q);
     return { anio, ...(await leerCronograma(db, req.usuario, { unidades, anio, clase: q.clase, responsable: q.responsable, estado: q.estado, desde: q.desde, hasta: q.hasta })) };
+  });
+
+  // §9.1 Lista para el celular: Vencidas, Esta semana, Este mes y Después, sin cortarse al cambiar de año;
+  // con el resumen de cada motel (vencidas, las de este mes y la próxima fecha)
+  app.get('/api/cronograma/lista', async (req) => {
+    const u = req.usuario;
+    if (!P.cronograma(u)) throw prohibido();
+    const unidad = entero(req.query.unidad);
+    if (unidad) exigirUnidad(req, unidad);
+    const hoy = hoyBogota();
+    const { rows } = await db.query(`${SQL_TAREA} where u.activa and ($1::boolean or t.unidad_id = any($2)) and t.estado in ('programada', 'en_ejecucion') and t.fecha <= $3::date order by t.fecha, p.nombre`,
+      [u.todas, u.unidades, sumarDias(hoy, 366)]);
+    const todas = rows.map((t) => mapTarea(t, hoy));
+    const { rows: us } = await db.query('select id, nombre, sigla from unidades where activa and ($1::boolean or id = any($2)) order by nombre', [u.todas, u.unidades]);
+    const tareas = unidad ? todas.filter((t) => t.unidadId === unidad) : todas;
+    return { hoy, tareas: tareas.map((t) => ({ ...t, grupo: grupoLista(t, hoy) })), proximos30: resumenLista(tareas, hoy),
+      unidades: us.map((x) => ({ id: x.id, nombre: x.nombre, sigla: x.sigla, ...resumenLista(todas.filter((t) => t.unidadId === x.id), hoy) })) };
   });
 
   app.get('/api/cronograma/pdf', async (req, reply) => {

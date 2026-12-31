@@ -1,14 +1,17 @@
 // Botones y diálogos del flujo de estados (los mismos en el detalle y en Mis tareas).
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { useApp, leerLocal, guardarLocal } from '../estado.jsx';
 import Icon from './Icon.jsx';
 import { CampoFotos, Modal, fechaHora, fotosListas, idsFotos, pesos, useAvisos } from './componentes.jsx';
-import { ACCIONES, inicioDudoso } from '@logica/flujo.js';
+import { Frases, BotonDictar, BotonGuardar, useCapa, vibrar } from './piezas.jsx';
+import { ACCIONES, inicioDudoso, siguienteEstado } from '@logica/flujo.js';
+import { frasesArreglo } from '@logica/frases.js';
 import { PRIORIDAD_FUERA_DE_SERVICIO } from '@logica/constantes.js';
-import { hoyBogota } from '@logica/fechas.js';
+import { hoyBogota, sumarDias } from '@logica/fechas.js';
+import { quitarTildes } from '@logica/busqueda.js';
 import { cantidadTexto } from '@logica/inventario.js';
-import { tituloAviso } from '@logica/unidades.js';
+import { lugarCorto, tituloAviso } from '@logica/unidades.js';
 
 export const ICONO_ACCION = { asignar: 'persona', tomar: 'mano', iniciar: 'play', esperar: 'pausa', reanudar: 'play', terminar: 'check', verificar: 'doblecheck', reabrir: 'deshacer', anular: 'anular', prioridad: 'bandera' };
 export const NOMBRE_BOTON = { asignar: 'Asignar', tomar: 'Tomar', iniciar: 'Iniciar', esperar: 'En espera', reanudar: 'Reanudar', terminar: 'Terminar', verificar: 'Verificar', reabrir: 'Reabrir', anular: 'Anular', prioridad: 'Prioridad' };
@@ -32,24 +35,41 @@ export function BotonesAccion({ reporte, acciones, onAccion, grande = false }) {
   );
 }
 
-/** Ejecuta una acción: las directas sin preguntar; las demás abren el diálogo. */
-export function useAcciones(alTerminar) {
+/** Nombre del botón que sigue. Sin responsable, «Iniciar» también lo toma. */
+export const nombrePrincipal = (a, r) => (a === 'iniciar' && r.estado === 'reportado' ? 'Tomar e iniciar' : nombreBoton(a, r));
+
+/**
+ * Ejecuta una acción: las directas sin preguntar; las demás abren el diálogo. `optimista(reporte)` pinta el cambio al
+ * instante (§3.7); si el servidor no lo acepta, `alTerminar` vuelve a cargar lo real.
+ */
+export function useAcciones(alTerminar, optimista = null) {
+  const { usuario } = useApp();
   const avisar = useAvisos();
   const [dialogo, setDialogo] = useState(null);
+  const ocupado = useRef(new Set());
   const ejecutar = async (accion, reporte) => {
     if (DIRECTAS.includes(accion)) {
+      if (ocupado.current.has(reporte.id)) return;
+      ocupado.current.add(reporte.id);
+      vibrar();
+      const suyo = ['tomar', 'iniciar'].includes(accion) && !reporte.responsableId ? { responsableId: usuario.id, responsable: usuario.nombre } : {};
+      optimista?.({ ...reporte, ...suyo, estado: siguienteEstado(accion, reporte.estado) });
       try {
         const r = await api.post(`/api/reportes/${reporte.id}/${accion}`, {});
-        avisar(`${reporte.codigo}: ${accion === 'tomar' ? 'ahora es suyo' : accion === 'iniciar' ? 'en proceso' : 'reanudado'}.`);
+        avisar(`${lugarCorto(reporte)}: ${accion === 'tomar' ? 'ahora es suyo' : accion === 'iniciar' ? 'en proceso' : 'reanudado'}.`);
         alTerminar?.(r);
-      } catch (e) { avisar(e.message, 'error'); }
+      } catch (e) { avisar(e.message, 'error'); alTerminar?.(); } finally { ocupado.current.delete(reporte.id); }
       return;
     }
     setDialogo({ accion, reporte });
   };
-  const nodo = dialogo && <DialogoAccion {...dialogo} onCerrar={() => setDialogo(null)} onListo={(r) => { setDialogo(null); alTerminar?.(r); }} />;
+  const nodo = dialogo && <DialogoAccion key={`${dialogo.accion}-${dialogo.reporte.id}`} {...dialogo} onCerrar={() => setDialogo(null)} onListo={(r) => { vibrar(25); setDialogo(null); alTerminar?.(r); }} />;
   return [ejecutar, nodo];
 }
+
+/** §17.4 y §5.4 Lo que no es la acción principal, para el menú «⋯». */
+export const opcionesAccion = (reporte, acciones, principal, ejecutar) => ['tomar', 'asignar', 'prioridad', 'esperar', 'reanudar', 'terminar', 'verificar', 'reabrir', 'anular'].filter((a) => a !== principal && acciones.includes(a))
+  .map((a) => ({ i: ICONO_ACCION[a], t: a === 'esperar' ? 'Poner en espera' : a === 'prioridad' ? 'Cambiar prioridad' : a === 'asignar' && reporte.responsableId ? 'Cambiar responsable' : nombreBoton(a, reporte), peligro: a === 'anular', onClick: () => ejecutar(a, reporte) }));
 
 // 12.8.4 Repuestos del inventario: se buscan con su existencia disponible en la unidad; lo que no está en el inventario
 // se registra como «Material comprado aparte», con descripción y valor. Sin señal, solo se puede lo comprado aparte.
@@ -128,6 +148,29 @@ export function CamposCostos({ costos, setCostos, reporte = null, sinMateriales 
   );
 }
 
+const PasoAtras = ({ onAtras }) => { useCapa(onAtras); return null; };
+
+/** Repuesto que hace falta: se busca en el inventario o se escribe. */
+function ElegirRepuesto({ valor, onCambio, unidadId }) {
+  const lista = useRepuestos();
+  const elegido = valor.repuestoId && lista.find((x) => x.id === valor.repuestoId);
+  const q = valor.descripcion.trim();
+  const hay = (r) => { const e = r.existencias?.[unidadId]; return e ? e.cantidad - e.reservada : 0; };
+  const l = q.length > 1 && !elegido ? lista.filter((r) => r.activo && quitarTildes(`${r.codigo} ${r.nombre} ${r.marca || ''}`).includes(quitarTildes(q))).slice(0, 6) : [];
+  return (
+    <div className="pila-chica">
+      <div className="fila" style={{ alignItems: 'flex-end' }}>
+        <label className="campo crece"><span>¿Cuál repuesto?</span>
+          {elegido ? <button type="button" className="entrada boton-lugar" onClick={() => onCambio({ ...valor, repuestoId: null, descripcion: '' })}><Icon n="caja" t={18} /><span className="crece cortar">{elegido.nombre}</span><Icon n="cerrar" t={16} /></button>
+            : <input className="entrada" value={valor.descripcion} onChange={(e) => onCambio({ ...valor, descripcion: e.target.value })} maxLength={120} placeholder="Ej.: empaque de 1/2 pulgada" autoComplete="off" />}</label>
+        <label className="campo" style={{ width: 84 }}><span>Cantidad</span><input className="entrada" type="number" inputMode="decimal" min="0" step="any" value={valor.cantidad} onChange={(e) => onCambio({ ...valor, cantidad: e.target.value })} /></label>
+      </div>
+      {l.length > 0 && <div className="menu-lista panel" style={{ padding: 0 }}>{l.map((r) => <button key={r.id} type="button" onClick={() => onCambio({ ...valor, repuestoId: r.id, descripcion: r.nombre })}><span className="crece">{r.nombre}<small>{hay(r) > 0 ? `Hay ${cantidadTexto(hay(r))} ${r.unidadMedida} en este motel` : 'No hay en este motel'}</small></span></button>)}</div>}
+      {elegido && hay(elegido) > 0 && <p className="peq texto-media">Hay {cantidadTexto(hay(elegido))} {elegido.unidadMedida} en este motel. ¿Seguro que hay que esperarlo?</p>}
+    </div>
+  );
+}
+
 /** «14:30» de hoy en Bogotá; si todavía no ha llegado esa hora, fue ayer (turnos de noche). */
 function horaABogota(h) {
   if (!/^\d{2}:\d{2}$/.test(h)) return null;
@@ -156,7 +199,12 @@ export function DialogoAccion({ accion, reporte, onCerrar, onListo }) {
   const [dudoso] = useState(() => accion === 'terminar' && inicioDudoso(reporte));
   const [inicio, setInicio] = useState(null);
   const [horaInicio, setHoraInicio] = useState('');
-  const [uso, setUso] = useState(null);
+  const [usoRepuestos, setUso] = useState(null);
+  // §5.5 Terminar en tres toques: foto, qué se hizo y repuestos. Un paso a la vez
+  const [paso, setPaso] = useState(1);
+  // §5.6 En espera por repuesto: cuál y cuántos. Queda pedido en Lista de compras
+  const [repuesto, setRepuesto] = useState({ repuestoId: null, descripcion: '', cantidad: 1 });
+  const porRepuesto = accion === 'esperar' && /repuesto|material/i.test(motivoTipo);
   const sigueDanado = accion === 'reabrir' && reporte.estado === 'terminado';
   const inicioEn = inicio == null ? null : inicio === 'otra' ? horaABogota(horaInicio) : new Date(Date.now() - inicio * 60000);
 
@@ -171,21 +219,26 @@ export function DialogoAccion({ accion, reporte, onCerrar, onListo }) {
   const pideNombre = usuario.compartido && ['verificar', 'reabrir'].includes(accion);
   const listo = {
     asignar: !!responsableId,
-    esperar: !!motivoTipo && (motivoTipo !== 'Otro' || texto.trim()) && quienListo && !!compromiso && compromiso >= hoy,
-    terminar: texto.trim() && fotosListas(fotos) && (!dudoso || inicioEn) && uso !== null && (!uso || materialesValidos(costos.materiales).length > 0),
+    esperar: !!motivoTipo && !!compromiso && compromiso >= hoy && (porRepuesto ? (repuesto.repuestoId || repuesto.descripcion.trim().length > 1) && Number(repuesto.cantidad) > 0 : (motivoTipo !== 'Otro' || texto.trim()) && quienListo),
+    terminar: texto.trim() && fotosListas(fotos) && (!dudoso || inicioEn) && usoRepuestos !== null && (!usoRepuestos || materialesValidos(costos.materiales).length > 0),
     reabrir: sigueDanado ? fotosListas(fotos) : !!texto.trim(),
     anular: !!texto.trim(),
     prioridad: prio !== reporte.prioridad && (!pideMotivoPrioridad || texto.trim().length >= 5),
     verificar: true,
   }[accion] && (!pideNombre || nombre.trim());
 
-  const enviar = async () => {
+  const enviar = async (sinRepuestos = false) => {
     setEnviando(true);
+    const uso = sinRepuestos === true ? false : usoRepuestos;
     const cuerpo = {};
     if (accion === 'asignar') cuerpo.responsableId = Number(responsableId);
     if (accion === 'esperar') {
       cuerpo.motivo = texto.trim() ? (motivoTipo === 'Otro' ? texto.trim() : `${motivoTipo}: ${texto.trim()}`) : motivoTipo;
-      if (quienSel && quienSel !== 'otro') cuerpo.proveedorId = Number(quienSel); else cuerpo.quien = quienTexto.trim();
+      if (porRepuesto) {
+        delete cuerpo.motivo;
+        cuerpo.repuesto = { ...(repuesto.repuestoId ? { repuestoId: repuesto.repuestoId } : { descripcion: repuesto.descripcion.trim() }), cantidad: Number(repuesto.cantidad) };
+      }
+      if (quienSel && quienSel !== 'otro') cuerpo.proveedorId = Number(quienSel); else if (quienTexto.trim()) cuerpo.quien = quienTexto.trim();
       cuerpo.compromiso = compromiso;
     }
     if (accion === 'terminar') {
@@ -210,7 +263,7 @@ export function DialogoAccion({ accion, reporte, onCerrar, onListo }) {
       } else if (accion === 'prioridad') {
         const antes = reporte.prioridad;
         avisar(`${reporte.codigo}: prioridad cambiada`, 'ok', { deshacer: () => api.post(`/api/reportes/${reporte.id}/prioridad`, { prioridad: antes, comentario: 'Deshecho' }).then(onListo).catch((e) => avisar(e.message, 'error')) });
-      } else avisar(accion === 'verificar' ? `${reporte.codigo}: quedó bien y se cerró.` : sigueDanado ? `${reporte.codigo}: vuelve a mantenimiento.` : `${reporte.codigo}: ${ACCIONES[accion].nombre.toLowerCase()} listo.`);
+      } else avisar(accion === 'verificar' ? `${reporte.codigo}: quedó bien y se cerró.` : sigueDanado ? `${reporte.codigo}: vuelve a mantenimiento.` : porRepuesto ? 'En espera. El repuesto quedó pedido en Lista de compras.' : `${reporte.codigo}: ${ACCIONES[accion].nombre.toLowerCase()} listo.`);
       onListo(r);
     } catch (e) { avisar(e.message, 'error'); setEnviando(false); }
   };
@@ -219,14 +272,23 @@ export function DialogoAccion({ accion, reporte, onCerrar, onListo }) {
     asignar: 'Asignar a', esperar: 'Poner en espera', terminar: 'Terminar trabajo', verificar: '¿Quedó bien arreglado?',
     reabrir: sigueDanado ? 'Sigue dañado' : 'Reabrir pendiente', anular: 'Anular pendiente', prioridad: 'Cambiar prioridad',
   };
+  const fotoLista = fotosListas(fotos);
+  const faltaFoto = fotos.some((f) => ['procesando', 'subiendo'].includes(f.estado)) ? 'Subiendo la foto…' : fotos.some((f) => f.estado === 'sin-senal') ? 'La foto no ha subido: hace falta señal para terminar.' : 'Falta la foto del arreglo.';
+  const falta = listo ? null : {
+    asignar: 'Elija a quién.', reabrir: sigueDanado ? 'Tome una foto.' : 'Escriba por qué.', anular: 'Escriba el motivo.', prioridad: pideMotivoPrioridad ? 'Escriba el motivo.' : 'Elija otra prioridad.', verificar: 'Escriba su nombre.',
+    esperar: !motivoTipo ? 'Elija el motivo.' : porRepuesto && !repuesto.repuestoId && repuesto.descripcion.trim().length < 2 ? 'Diga cuál repuesto.' : !porRepuesto && motivoTipo === 'Otro' && !texto.trim() ? 'Escriba el detalle.' : !porRepuesto && !quienListo ? 'Diga de quién se espera.' : 'Elija la fecha.',
+    terminar: !texto.trim() ? 'Diga qué se hizo.' : !fotoLista ? faltaFoto : dudoso && !inicioEn ? 'Diga a qué hora empezó.' : usoRepuestos ? 'Agregue el repuesto que usó.' : 'Diga si usó repuestos.',
+  }[accion];
+  const pasos = accion === 'terminar';
+  const pie = pasos && paso < 3
+    ? <><button className="btn" onClick={paso === 1 ? onCerrar : () => setPaso(1)}>{paso === 1 ? 'Cancelar' : 'Volver'}</button>
+      <BotonGuardar texto="Siguiente" falta={paso === 1 ? (fotos.length ? null : 'Falta la foto del arreglo.') : texto.trim() ? null : 'Toque una frase o escriba.'} onClick={() => setPaso(paso + 1)} /></>
+    : <><button className="btn" onClick={pasos ? () => setPaso(2) : onCerrar}>{pasos ? 'Volver' : 'Cancelar'}</button>
+      <BotonGuardar clase={accion === 'anular' ? 'btn-peligro-solido' : 'btn-primario'} icono={ICONO_ACCION[accion]} enviando={enviando} falta={falta} onClick={() => enviar()}
+        texto={accion === 'verificar' ? 'Sí, quedó bien' : sigueDanado ? 'Enviar' : accion === 'esperar' ? 'Poner en espera' : accion === 'prioridad' ? 'Cambiar prioridad' : NOMBRE_BOTON[accion]} /></>;
   return (
-    <Modal titulo={titulos[accion]} descripcion={`${tituloAviso(reporte)} · ${reporte.codigo}`} sucio={fotos.length > 0} onCerrar={onCerrar}
-      pie={<>
-        <button className="btn" onClick={onCerrar}>Cancelar</button>
-        <button className={`btn ${accion === 'anular' ? 'btn-peligro-solido' : 'btn-primario'}`} disabled={!listo || enviando} onClick={enviar}>
-          <Icon n={ICONO_ACCION[accion]} />{enviando ? 'Guardando…' : accion === 'verificar' ? 'Sí, quedó bien' : sigueDanado ? 'Enviar' : NOMBRE_BOTON[accion]}
-        </button>
-      </>}>
+    <Modal titulo={titulos[accion]} descripcion={`${tituloAviso(reporte)} · ${reporte.codigo}${pasos ? ` · paso ${paso} de 3` : ''}`} sucio={fotos.length > 0} onCerrar={onCerrar} pie={pie}>
+      {pasos && paso > 1 && <PasoAtras key={paso} onAtras={() => setPaso(paso - 1)} />}
       {accion === 'asignar' && (
         <div className="pila-chica" role="radiogroup">
           {!responsables.length && <p className="tenue">No hay operadores con acceso a esta unidad.</p>}
@@ -241,57 +303,61 @@ export function DialogoAccion({ accion, reporte, onCerrar, onListo }) {
       )}
       {accion === 'esperar' && (
         <>
-          <div className="chips envolver" style={{ flexWrap: 'wrap' }}>
-            {catalogo.motivosEspera.map((m) => <button key={m} className="chip" aria-pressed={motivoTipo === m} onClick={() => setMotivoTipo(m)}>{m}</button>)}
+          <div className="chips chips-envueltos" role="radiogroup" aria-label="Motivo">
+            {catalogo.motivosEspera.map((m) => <button key={m} className="chip" role="radio" aria-checked={motivoTipo === m} aria-pressed={motivoTipo === m} onClick={() => setMotivoTipo(m)}>{m}</button>)}
           </div>
-          <label className="campo"><span>Detalle {motivoTipo === 'Otro' ? '' : '(opcional)'}</span>
-            <input className="entrada" value={texto} onChange={(e) => setTexto(e.target.value)} maxLength={250} placeholder="Ej.: pedir empaque de 1/2 pulgada" />
-          </label>
-          <div className="rejilla-campos">
-            <label className="campo"><span>¿De quién se espera?</span>
-              <select className="entrada" value={quienSel} onChange={(e) => setQuienSel(e.target.value)}>
-                <option value="">{proveedores.length ? 'Elegir proveedor…' : 'Escribir abajo'}</option>
-                {proveedores.map((p) => <option key={p.id} value={p.id}>{p.nombre}{p.especialidad ? ` · ${p.especialidad}` : ''}</option>)}
-                {proveedores.length > 0 && <option value="otro">Otro (escribir)</option>}
-              </select>
-            </label>
-            <label className="campo"><span>Fecha de compromiso</span>
-              <input className="entrada" type="date" min={hoy} value={compromiso} onChange={(e) => setCompromiso(e.target.value)} />
-            </label>
-          </div>
-          {(!quienSel || quienSel === 'otro') && (
-            <label className="campo"><span>{proveedores.length ? 'Otro: ¿quién?' : '¿Quién?'}</span>
-              <input className="entrada" value={quienTexto} onChange={(e) => setQuienTexto(e.target.value)} maxLength={120} placeholder="Ej.: gerencia, almacén, técnico de bombas" />
+          {porRepuesto ? <ElegirRepuesto valor={repuesto} onCambio={setRepuesto} unidadId={reporte.unidadId} /> : motivoTipo && (
+            <label className="campo"><span>Detalle {motivoTipo === 'Otro' ? '' : '(opcional)'}</span>
+              <input className="entrada" value={texto} onChange={(e) => setTexto(e.target.value)} maxLength={250} placeholder="Ej.: viene el técnico de la bomba" />
             </label>
           )}
-          <p className="tenue peq">Mientras esté en espera, el reloj del tiempo objetivo se pausa. Si pasa la fecha de compromiso, el sistema avisa.</p>
-        </>
-      )}
-      {accion === 'terminar' && (
-        <>
-          <div><strong className="peq">Foto del trabajo terminado</strong><CampoFotos fotos={fotos} setFotos={setFotos} max={3} min={1} etiqueta="Tomar foto del arreglo" /></div>
-          <label className="campo"><span>¿Qué se hizo?</span>
-            <textarea className="entrada" rows={3} value={texto} onChange={(e) => setTexto(e.target.value)} maxLength={1000} placeholder="Ej.: cambié el empaque de la llave" />
-          </label>
-          {dudoso && (
-            <div className="campo"><span>¿A qué hora empezó?</span>
-              <div className="opciones-grandes" role="radiogroup" aria-label="¿A qué hora empezó?">
-                {[[15, 'Hace 15 min'], [30, 'Hace 30 min'], [60, 'Hace 1 hora'], ['otra', 'Otra hora']].map(([k, t]) => <button key={k} type="button" role="radio" aria-checked={inicio === k} onClick={() => setInicio(k)}>{t}</button>)}
+          {motivoTipo && <>
+            <div className="campo"><span>{porRepuesto ? '¿Para cuándo llega?' : '¿Para cuándo?'}</span>
+              <div className="chips chips-envueltos">
+                {[[1, 'Mañana'], [3, 'En 3 días'], [8, 'En 8 días']].map(([n, t]) => <button key={n} type="button" className="chip" aria-pressed={compromiso === sumarDias(hoy, n)} onClick={() => setCompromiso(sumarDias(hoy, n))}>{t}</button>)}
               </div>
-              {inicio === 'otra' && <input className="entrada" type="time" value={horaInicio} onChange={(e) => setHoraInicio(e.target.value)} aria-label="Hora de inicio" />}
-              <small>{inicio === 'otra' && horaInicio ? `Empezó el ${fechaHora(inicioEn)}.` : reporte.iniciadoEn ? 'Se marcó «Iniciar» hace muy poco: así el tiempo de trabajo queda bien.' : 'Nadie marcó «Iniciar»: así el tiempo de trabajo queda bien.'}</small>
+              <input className="entrada" type="date" min={hoy} value={compromiso} onChange={(e) => setCompromiso(e.target.value)} aria-label="Fecha de compromiso" />
             </div>
-          )}
-          <div className="campo"><span>¿Se usaron repuestos?</span>
-            <div className="opciones-grandes dos" role="radiogroup" aria-label="¿Se usaron repuestos?">
-              <button type="button" role="radio" aria-checked={uso === false} onClick={() => setUso(false)}>No</button>
-              <button type="button" role="radio" aria-checked={uso === true} onClick={() => setUso(true)}>Sí</button>
-            </div></div>
-          {uso === true ? <CamposCostos costos={costos} setCostos={setCostos} reporte={reporte} /> : verCostos ? <CamposCostos costos={costos} setCostos={setCostos} reporte={reporte} sinMateriales /> : (
-            <button className="btn btn-fantasma btn-chico" onClick={() => setVerCostos(true)}><Icon n="dinero" t={16} />Agregar mano de obra o contratista (opcional)</button>
-          )}
+            {proveedores.length > 0 && <label className="campo"><span>{porRepuesto ? 'Proveedor (opcional)' : '¿De quién se espera?'}</span>
+              <select className="entrada" value={quienSel} onChange={(e) => setQuienSel(e.target.value)}>
+                <option value="">{porRepuesto ? 'Sin proveedor' : 'Elegir…'}</option>
+                {proveedores.map((p) => <option key={p.id} value={p.id}>{p.nombre}{p.especialidad ? ` · ${p.especialidad}` : ''}</option>)}
+                {!porRepuesto && <option value="otro">Otro (escribir)</option>}
+              </select></label>}
+            {!porRepuesto && (!proveedores.length || quienSel === 'otro') && (
+              <label className="campo"><span>¿Quién?</span><input className="entrada" value={quienTexto} onChange={(e) => setQuienTexto(e.target.value)} maxLength={120} placeholder="Ej.: gerencia, técnico de bombas" /></label>
+            )}
+            <p className="tenue peq">{porRepuesto ? 'Queda pedido en Lista de compras. Cuando llegue, la tarea vuelve sola a Para hacer.' : 'Mientras espera, el reloj del tiempo objetivo se pausa. Si pasa la fecha, el sistema avisa.'}</p>
+          </>}
         </>
       )}
+      {pasos && paso === 1 && <><h3>Foto del trabajo terminado</h3>
+        <CampoFotos fotos={fotos} setFotos={setFotos} max={3} min={1} etiqueta="Tomar foto del arreglo" abrirSola={!fotos.length} alAgregar={() => setPaso(2)} /></>}
+      {pasos && paso === 2 && <>
+        <h3>¿Qué se hizo?</h3>
+        <Frases lista={frasesArreglo(reporte.categoria)} elegida={texto} onElegir={(f) => { setTexto(f); setPaso(3); }} />
+        <textarea className="entrada" rows={3} value={texto} onChange={(e) => setTexto(e.target.value)} maxLength={1000} placeholder="O escríbalo aquí" aria-label="Qué se hizo" />
+        <div><BotonDictar onTexto={(t) => setTexto((x) => (x.trim() ? `${x.trim()} ${t}` : t))} /></div>
+      </>}
+      {pasos && paso === 3 && <>
+        {dudoso && (
+          <div className="campo"><h3>¿A qué hora empezó?</h3>
+            <div className="opciones-grandes dos" role="radiogroup" aria-label="¿A qué hora empezó?">
+              {[[15, 'Hace 15 min'], [30, 'Hace 30 min'], [60, 'Hace 1 hora'], ['otra', 'Otra hora']].map(([k, t]) => <button key={k} type="button" role="radio" aria-checked={inicio === k} onClick={() => setInicio(k)}>{t}</button>)}
+            </div>
+            {inicio === 'otra' && <input className="entrada" type="time" value={horaInicio} onChange={(e) => setHoraInicio(e.target.value)} aria-label="Hora de inicio" />}
+            {inicio === 'otra' && horaInicio && <small>Empezó el {fechaHora(inicioEn)}</small>}
+          </div>
+        )}
+        <div className="campo"><h3>¿Se usaron repuestos?</h3>
+          <div className="opciones-grandes dos" role="radiogroup" aria-label="¿Se usaron repuestos?">
+            <button type="button" role="radio" aria-checked={usoRepuestos === false} disabled={enviando} onClick={() => { setUso(false); if (texto.trim() && fotoLista && (!dudoso || inicioEn) && !verCostos) enviar(true); }}>{(!dudoso || inicioEn) && !verCostos ? 'No, terminar' : 'No'}</button>
+            <button type="button" role="radio" aria-checked={usoRepuestos === true} onClick={() => setUso(true)}>Sí</button>
+          </div></div>
+        {usoRepuestos === true ? <CamposCostos costos={costos} setCostos={setCostos} reporte={reporte} /> : verCostos ? <CamposCostos costos={costos} setCostos={setCostos} reporte={reporte} sinMateriales /> : (
+          <div><button className="btn btn-fantasma" style={{ paddingLeft: 0 }} onClick={() => setVerCostos(true)}><Icon n="dinero" />Agregar mano de obra o contratista</button></div>
+        )}
+      </>}
       {accion === 'verificar' && <p className="suave">Confirme que revisó el arreglo. Si no quedó bien, cancele y toque «Sigue dañado».</p>}
       {sigueDanado && <div><strong className="peq">Foto de cómo está ahora</strong><CampoFotos fotos={fotos} setFotos={setFotos} max={3} min={1} etiqueta="Tomar foto" /></div>}
       {(accion === 'reabrir' || accion === 'anular') && (

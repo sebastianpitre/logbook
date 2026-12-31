@@ -60,6 +60,22 @@ if (typeof window !== 'undefined') {
     const enCapa = !!window.history.state?.capa;
     // Entrada que quedó de un formulario ya cerrado: se salta, para que baste un solo «Atrás»
     if (enCapa && !pila.length) { volviendo = true; window.history.back(); return; }
+    // §3.4 Al fondo del historial: avisa y espera otro «Atrás». Si no llega, vuelve a su sitio
+    if (!enCapa && !pila.length && window.history.state?.salida) {
+      window.dispatchEvent(new CustomEvent('logbook:salir'));
+      setTimeout(() => { if (window.history.state?.salida && !pila.length) window.history.forward(); }, 2500);
+      return;
+    }
     if (!enCapa && pila.length) { pila[pila.length - 1].cerrar(); ajustar(); }
   });
+}
+
+/** §3.4 App instalada: «Atrás» en la primera pantalla no saca de una vez. Se llama al arrancar, antes del enrutador. */
+export function protegerSalida() {
+  const app = window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true;
+  const e = window.history.state;
+  if (!app || e?.idx > 0 || e?.protegida || e?.salida) return;
+  const base = { ...e, idx: 0, key: e?.key || 'inicio', capa: undefined };
+  window.history.replaceState({ ...base, salida: true }, '');
+  window.history.pushState({ ...base, protegida: true }, '');
 }

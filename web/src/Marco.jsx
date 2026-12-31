@@ -1,38 +1,40 @@
-import { useEffect, useRef, useState } from 'react';
-import { NavLink, Outlet, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { Link, NavLink, Outlet, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useApp, cuentasDelDispositivo } from './estado.jsx';
 import { api } from './api.js';
 import Icon from './ui/Icon.jsx';
-import { Modal, useAvisos } from './ui/componentes.jsx';
+import { Modal, fechaHora, useAvisos } from './ui/componentes.jsx';
+import { MenuPuntos, useCapa } from './ui/piezas.jsx';
+import { BuscadorGeneral, abrirBuscador } from './ui/buscador.jsx';
 import { AvisoActualizarApp } from './ui/apk.jsx';
-import { recordarAltura, volverA } from './ui/historia.js';
+import { alLiberar, recordarAltura, volverA } from './ui/historia.js';
 import { useVentana } from './ui/ventana.jsx';
-import { enviarCola, iniciarEnvioAutomatico, listarCola, quitarDeCola } from './ui/cola.js';
+import { enviarCola, iniciarEnvioAutomatico, listarCola, quitarDeCola, reintentarDeCola } from './ui/cola.js';
+import { plural } from '@logica/texto.js';
 
 // Menú según los permisos del usuario (@logica/permisos.js). Solo se ve lo que cada quien puede hacer (9.4.7).
+// §17.4.1 Tres grupos, los mismos en el computador y en «Más» del celular; lo de la persona va bajo su nombre.
+const GRUPOS_MENU = ['Trabajo', 'Inventario', 'Control'];
 const ENLACES = [
-  { a: '/', n: 'tablero', t: 'Tablero', fin: true, permiso: 'tablero', g: 'Operación' },
-  { a: '/mis-tareas', n: 'tareas', t: 'Mis tareas', permiso: 'misTareas', g: 'Operación' },
-  { a: '/reportar', n: 'camara', t: 'Reportar daño', permiso: 'reportar', g: 'Operación' },
-  { a: '/fuera-de-servicio', n: 'bloqueo', t: 'Fuera de servicio', permiso: 'tablero', g: 'Operación' },
-  { a: '/informes', n: 'informes', t: 'Informes', permiso: 'informes', g: 'Informes' },
-  { a: '/chequeo', n: 'lista', t: 'Lista de chequeo', permiso: (p) => p('chequeo') || p('resultadosChequeo'), g: 'Operación' },
-  { a: '/cronograma', n: 'gantt', t: 'Cronograma', permiso: 'cronograma', g: 'Operación' },
-  { a: '/activos', n: 'activo', t: 'Activos', permiso: 'activos', g: 'Operación' },
-  { a: '/proveedores', n: 'personas', t: 'Proveedores', permiso: (p) => p('verProveedores') || p('proveedores'), g: 'Inventarios' },
-  { a: '/repuestos', n: 'caja', t: 'Repuestos', permiso: (p) => p('verRepuestos') || p('repuestos') || p('movimientosRepuestos'), g: 'Inventarios' },
-  { a: '/herramientas', n: 'martillo', t: 'Herramientas', permiso: 'verHerramientas', g: 'Inventarios' },
-  { a: '/formatos', n: 'documento', t: 'Formatos', permiso: 'plantillas', g: 'Informes' },
-  { a: '/qr', n: 'qr', t: 'Códigos QR', permiso: 'qr', g: 'Informes' },
-  { a: '/notificaciones', n: 'campana', t: 'Avisos', g: 'Operación' },
-  { sep: true },
+  { a: '/', n: 'tablero', t: 'Tablero', fin: true, permiso: 'tablero', g: 'Trabajo' },
+  { a: '/mis-tareas', n: 'tareas', t: 'Mis tareas', permiso: 'misTareas', g: 'Trabajo' },
+  { a: '/reportar', n: 'camara', t: 'Reportar daño', permiso: 'reportar', g: 'Trabajo' },
+  { a: '/cronograma', n: 'gantt', t: 'Cronograma', permiso: 'cronograma', g: 'Trabajo' },
+  { a: '/chequeo', n: 'lista', t: 'Lista de chequeo', permiso: (p) => p('chequeo') || p('resultadosChequeo'), g: 'Trabajo' },
+  { a: '/fuera-de-servicio', n: 'bloqueo', t: 'Fuera de servicio', permiso: 'tablero', g: 'Trabajo' },
+  { a: '/notificaciones', n: 'campana', t: 'Avisos', g: 'Trabajo' },
+  { a: '/activos', n: 'activo', t: 'Activos', permiso: 'activos', g: 'Inventario' },
+  { a: '/repuestos', n: 'caja', t: 'Repuestos', permiso: (p) => p('verRepuestos') || p('repuestos') || p('movimientosRepuestos'), g: 'Inventario' },
+  { a: '/herramientas', n: 'martillo', t: 'Herramientas', permiso: 'verHerramientas', g: 'Inventario' },
+  { a: '/proveedores', n: 'personas', t: 'Proveedores', permiso: (p) => p('verProveedores') || p('proveedores'), g: 'Inventario' },
+  { a: '/qr', n: 'qr', t: 'Códigos QR', permiso: 'qr', g: 'Inventario' },
+  { a: '/informes', n: 'informes', t: 'Informes', permiso: 'informes', g: 'Control' },
+  { a: '/formatos', n: 'documento', t: 'Formatos', permiso: 'plantillas', g: 'Control' },
+  { a: '/auditoria', n: 'escudo', t: 'Auditoría', permiso: 'auditoria', g: 'Control' },
   // Configuración: la administración del sistema, o quien tenga algún catálogo delegado
-  { a: '/configuracion', n: 'ajustes', t: 'Configuración', permiso: (p) => p('sistema') || p('ubicaciones') || p('editarChequeo') || p('clasesActivo') || p('tarifas'), g: 'Configuración y cuenta' },
-  { a: '/auditoria', n: 'escudo', t: 'Auditoría', permiso: 'auditoria', g: 'Informes' },
-  { a: '/cuenta', n: 'persona', t: 'Mi cuenta', g: 'Configuración y cuenta' },
-  { a: '/ayuda', n: 'ayuda', t: 'Ayuda', g: 'Configuración y cuenta' },
+  { a: '/configuracion', n: 'ajustes', t: 'Configuración', permiso: (p) => p('sistema') || p('ubicaciones') || p('editarChequeo') || p('clasesActivo') || p('tarifas'), g: 'Control' },
 ];
-const permitido = (e, puede) => e.sep || !e.permiso || (typeof e.permiso === 'function' ? e.permiso(puede) : puede(e.permiso));
+const permitido = (e, puede) => !e.permiso || (typeof e.permiso === 'function' ? e.permiso(puede) : puede(e.permiso));
 
 /** Logo nuevo (12.1). `v`: icono | horizontal | horizontal-oscuro | vertical. `alto` en px. Nunca se deforma ni se recolorea. */
 const PROPORCION = { icono: 1, horizontal: 722 / 208, 'horizontal-oscuro': 722 / 208, vertical: 402 / 375, 'vertical-oscuro': 402 / 375 };
@@ -40,42 +42,50 @@ export function Logo({ v = 'icono', alto = 36, alt = '' }) {
   return <img className={`logo-${v}`} src={`/marca/${v === 'icono' ? 'icono' : `logo-${v}`}.svg`} height={alto} width={Math.round(alto * PROPORCION[v])} alt={alt} />;
 }
 
-function Menu({ alNavegar }) {
-  const { usuario, nombreRol, puede, tema, setTema, setUsuario, noLeidas } = useApp();
+const iniciales = (n) => n.split(/\s+/).slice(0, 2).map((x) => x[0]).join('').toUpperCase();
+function useSalir() {
+  const { setUsuario } = useApp();
   const nav = useNavigate();
   const avisar = useAvisos();
-  const salir = async () => {
-    await api.post('/api/auth/logout').catch(() => {});
-    setUsuario(null); nav('/ingresar'); avisar('Sesión cerrada.');
-  };
+  return async () => { await api.post('/api/auth/logout').catch(() => {}); setUsuario(null); nav('/ingresar'); avisar('Sesión cerrada.'); };
+}
+const otraPersona = () => window.dispatchEvent(new CustomEvent('logbook:elegir-persona'));
+
+function Menu() {
+  const { usuario, nombreRol, puede, noLeidas } = useApp();
+  const salir = useSalir();
   return (
     <>
-      <NavLink to="/" className="marca" onClick={alNavegar}>
-        <Logo v="horizontal-oscuro" alto={44} alt="Logbook" />
-      </NavLink>
+      <NavLink to="/" className="marca"><Logo v="horizontal-oscuro" alto={44} alt="Logbook" /></NavLink>
       <nav className="nav" aria-label="Menú principal">
-        {ENLACES.filter((e) => permitido(e, puede)).map((e, i) => (e.sep ? <div key={i} className="nav-sep" /> : (
-          <NavLink key={e.a} to={e.a} end={e.fin} onClick={alNavegar} className={({ isActive }) => (isActive ? 'activo' : '')}>
-            <Icon n={e.n} />{e.t}
-            {e.a === '/notificaciones' && noLeidas > 0 && <span className="cuenta">{noLeidas}</span>}
-          </NavLink>
-        )))}
+        {GRUPOS_MENU.map((g) => {
+          const l = ENLACES.filter((e) => e.g === g && permitido(e, puede));
+          return l.length > 0 && <Fragment key={g}><h3>{g}</h3>
+            {l.map((e) => (
+              <NavLink key={e.a} to={e.a} end={e.fin} className={({ isActive }) => (isActive ? 'activo' : '')}>
+                <Icon n={e.n} />{e.t}{e.a === '/notificaciones' && noLeidas > 0 && <span className="cuenta">{noLeidas}</span>}
+              </NavLink>
+            ))}</Fragment>;
+        })}
       </nav>
       <div className="barra-pie">
-        <div className="quien">{usuario.nombre}</div>
-        {usuario.compartido && (
-          <div className="persona-actual"><Icon n="persona" t={14} /><span>Usando: <strong>{usuario.persona || 'sin indicar'}</strong></span>
-            <button onClick={() => { alNavegar?.(); window.dispatchEvent(new CustomEvent('logbook:elegir-persona')); }}>Cambiar</button></div>
-        )}
-        <div className="rol">{nombreRol}{usuario.unidadesDetalle?.length && !usuario.todas && !usuario.todasUnidades ? ` · ${usuario.unidadesDetalle.map((u) => u.sigla).join(', ')}` : ''}</div>
-        <div className="fila" style={{ marginTop: '.75rem' }}>
-          <button className="btn btn-chico" onClick={() => setTema(tema === 'oscuro' ? 'claro' : 'oscuro')} aria-label={tema === 'oscuro' ? 'Usar tema claro' : 'Usar tema oscuro'}>
-            <Icon n={tema === 'oscuro' ? 'sol' : 'luna'} t={15} />{tema === 'oscuro' ? 'Claro' : 'Oscuro'}
-          </button>
-          <button className="btn btn-chico" onClick={salir}><Icon n="salir" t={15} />Salir</button>
-        </div>
+        <MenuPuntos titulo="Mi cuenta, ayuda, tema y salir" className="boton-usuario" extra={<ElegirTema />}
+          boton={<><span className="avatar" aria-hidden="true">{iniciales(usuario.nombre)}</span><span className="crece"><span className="cortar" style={{ display: 'block' }}>{usuario.compartido && usuario.persona ? usuario.persona : usuario.nombre}</span>
+            <small>{nombreRol}{usuario.unidadesDetalle?.length && !usuario.todas && !usuario.todasUnidades ? ` · ${usuario.unidadesDetalle.map((u) => u.sigla).join(', ')}` : ''}</small></span><Icon n="arriba" t={16} /></>}
+          opciones={[{ i: 'persona', t: 'Mi cuenta', a: '/cuenta' }, usuario.compartido && { i: 'personas', t: 'Cambiar persona', onClick: otraPersona }, { i: 'ayuda', t: 'Ayuda', a: '/ayuda' }, { i: 'salir', t: 'Salir', onClick: salir }]} />
       </div>
     </>
+  );
+}
+
+/** §17.4.10 El tema sigue al del teléfono, y cada quien lo puede fijar. */
+export function ElegirTema() {
+  const { temaElegido, setTema } = useApp();
+  return (
+    <div className="elegir-tema"><span className="tenue peq">Tema</span>
+      <div className="segmentado" role="radiogroup" aria-label="Tema">
+        {[['auto', 'Automático'], ['claro', 'Claro'], ['oscuro', 'Oscuro']].map(([k, t]) => <button key={k} role="radio" aria-checked={temaElegido === k} onClick={() => setTema(k)}>{t}</button>)}
+      </div></div>
   );
 }
 
@@ -107,7 +117,7 @@ function ItemBarra({ o, loc }) {
 }
 
 export default function Marco() {
-  const { puede, noLeidas, enLinea, rol, usuario } = useApp();
+  const { puede, noLeidas, rol, usuario } = useApp();
   const [mas, setMas] = useState(false);
   const loc = useLocation();
   // §16.4 Al volver con «Atrás», la lista queda a la misma altura; al abrir otra pantalla, arriba
@@ -121,6 +131,8 @@ export default function Marco() {
     if (tipo === 'POP') volverA(recordarAltura(loc.key));
     else if (tipo === 'PUSH' || cambioPagina) window.scrollTo?.(0, 0);
   }, [loc.key, loc.pathname, tipo]);
+  const avisar = useAvisos();
+  useEffect(() => { const f = () => avisar('Toque «Atrás» otra vez para salir.'); window.addEventListener('logbook:salir', f); return () => window.removeEventListener('logbook:salir', f); }, [avisar]);
   const [o1, o2] = opcionesBarra(rol, puede, usuario);
   const avisosActiva = loc.pathname.startsWith('/notificaciones');
 
@@ -128,7 +140,6 @@ export default function Marco() {
     <div className="marco">
       <aside className="barra"><Menu /></aside>
       <main className="principal">
-        {!enLinea && <div className="sin-senal" role="status"><Icon n="sinsenal" t={16} />Sin señal: lo que reporte se guarda en el celular</div>}
         {usuario.demo && <div className="banda-presentacion" role="note"><Icon n="info" t={16} />Modo presentación: datos de prueba. Nada de lo que haga aquí se ve en la operación real.</div>}
         <AvisoActualizarApp />
         <ColaSinSenal />
@@ -151,62 +162,46 @@ export default function Marco() {
         </button>
       </nav>
       <ElegirPersona />
+      <BuscadorGeneral />
       {mas && <MenuMas onCerrar={() => setMas(false)} />}
     </div>
   );
 }
 
-/** 13.3 Menú «Más» del celular, por secciones, con la unidad activa y el usuario arriba. */
+/** 13.3 Menú «Más» del celular, con los mismos grupos del computador y el usuario arriba. */
 function MenuMas({ onCerrar }) {
-  const { usuario, nombreRol, puede, tema, setTema, setUsuario, noLeidas } = useApp();
-  const nav = useNavigate();
-  const avisar = useAvisos();
+  const { usuario, nombreRol, puede, noLeidas } = useApp();
   const loc = useLocation();
-  useEffect(() => {
-    const esc = (e) => { if (e.key === 'Escape') onCerrar(); };
-    window.addEventListener('keydown', esc);
-    return () => window.removeEventListener('keydown', esc);
-  }, [onCerrar]);
-  const salir = async () => {
-    await api.post('/api/auth/logout').catch(() => {});
-    setUsuario(null); nav('/ingresar'); avisar('Sesión cerrada.');
+  const nav = useNavigate();
+  const salir = useSalir();
+  useCapa(onCerrar);
+  // Al ir a otra pantalla primero se cierra la hoja: así «Atrás» vuelve a la pantalla de antes, no a la hoja
+  const ir = (e, a) => { e.preventDefault(); onCerrar(); alLiberar(() => nav(a)); };
+  const boton = (a, n, t, cuenta) => {
+    const activa = a === '/' ? loc.pathname === '/' : loc.pathname.startsWith(a);
+    return <a key={a} href={a} onClick={(e) => ir(e, a)} className={activa ? 'activo' : ''}><Icon n={n} t={22} />{t}{cuenta > 0 && <span className="cuenta">{cuenta}</span>}</a>;
   };
-  const visibles = ENLACES.filter((e) => !e.sep && permitido(e, puede));
-  const grupos = ['Operación', 'Inventarios', 'Informes', 'Configuración y cuenta'];
-  const iniciales = usuario.nombre.split(/\s+/).slice(0, 2).map((x) => x[0]).join('').toUpperCase();
   return (
     <div className="hoja-mas" onClick={(e) => { if (e.target === e.currentTarget) onCerrar(); }}>
       <div className="hoja-mas-panel" role="dialog" aria-modal="true" aria-label="Más opciones">
         <div className="agarre" />
         <div className="hoja-mas-quien">
-          <span className="avatar" aria-hidden="true">{iniciales}</span>
+          <span className="avatar" aria-hidden="true">{iniciales(usuario.nombre)}</span>
           <span className="crece"><strong>{usuario.compartido && usuario.persona ? `${usuario.persona} (${usuario.nombre})` : usuario.nombre}</strong><small className="tenue">{nombreRol}</small></span>
           <button className="btn btn-icono btn-fantasma" onClick={onCerrar} aria-label="Cerrar"><Icon n="cerrar" /></button>
         </div>
-        {grupos.map((g) => {
-          const items = visibles.filter((e) => e.g === g);
-          if (!items.length && g !== 'Configuración y cuenta') return null;
-          return (
-            <section key={g}>
-              <h3>{g}</h3>
-              <div className="hoja-mas-rejilla">
-                {items.map((e) => {
-                  const activa = e.fin ? loc.pathname === '/' : loc.pathname.startsWith(e.a);
-                  return (
-                    <NavLink key={e.a} to={e.a} end={e.fin} onClick={onCerrar} className={activa ? 'activo' : ''}>
-                      <Icon n={e.n} t={22} />{e.t}{e.a === '/notificaciones' && noLeidas > 0 && <span className="cuenta">{noLeidas}</span>}
-                    </NavLink>
-                  );
-                })}
-                {g === 'Configuración y cuenta' && <>
-                  {usuario.compartido && <button onClick={() => { onCerrar(); window.dispatchEvent(new CustomEvent('logbook:elegir-persona')); }}><Icon n="persona" t={22} />Cambiar persona</button>}
-                  <button onClick={() => setTema(tema === 'oscuro' ? 'claro' : 'oscuro')}><Icon n={tema === 'oscuro' ? 'sol' : 'luna'} t={22} />{tema === 'oscuro' ? 'Tema claro' : 'Tema oscuro'}</button>
-                  <button onClick={salir}><Icon n="salir" t={22} />Salir</button>
-                </>}
-              </div>
-            </section>
-          );
+        {GRUPOS_MENU.map((g) => {
+          const l = ENLACES.filter((e) => e.g === g && permitido(e, puede));
+          return l.length > 0 && <section key={g}><h3>{g}</h3><div className="hoja-mas-rejilla">{l.map((e) => boton(e.a, e.n, e.t, e.a === '/notificaciones' ? noLeidas : 0))}</div></section>;
         })}
+        <section><h3>Usted</h3>
+          <div className="hoja-mas-rejilla">
+            {boton('/cuenta', 'persona', 'Mi cuenta')}{boton('/ayuda', 'ayuda', 'Ayuda')}
+            {usuario.compartido && <button onClick={() => { onCerrar(); otraPersona(); }}><Icon n="personas" t={22} />Cambiar persona</button>}
+            <button onClick={() => { onCerrar(); alLiberar(salir); }}><Icon n="salir" t={22} />Salir</button>
+          </div>
+          <ElegirTema />
+        </section>
       </div>
     </div>
   );
@@ -257,8 +252,12 @@ function ElegirPersona() {
   );
 }
 
-/** Encabezado de cada pantalla: título, selector de unidad, acciones y campanita (computador). */
-export function Cabecera({ titulo, sub, children, volver, marca = null }) {
+/**
+ * Encabezado de cada pantalla: título en una línea y, en el celular, máximo dos íconos (buscar y ⋯).
+ * `principal`: la acción de la pantalla { t, i, onClick | a, clase, off, enviando }: arriba en el computador y fija abajo en el
+ * celular. `mas`: lo demás, con su nombre, en ⋯. `sinBarra`: la pantalla ya tiene su propia barra de acción.
+ */
+export function Cabecera({ titulo, sub, children, volver, marca = null, principal = null, mas = [], sinBarra = false, sinBuscar = false }) {
   const nav = useNavigate();
   const { noLeidas } = useApp();
   const ventana = useVentana();
@@ -272,21 +271,27 @@ export function Cabecera({ titulo, sub, children, volver, marca = null }) {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  return (
+  const p = principal && (principal.a
+    ? <Link to={principal.a} className={`btn ${principal.clase || 'btn-primario'}`}>{principal.i && <Icon n={principal.i} />}{principal.t}</Link>
+    : <button className={`btn ${principal.clase || 'btn-primario'}`} onClick={principal.onClick} disabled={!!principal.off}>{principal.i && <Icon n={principal.i} />}{principal.t}</button>);
+  return (<>
     <header className="cabecera" ref={ref}>
       {ventana ? ventana.volver && <button className="btn btn-fantasma btn-icono" onClick={ventana.volver} aria-label="Volver"><Icon n="izq" /></button>
         : volver && <button className="btn btn-fantasma btn-icono" onClick={() => (window.history.state?.idx > 0 ? nav(-1) : nav(volver))} aria-label="Volver"><Icon n="izq" /></button>}
       <div className="crece">
         <h1>{titulo}{marca}</h1>
-        {sub && <div className="sub">{sub}</div>}
+        {sub && <div className="sub cortar">{sub}</div>}
       </div>
       <div className="acciones">
         {children}
+        {p && <span className="solo-escritorio">{p}</span>}
+        {!ventana && !sinBuscar && <button className="btn btn-icono btn-fantasma" onClick={abrirBuscador} aria-label="Buscar en todo Logbook" title="Buscar en todo Logbook (Ctrl + K)"><Icon n="buscar" /></button>}
+        <MenuPuntos opciones={mas} className="btn btn-icono btn-fantasma" />
         {ventana ? (
           <span className="ventana-nav">
             {ventana.i >= 0 && <span className="tenue peq num ventana-cuenta">{ventana.i + 1} de {ventana.total}</span>}
-            {ventana.i >= 0 && <button className="btn" disabled={!ventana.anterior} onClick={ventana.anterior} aria-label="Anterior"><Icon n="izq" t={17} /><span className="solo-escritorio">Anterior</span></button>}
-            {ventana.i >= 0 && <button className="btn" disabled={!ventana.siguiente} onClick={ventana.siguiente} aria-label="Siguiente"><span className="solo-escritorio">Siguiente</span><Icon n="der" t={17} /></button>}
+            {ventana.i >= 0 && <button className="btn btn-fantasma solo-escritorio" disabled={!ventana.anterior} onClick={ventana.anterior} aria-label="Anterior"><Icon n="izq" t={17} />Anterior</button>}
+            {ventana.i >= 0 && <button className="btn btn-fantasma solo-escritorio" disabled={!ventana.siguiente} onClick={ventana.siguiente} aria-label="Siguiente">Siguiente<Icon n="der" t={17} /></button>}
             <button className="btn btn-icono btn-fantasma" onClick={ventana.cerrar} aria-label="Cerrar"><Icon n="cerrar" /></button>
           </span>
         ) : <NavLink to="/notificaciones" className="btn btn-icono btn-fantasma campanita solo-escritorio" aria-label={`Avisos${noLeidas ? `: ${noLeidas} sin leer` : ''}`}>
@@ -294,7 +299,8 @@ export function Cabecera({ titulo, sub, children, volver, marca = null }) {
         </NavLink>}
       </div>
     </header>
-  );
+    {p && !sinBarra && <div className="solo-movil barra-accion con-nav"><div className="barra-accion-fila">{p}</div></div>}
+  </>);
 }
 
 /** Selector de unidad (motel): una o todas. */
@@ -304,7 +310,7 @@ export function SelectorUnidad({ valor, onCambio, todas = true, compacto = false
   return (
     <label className="fila">
       <span className="oculto-visual">Unidad</span>
-      <select className="entrada" style={{ width: 'auto', fontWeight: 700, minHeight: compacto ? 38 : 44, maxWidth: '46vw' }} value={valor ?? ''} onChange={(e) => onCambio(e.target.value ? Number(e.target.value) : null)}>
+      <select className="entrada" style={{ width: 'auto', minHeight: compacto ? 38 : 44, maxWidth: '46vw' }} value={valor ?? ''} onChange={(e) => onCambio(e.target.value ? Number(e.target.value) : null)}>
         {todas && <option value="">Todos los moteles</option>}
         {unidadesActivas.map((u) => <option key={u.id} value={u.id}>{u.nombre}</option>)}
       </select>
@@ -312,39 +318,51 @@ export function SelectorUnidad({ valor, onCambio, todas = true, compacto = false
   );
 }
 
-/** Reportes guardados sin señal: se envían solos; aquí se ven y se pueden enviar o descartar. */
+/** §3.8 Conexión siempre a la vista: «Sin señal · 2 reportes por enviar», con la lista y el botón Reintentar. */
 function ColaSinSenal() {
   const { enLinea, usuario } = useApp();
   const avisar = useAvisos();
   const [cola, setCola] = useState([]);
   const [ver, setVer] = useState(false);
+  const [enviando, setEnviando] = useState(false);
   useEffect(() => {
     const leer = () => listarCola().then(setCola);
-    const enviado = (e) => { avisar(e.detail.cronograma ? `Se envió lo guardado sin señal: ${e.detail.codigo}.` : `Se envió el reporte guardado sin señal: ${e.detail.codigo}.`); leer(); };
+    const enviado = (e) => { avisar(e.detail.cronograma || e.detail.chequeo ? `Se envió lo guardado sin señal: ${e.detail.codigo}.` : `Se envió el reporte guardado sin señal: ${e.detail.codigo}.`); leer(); };
     leer();
     window.addEventListener('logbook:cola', leer);
     window.addEventListener('logbook:cola-enviado', enviado);
     const detener = usuario?.sinConexion ? () => {} : iniciarEnvioAutomatico();
     return () => { window.removeEventListener('logbook:cola', leer); window.removeEventListener('logbook:cola-enviado', enviado); detener(); };
   }, [avisar, usuario?.sinConexion]);
-  if (!cola.length) return null;
-  const conError = cola.filter((x) => x.error);
-  return (
-    <div className="banda alerta" style={{ borderRadius: 0, flexWrap: 'wrap' }} role="status">
-      <Icon n="nube" />
-      <span className="crece">{cola.length} {cola.length > 1 ? 'registros guardados' : 'registro guardado'} en el celular{conError.length ? `, ${conError.length} con problema` : cola.length > 1 ? ': se enviarán solos al volver la señal' : ': se enviará solo al volver la señal'}.</span>
-      {enLinea && <button className="btn btn-chico" onClick={() => enviarCola().then(() => listarCola().then(setCola))}>Enviar ahora</button>}
-      <button className="btn btn-chico btn-fantasma" onClick={() => setVer(!ver)}>{ver ? 'Ocultar' : 'Ver'}</button>
-      {ver && (
-        <ul className="lista-simple" style={{ width: '100%', fontWeight: 400 }}>
-          {cola.map((x) => (
-            <li key={x.id}>
-              <span className="crece">{x.etiqueta}<span className="mini tenue" style={{ display: 'block' }}>{new Date(x.creado).toLocaleString('es-CO', { timeZone: 'America/Bogota' })}{x.error ? ` · ${x.error}` : ''}</span></span>
-              {x.error && <button className="btn btn-chico btn-peligro" onClick={() => quitarDeCola(x.id)}>Descartar</button>}
-            </li>
-          ))}
-        </ul>
-      )}
+  if (enLinea && !cola.length) return null;
+  const reportes = cola.every((x) => !x.tipo || x.tipo === 'reporte');
+  const porEnviar = cola.length ? `${plural(cola.length, reportes ? 'reporte' : 'registro', reportes ? 'reportes' : 'registros')} por enviar` : 'puede reportar: se envía al volver la conexión';
+  const reintentar = async () => {
+    setEnviando(true);
+    try {
+      for (const x of cola) if (x.error) await reintentarDeCola(x.id);
+      const n = await enviarCola(true);
+      const quedan = await listarCola();
+      setCola(quedan);
+      if (!n && quedan.length) avisar(quedan.some((x) => x.error) ? 'El servidor no aceptó uno de los registros: véalo en la lista.' : 'Todavía no hay conexión con el servidor.', 'error');
+    } finally { setEnviando(false); }
+  };
+  return (<>
+    <div className="sin-senal" role="status">
+      <Icon n={enLinea ? 'nube' : 'sinsenal'} t={18} />
+      <span className="crece">{enLinea ? porEnviar[0].toUpperCase() + porEnviar.slice(1) : `Sin señal · ${porEnviar}`}</span>
+      {cola.length > 0 && <button className="btn btn-fantasma" onClick={() => setVer(!ver)} aria-expanded={ver}>{ver ? 'Ocultar' : 'Ver'}</button>}
+      {cola.length > 0 && <button className="btn" onClick={reintentar} disabled={enviando} aria-busy={enviando}>{enviando ? 'Enviando…' : 'Reintentar'}</button>}
     </div>
-  );
+    {ver && cola.length > 0 && (
+      <ul className="lista-simple sin-senal-lista">
+        {cola.map((x) => (
+          <li key={x.id}>
+            <span className="crece">{x.etiqueta}<span className="mini tenue" style={{ display: 'block' }}>{fechaHora(x.creado)}{x.error ? ` · ${x.error}` : ''}</span></span>
+            {x.error && <button className="btn btn-peligro" onClick={() => quitarDeCola(x.id)}>Descartar</button>}
+          </li>
+        ))}
+      </ul>
+    )}
+  </>);
 }

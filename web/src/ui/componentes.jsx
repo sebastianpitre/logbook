@@ -104,7 +104,7 @@ export function useConfirmar() {
 export function Vacio({ titulo, texto, accion, icono = 'check' }) {
   return (
     <div className="vacio">
-      <Icon n={icono} t={34} />
+      <span className="dibujo" aria-hidden="true"><Icon n={icono} t={40} /></span>
       <h3>{titulo}</h3>
       {texto && <p style={{ maxWidth: '46ch' }}>{texto}</p>}
       {accion}
@@ -121,8 +121,9 @@ export function Cargando({ texto = 'Cargando…', filas = 4 }) {
     </div>
   );
 }
-export function Indicador({ valor, etiqueta, nota, estado, a }) {
+export function Indicador({ valor, etiqueta, nota, estado, a, onClick = null }) {
   const cuerpo = <><span className="etiqueta">{etiqueta}</span><span className="valor">{valor}</span>{nota && <span className="nota">{nota}</span>}</>;
+  if (onClick) return <button type="button" className={`indicador ${estado || ''}`} onClick={onClick}>{cuerpo}</button>;
   return a ? <Link to={a} className={`indicador ${estado || ''}`}>{cuerpo}</Link> : <div className={`indicador ${estado || ''}`}>{cuerpo}</div>;
 }
 
@@ -134,7 +135,9 @@ export function PillPrioridad({ codigo }) {
 }
 export const PillEstado = ({ estado }) => <span className={`pill estado-${estado}`}>{NOMBRE_ESTADO[estado] || estado}</span>;
 
-export function Semaforo({ r, conTexto = true }) {
+/** «4 d 2 h» → «4 d»: para las listas. */
+const corta = (t) => t.split(' ').slice(0, 2).join(' ');
+export function Semaforo({ r, conTexto = true, corto = false }) {
   const { ahora } = useApp();
   const s = semaforo(r, ahora);
   if (!s) return null;
@@ -144,6 +147,7 @@ export function Semaforo({ r, conTexto = true }) {
   else texto = `Vence en ${duracion(s.restante)}`;
   // En espera el reloj está pausado: no corre el tiempo objetivo
   if (s.pausado) texto = s.estado === 'vencido' ? `Pausado (vencido por ${duracion(-s.restante)})` : `Pausado · quedan ${duracion(s.restante)}`;
+  if (corto && !s.cerrado) texto = s.pausado ? 'En pausa' : s.estado === 'vencido' ? `Vencido ${corta(duracion(-s.restante))}` : corta(duracion(s.restante));
   return <span className={`semaforo ${s.estado}${s.pausado ? ' pausado' : ''}`} title={`${NOMBRE_SEMAFORO[s.estado]}${s.pausado ? ' (reloj pausado mientras está en espera)' : ''}: ${Math.round(s.usado * 100)} % del tiempo objetivo (${r.horasObjetivo} h)`}>{conTexto && texto}</span>;
 }
 
@@ -161,16 +165,46 @@ export function Foto({ id, mini = false, alt = '', className, src }) {
   return <img src={src || urlFoto(id, mini)} alt={alt} loading="lazy" decoding="async" className={className} onError={() => setError(true)} />;
 }
 
+/** Foto ampliada: dos dedos (o doble toque, o los botones) para acercar. «Atrás» solo cierra la foto. */
 export function Visor({ id, onCerrar }) {
+  const cerrar = useRef(onCerrar);
+  cerrar.current = onCerrar;
+  useEffect(() => abrirCapa(() => cerrar.current()), []);
   useEffect(() => {
-    const t = (e) => { if (e.key === 'Escape') onCerrar(); };
+    const t = (e) => { if (e.key === 'Escape') { e.stopImmediatePropagation(); cerrar.current(); } };
     document.addEventListener('keydown', t);
     return () => document.removeEventListener('keydown', t);
-  }, [onCerrar]);
+  }, []);
+  const [v, setV] = useState({ e: 1, x: 0, y: 0 });
+  const g = useRef({ dedos: new Map(), base: null, movio: false, ultimo: 0 });
+  const poner = (n) => setV(n.e <= 1.02 ? { e: 1, x: 0, y: 0 } : { ...n, e: Math.min(6, n.e) });
+  const medir = () => { const [a, b] = [...g.current.dedos.values()]; return b ? { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } : { d: 0, x: a.x, y: a.y }; };
+  const empezar = () => { g.current.base = g.current.dedos.size ? { m: medir(), v } : null; };
+  const bajar = (e) => { if (e.target.closest('button')) return; e.currentTarget.setPointerCapture?.(e.pointerId); if (!g.current.dedos.size) g.current.movio = false; g.current.dedos.set(e.pointerId, { x: e.clientX, y: e.clientY }); empezar(); };
+  const mover = (e) => {
+    const s = g.current;
+    if (!s.dedos.has(e.pointerId) || !s.base) return;
+    s.dedos.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const m = medir(), b = s.base;
+    if (Math.abs(m.x - b.m.x) + Math.abs(m.y - b.m.y) + Math.abs(m.d - b.m.d) > 6) s.movio = true;
+    const k = b.m.d ? m.d / b.m.d : 1;
+    if (b.v.e > 1 || b.m.d) { const cx = window.innerWidth / 2, cy = window.innerHeight / 2; setV({ e: Math.max(1, Math.min(6, b.v.e * k)), x: m.x - cx - (b.m.x - cx - b.v.x) * k, y: m.y - cy - (b.m.y - cy - b.v.y) * k }); }
+  };
+  const soltar = (e) => {
+    const s = g.current;
+    if (!s.dedos.delete(e.pointerId)) return;
+    if (s.dedos.size) { empezar(); return; }
+    poner(v);
+    if (s.movio) return;
+    const ahora = Date.now();
+    if (ahora - s.ultimo < 320) { s.ultimo = 0; poner(v.e > 1 ? { e: 1 } : { e: 2.5, x: (window.innerWidth / 2 - e.clientX) * 1.5, y: (window.innerHeight / 2 - e.clientY) * 1.5 }); } else { s.ultimo = ahora; if (e.target.classList.contains('visor')) cerrar.current(); }
+  };
   return createPortal(
-    <div className="visor" onClick={onCerrar} role="dialog" aria-label="Foto ampliada">
-      <img src={urlFoto(id)} alt="Foto ampliada" />
+    <div className="visor" role="dialog" aria-modal="true" aria-label="Foto ampliada" onPointerDown={bajar} onPointerMove={mover} onPointerUp={soltar} onPointerCancel={soltar}
+      onWheel={(e) => poner({ ...v, e: v.e * (e.deltaY < 0 ? 1.2 : 1 / 1.2) })}>
+      <img src={urlFoto(id)} alt="Foto ampliada" draggable={false} style={{ transform: `translate(${v.x}px, ${v.y}px) scale(${v.e})` }} />
       <button className="btn btn-icono" onClick={onCerrar} aria-label="Cerrar"><Icon n="cerrar" /></button>
+      <span className="visor-zoom"><button className="btn btn-icono" onClick={() => poner({ ...v, e: v.e / 1.6 })} aria-label="Alejar"><Icon n="menos" /></button><button className="btn btn-icono" onClick={() => poner({ ...v, e: v.e * 1.6 })} aria-label="Acercar"><Icon n="mas" /></button></span>
     </div>, document.body);
 }
 
@@ -188,11 +222,10 @@ export function Galeria({ ids, grande = false, vacio = 'Sin fotos' }) {
 }
 
 /**
- * Selector de fotos con cámara o galería. Cada foto se comprime y se sube enseguida.
- * Si no hay señal, se guarda en el celular (blob) para enviarla después.
+ * Sube fotos con cámara o galería: cada una se comprime y se envía enseguida. Sin señal queda en el celular (blob).
+ * Devuelve { elegir(archivos), subir(foto) }.
  */
-export function CampoFotos({ fotos, setFotos, max = 3, min = 1, etiqueta = 'Tomar foto' }) {
-  const camara = useRef(null), galeria = useRef(null);
+export function useFotos(setFotos, max, cuantas, alAgregar) {
   const avisar = useAvisos();
   const actualizar = (clave, cambios) => setFotos((l) => l.map((f) => (f.clave === clave ? { ...f, ...cambios } : f)));
   const subir = async (f) => {
@@ -201,7 +234,8 @@ export function CampoFotos({ fotos, setFotos, max = 3, min = 1, etiqueta = 'Toma
     catch (e) { actualizar(f.clave, { estado: esSinConexion(e) ? 'sin-senal' : 'error' }); if (!esSinConexion(e)) avisar(e.message, 'error'); }
   };
   const elegir = async (lista) => {
-    const archivos = [...lista].slice(0, max - fotos.length);
+    const archivos = [...lista].slice(0, max - cuantas);
+    if (archivos.length) alAgregar?.();
     for (const a of archivos) {
       const clave = Math.random().toString(36).slice(2);
       setFotos((l) => [...l, { clave, estado: 'procesando' }]);
@@ -216,6 +250,17 @@ export function CampoFotos({ fotos, setFotos, max = 3, min = 1, etiqueta = 'Toma
       }
     }
   };
+  return { elegir, subir };
+}
+
+/** Selector de fotos. `abrirSola`: abre la cámara apenas aparece (si el celular lo permite). */
+export function CampoFotos({ fotos, setFotos, max = 3, min = 1, etiqueta = 'Tomar foto', abrirSola = false, alAgregar = null }) {
+  const camara = useRef(null), galeria = useRef(null);
+  const { elegir, subir } = useFotos(setFotos, max, fotos.length, alAgregar);
+  useEffect(() => {
+    if (!abrirSola || !window.matchMedia('(pointer: coarse)').matches || !navigator.userActivation?.isActive) return;
+    camara.current?.click();
+  }, [abrirSola]);
   const texto = { procesando: 'Procesando…', subiendo: 'Subiendo…', 'sin-senal': 'Sin señal', error: 'Reintentar' };
   return (
     <div className="pila-chica">
@@ -224,25 +269,22 @@ export function CampoFotos({ fotos, setFotos, max = 3, min = 1, etiqueta = 'Toma
           <Icon n="camara" t={30} />{etiqueta}
         </button>
       )}
-      <div className="fotos-subir">
+      {fotos.length === 0 && <button type="button" className="btn btn-bloque" onClick={() => galeria.current.click()}><Icon n="imagen" />Elegir de la galería</button>}
+      {fotos.length > 0 && <div className="fotos-subir">
         {fotos.map((f) => (
           <div key={f.clave} className="foto-chica">
             {f.vista ? <img src={f.vista} alt="" /> : <div style={{ display: 'grid', placeItems: 'center', height: '100%' }}><Icon n="imagen" /></div>}
             {f.estado !== 'listo' && (
               <span className="estado-subida" onClick={() => f.estado === 'error' && subir(f)} role={f.estado === 'error' ? 'button' : undefined}>{texto[f.estado]}</span>
             )}
-            <button type="button" aria-label="Quitar foto" onClick={() => setFotos((l) => l.filter((x) => x.clave !== f.clave))}><Icon n="cerrar" t={16} /></button>
+            <button type="button" aria-label="Quitar foto" onClick={() => setFotos((l) => l.filter((x) => x.clave !== f.clave))}><Icon n="cerrar" t={18} /></button>
           </div>
         ))}
-        {fotos.length > 0 && fotos.length < max && (
-          <button type="button" className="boton-camara" onClick={() => camara.current.click()}><Icon n="camara" t={22} />Otra foto</button>
-        )}
-        {fotos.length < max && (
-          <button type="button" className="boton-camara" onClick={() => galeria.current.click()}><Icon n="imagen" t={22} />Galería</button>
-        )}
-      </div>
+        {fotos.length < max && <button type="button" className="boton-camara" onClick={() => camara.current.click()}><Icon n="camara" t={22} />Otra foto</button>}
+        {fotos.length < max && <button type="button" className="boton-camara" onClick={() => galeria.current.click()}><Icon n="imagen" t={22} />Galería</button>}
+      </div>}
       <p className="tenue mini">{min ? `Mínimo ${min}, máximo ${max}.` : `Opcional, máximo ${max}.`} Se reducen antes de subir y se les quita la ubicación.</p>
-      <input ref={camara} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { elegir(e.target.files); e.target.value = ''; }} />
+      <input ref={camara} type="file" accept="image/*" capture="environment" hidden data-camara onChange={(e) => { elegir(e.target.files); e.target.value = ''; }} />
       <input ref={galeria} type="file" accept="image/*" multiple hidden onChange={(e) => { elegir(e.target.files); e.target.value = ''; }} />
     </div>
   );

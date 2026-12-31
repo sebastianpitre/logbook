@@ -62,7 +62,7 @@ describe('13.1 íconos y caché de archivos', () => {
     expect(p.headers['content-type']).toMatch(/html/);
   });
 
-  it('manifiesto, página y service worker apuntan a los íconos nuevos y la caché es logbook-v2', () => {
+  it('manifiesto, página y service worker apuntan a los íconos nuevos y la caché es logbook-v3', () => {
     const raiz = new URL('../../web/', import.meta.url);
     const man = JSON.parse(fs.readFileSync(new URL('public/manifest.webmanifest', raiz)));
     for (const i of man.icons) {
@@ -74,7 +74,7 @@ describe('13.1 íconos y caché de archivos', () => {
     expect(html).toContain('/favicon.ico');
     expect(html).toContain('apple-180-v2.png');
     const sw = fs.readFileSync(new URL('public/sw.js', raiz), 'utf8');
-    expect(sw).toContain("const CACHE = 'logbook-v2'");
+    expect(sw).toContain("const CACHE = 'logbook-v3'");
     expect(sw).not.toMatch(/icono-192\.png/);
   });
 });

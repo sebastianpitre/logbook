@@ -4,13 +4,16 @@ import { Link, useParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { useApp, useEvento } from '../estado.jsx';
 import { Cabecera } from '../Marco.jsx';
-import { PillMotel } from '../ui/motel.jsx';
+import { NombreMotel } from '../ui/motel.jsx';
 import { Enlace } from '../ui/ventana.jsx';
 import Icon from '../ui/Icon.jsx';
-import { Cargando, Indicador, TarjetaReporte, Vacio, fechaHora, numero, pesos, useAvisos } from '../ui/componentes.jsx';
-import { BotonDocumento } from '../ui/documentos.jsx';
+import { Cargando, TarjetaReporte, fechaHora, numero, pesos, useAvisos } from '../ui/componentes.jsx';
+import { abrirDocumento } from '../ui/documentos.jsx';
 import { PillEstadoActivo } from '../ui/activos.jsx';
 import { exportarHojasUbicacion } from '../ui/exportar.js';
+import { plural } from '@logica/texto.js';
+import { FilaEnlace } from '../ui/piezas.jsx';
+import { PillRutina } from '../ui/rutinas.jsx';
 import { duracion, formatoFecha, ms } from '@logica/fechas.js';
 
 export default function Ubicacion() {
@@ -34,63 +37,50 @@ export default function Ubicacion() {
   const nombre = u.clase === 'habitacion' ? `Habitación ${u.nombre}` : u.nombre;
   const abiertos = d.reportes.filter((r) => !['verificado', 'anulado'].includes(r.estado));
   const cerrados = d.reportes.filter((r) => ['verificado', 'anulado'].includes(r.estado));
+  const activos = hoja?.activos.length ? hoja.activos : d.equipos;
+  const documento = (descargar) => abrirDocumento(`/api/ubicaciones/hojas/pdf?ids=${u.id}`, { descargar }).catch((e) => avisar(e.message, 'error'));
 
   return (
     <>
-      <Cabecera titulo={nombre} marca={<PillMotel id={u.unidadId} nombre={u.unidad} />} sub={u.tipo} volver="/">
-        {verHoja && <BotonDocumento ruta={`/api/ubicaciones/hojas/pdf?ids=${u.id}`} modo="descargar" texto="Hoja de vida (PDF)" className="btn solo-escritorio" />}
-        <Link to={`/chequeo?ubicacion=${u.id}`} className="btn" title="Lista de chequeo"><Icon n="lista" /><span className="solo-escritorio">Revisar</span></Link>
-        <Link to={`/reportar?ubicacion=${u.id}`} className="btn btn-accion"><Icon n="camara" /><span className="solo-escritorio">Reportar aquí</span></Link>
-      </Cabecera>
+      <Cabecera titulo={nombre} sub={<><NombreMotel id={u.unidadId} nombre={u.unidad} /> · {u.tipo}</>} volver="/"
+        principal={{ t: 'Reportar daño', i: 'camara', a: `/reportar?ubicacion=${u.id}&nuevo=1`, clase: 'btn-accion' }}
+        mas={[
+          { i: 'lista', t: 'Hacer la lista de chequeo', a: `/chequeo?ubicacion=${u.id}` },
+          verHoja && { i: 'descargar', t: 'Descargar PDF', onClick: () => documento(true) },
+          verHoja && { i: 'imprimir', t: 'Imprimir', onClick: () => documento(false) },
+          hoja && { i: 'tabla', t: 'Descargar Excel', onClick: () => exportarHojasUbicacion([hoja]).catch((e) => avisar(e.message, 'error')) },
+        ]} />
       <div className="contenido">
         {u.fueraDesde && <div className="banda peligro"><Icon n="bloqueo" />Fuera de servicio hace {duracion(ahora - ms(u.fueraDesde))} (desde {fechaHora(u.fueraDesde)})</div>}
-        <div className="indicadores">
-          <Indicador etiqueta="Daños reportados" valor={d.resumen.total} />
-          <Indicador etiqueta="Últimos 90 días" valor={d.resumen.ultimos90} estado={d.resumen.ultimos90 >= 4 ? 'malo' : ''} />
-          <Indicador etiqueta="Abiertos ahora" valor={abiertos.length} />
-          {puede('costos') && <Indicador etiqueta="Costo acumulado" valor={pesos(d.resumen.costo)} />}
-        </div>
         {d.resumen.repetidas.length > 0 && (
           <div className="banda alerta"><Icon n="repetir" />Falla que se repite (90 días): {d.resumen.repetidas.map((x) => `${x.categoria} ×${x.n}`).join(', ')}</div>
         )}
-        {hoja && (
+        <h2 className="seccion-titulo">Pendientes abiertos {abiertos.length > 0 && <span className="cuenta-seccion">{abiertos.length}</span>}</h2>
+        {!abiertos.length ? <p className="tenue">Todo al día: no hay pendientes abiertos aquí.</p> : <div className="lista-tarjetas">{abiertos.map((r) => <TarjetaReporte key={r.id} r={r} conMotel={false} />)}</div>}
+        {activos.length > 0 && (
           <>
-            <div className="indicadores">
-              <Indicador etiqueta="Fuera de servicio (12 meses)" valor={`${numero(hoja.resumen.horasFueraServicio, 1)} h`} />
-              {hoja.resumen.ventaPerdida != null && <Indicador etiqueta="Venta perdida estimada" valor={pesos(hoja.resumen.ventaPerdida)} />}
-              {hoja.resumen.costoAnio != null && <Indicador etiqueta="Costo de mantenimiento del año" valor={pesos(hoja.resumen.costoAnio)} />}
-              <Indicador etiqueta="Activos" valor={hoja.resumen.activos} nota={`${hoja.resumen.operativos} operativos · ${hoja.resumen.enReparacion} en reparación`} />
-            </div>
-            <div className="fila envolver">
-              <BotonDocumento ruta={`/api/ubicaciones/hojas/pdf?ids=${u.id}`} modo="descargar" texto="Hoja de vida de la habitación (PDF)" className="btn btn-primario" />
-              <BotonDocumento ruta={`/api/ubicaciones/hojas/pdf?ids=${u.id}`} modo="imprimir" texto="Imprimir" />
-              <button className="btn" onClick={() => exportarHojasUbicacion([hoja]).catch((e) => avisar(e.message, 'error'))}><Icon n="tabla" />Excel</button>
+            <div className="fila-entre"><h2 className="seccion-titulo">Activos <span className="cuenta-seccion">{activos.length}</span></h2>{verHoja && <Link className="btn btn-fantasma" to={`/activos?ubicacion=${u.id}`}>Ver en Activos</Link>}</div>
+            <div className="panel panel-cuerpo filas-dobles">
+              {activos.map((q) => (
+                <FilaEnlace key={q.id} to={`/activos/${q.id}`} icono="activo" titulo={q.nombre || q.tipo}
+                  nota={[[q.marca, q.modelo].filter(Boolean).join(' '), q.proximoMantenimiento ? `próximo mantenimiento ${formatoFecha(q.proximoMantenimiento)}` : ''].filter(Boolean).join(' · ') || q.codigo}
+                  der={q.estado !== 'operativo' ? <PillEstadoActivo estado={q.estado} /> : null} />
+              ))}
             </div>
           </>
         )}
-        {hoja?.activos.length > 0 ? (
-          <section className="panel">
-            <div className="panel-cab"><h2>Activos aquí ({hoja.activos.length})</h2></div>
-            <div className="tabla-envoltura"><table className="tabla">
-              <thead><tr><th>Código</th><th>Nombre</th><th>Marca y modelo</th><th>Estado</th><th>Último mantenimiento</th><th>Próximo</th></tr></thead>
-              <tbody>{hoja.activos.map((q) => <tr key={q.id}><td><Enlace to={`/activos/${q.id}`} className="codigo-activo">{q.codigo}</Enlace></td><td>{q.nombre}</td>
-                <td>{[q.marca, q.modelo].filter(Boolean).join(' ') || '—'}</td><td><PillEstadoActivo estado={q.estado} /></td>
-                <td>{q.ultimoMantenimiento ? formatoFecha(q.ultimoMantenimiento) : '—'}</td><td>{q.proximoMantenimiento ? formatoFecha(q.proximoMantenimiento) : '—'}</td></tr>)}</tbody>
-            </table></div>
-          </section>
-        ) : d.equipos.length > 0 && (
-          <section className="panel">
-            <div className="panel-cab"><h2>Activos aquí</h2><Link className="btn btn-chico" to={`/activos?ubicacion=${d.ubicacion.id}`}>Ver todos</Link></div>
-            <ul className="lista-simple panel-cuerpo">
-              {d.equipos.map((q) => (
-                <li key={q.id}><Icon n="activo" /><Enlace to={`/activos/${q.id}`} className="crece"><span className="codigo-activo peq">{q.codigo}</span> {q.nombre || q.tipo}</Enlace>
-                  <span className="tenue peq">{[q.marca, q.modelo].filter(Boolean).join(' ')}{q.garantia_hasta ? ` · garantía hasta ${formatoFecha(q.garantia_hasta)}` : ''}</span></li>
-              ))}
-            </ul>
-          </section>
+        {d.rutinas.length > 0 && (
+          <>
+            <h2 className="seccion-titulo">Rutinas</h2>
+            <div className="panel panel-cuerpo">{d.rutinas.slice(0, 5).map((r) => <FilaEnlace key={r.id} to={`/rutina/${r.id}`} icono="repetir" titulo={r.titulo} nota={formatoFecha(r.fecha)} der={<PillRutina estado={r.estado} />} />)}</div>
+          </>
         )}
-        <h2 className="seccion-titulo">Abiertos</h2>
-        {!abiertos.length ? <div className="panel"><Vacio titulo="Sin pendientes abiertos" /></div> : <div className="lista-tarjetas">{abiertos.map((r) => <TarjetaReporte key={r.id} r={r} conMotel={false} />)}</div>}
+        {d.proximos.length > 0 && puede('cronograma') && (
+          <>
+            <h2 className="seccion-titulo">Próximos mantenimientos</h2>
+            <div className="panel panel-cuerpo">{d.proximos.map((t) => <FilaEnlace key={t.id} to={`/cronograma/tarea/${t.id}`} icono="calendario" titulo={t.nombre} nota={`${formatoFecha(t.fecha)} · ${plural(t.activos, 'activo', 'activos')} de aquí`} />)}</div>
+          </>
+        )}
         <h2 className="seccion-titulo">Historial</h2>
         {!cerrados.length ? <p className="tenue">Todavía no hay arreglos cerrados aquí.</p> : (
           <div className="panel tabla-envoltura">
@@ -114,6 +104,12 @@ export default function Ubicacion() {
             </ul>
           </>
         )}
+        <p className="linea-numeros">
+          <span>{plural(d.resumen.total, 'daño reportado', 'daños reportados')}, {d.resumen.ultimos90} en los últimos 90 días</span>
+          {puede('costos') && <span>Costo acumulado {pesos(d.resumen.costo)}</span>}
+          {hoja && <span>Fuera de servicio {numero(hoja.resumen.horasFueraServicio, 1)} h en 12 meses{hoja.resumen.ventaPerdida != null && hoja.resumen.ventaPerdida > 0 ? ` (venta perdida estimada ${pesos(hoja.resumen.ventaPerdida)})` : ''}</span>}
+          {hoja?.resumen.costoAnio != null && <span>Mantenimiento del año {pesos(hoja.resumen.costoAnio)}</span>}
+        </p>
       </div>
     </>
   );

@@ -39,7 +39,7 @@ export function mapReporte(r) {
     contratista: r.contratista, costoContratista: Number(r.costo_contratista ?? 0), costoManoObra: Number(r.costo_mano_obra ?? 0), actualizado: r.actualizado,
     esperaQuien: r.espera_quien ?? null, esperaProveedorId: r.espera_proveedor_id ?? null, esperaCompromiso: r.espera_compromiso ?? null,
     motivoPrioridad: r.motivo_prioridad ?? null, terminadoPorId: r.terminado_por ?? null, terminadoPor: r.terminado_por_nombre ?? null,
-    inicioDeclarado: !!r.inicio_declarado, usoRepuestos: r.uso_repuestos ?? null, rutinaId: r.rutina_id ?? null, rutina: r.rutina_codigo ?? null,
+    inicioDeclarado: !!r.inicio_declarado, usoRepuestos: r.uso_repuestos ?? null, rutinaId: r.rutina_id ?? null, rutina: r.rutina_codigo ?? null, repiteId: r.repite_id ?? null,
   };
 }
 

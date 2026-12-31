@@ -7,9 +7,10 @@ import { api, qs } from '../../api.js';
 import { useApp, useEvento, useUnidadPantalla } from '../../estado.jsx';
 import { ChipsMotel, NombreMotel } from '../../ui/motel.jsx';
 import { Enlace } from '../../ui/ventana.jsx';
+import { BotonNuevo, Contacto, MenuPuntos, Pestanas, vibrar } from '../../ui/piezas.jsx';
 import Icon from '../../ui/Icon.jsx';
 import { Cargando, Modal, Vacio, fechaHora, numero, pesos, useAvisos } from '../../ui/componentes.jsx';
-import { BotonDocumento } from '../../ui/documentos.jsx';
+import { abrirDocumento } from '../../ui/documentos.jsx';
 import { comprimirFoto } from '../../ui/fotos.js';
 import { excelEstandar } from '../../ui/exportar.js';
 import { CATEGORIAS_REPUESTO, UNIDADES_MEDIDA, cantidadTexto } from '@logica/inventario.js';
@@ -27,11 +28,7 @@ export default function Repuestos() {
   const cambiarVista = (k) => { const p = new URLSearchParams(params); p.set('vista', k); setParams(p, { replace: true }); };
   return (
     <div className="pila">
-      <div className="fila envolver">
-        <div className="segmentado" role="tablist" aria-label="Vista">
-          {VISTAS.map(([k, t]) => <button key={k} role="tab" aria-selected={vista === k} className={vista === k ? 'activo' : ''} onClick={() => cambiarVista(k)}>{t}</button>)}
-        </div>
-      </div>
+      <Pestanas valor={vista} opciones={VISTAS} onCambio={cambiarVista} />
       <ChipsMotel valor={unidadSel} onCambio={setUnidadSel} />
       {vista === 'inventario' && <Inventario unidad={unidad} />}
       {vista === 'compras' && <Compras unidad={unidad} />}
@@ -46,7 +43,8 @@ function Inventario({ unidad }) {
   const editable = puede('repuestos'), mueve = puede('movimientosRepuestos');
   const avisar = useAvisos();
   const [lista, setLista] = useState(null);
-  const [q, setQ] = useState('');
+  const [params] = useSearchParams();
+  const [q, setQ] = useState(params.get('q') || '');
   const [cat, setCat] = useState('');
   const [editar, setEditar] = useState(null);
   const [mover, setMover] = useState(null);
@@ -62,17 +60,18 @@ function Inventario({ unidad }) {
   { titulo: 'Inventario de repuestos', unidad: nUnidad || 'Todas las unidades', archivo: `Repuestos ${nUnidad || 'todas las unidades'}` }).catch((e) => avisar(e.message, 'error'));
   return (
     <section className="panel">
-      <div className="panel-cab"><div><h2>Inventario{nUnidad ? ` · ${nUnidad}` : ''}</h2><p>Existencia por bodega. Se descuenta al usar un repuesto en un pendiente o en el cronograma.</p></div>
-        <div className="fila">
-          <button className="btn btn-icono" onClick={excel} title="Excel" aria-label="Descargar Excel"><Icon n="tabla" /></button>
-          {editable && <button className="btn btn-primario" onClick={() => setEditar({ unidadMedida: 'und', minimo: 0, valorUnitario: '', existencia: '', compatiblesClases: [], unidadId: unidad })}><Icon n="mas" />Nuevo</button>}
+      <div className="panel-cab sin-salto"><div><h2>Inventario{nUnidad ? ` · ${nUnidad}` : ''}</h2><p>Existencia por bodega. Se descuenta al usar un repuesto en un pendiente o en el cronograma.</p></div>
+        <div className="fila" style={{ flex: 'none' }}>
+          {editable && <BotonNuevo t="Nuevo repuesto" onClick={() => setEditar({ unidadMedida: 'und', minimo: 0, valorUnitario: '', existencia: '', compatiblesClases: [], unidadId: unidad })} />}
+          {lista?.length > 0 && <MenuPuntos opciones={[{ i: 'tabla', t: 'Descargar Excel', onClick: excel }]} />}
         </div>
       </div>
-      <div className="panel-cuerpo fila envolver">
+      {/* §17.4 Sin nada registrado no hay qué buscar ni filtrar */}
+      {lista?.length > 0 && <div className="panel-cuerpo fila envolver">
         <input className="entrada crece" type="search" placeholder="Buscar por código, nombre o referencia" value={q} onChange={(e) => setQ(e.target.value)} style={{ minWidth: 180 }} />
         <select className="entrada" style={{ width: 'auto' }} value={cat} onChange={(e) => setCat(e.target.value)} aria-label="Categoría"><option value="">Todas las categorías</option>{CATEGORIAS_REPUESTO.map((c) => <option key={c}>{c}</option>)}</select>
-      </div>
-      {!lista ? <Cargando /> : !filas.length ? <Vacio icono="caja" titulo="Sin repuestos" texto="Registre filtros, breakers, grifería, chapas… con su existencia mínima para recibir avisos y generar la lista de compras." /> : (
+      </div>}
+      {!lista ? <Cargando /> : lista.length > 0 && !filas.length ? <Vacio icono="caja" titulo="Nada coincide" texto="Pruebe con otra palabra o categoría." /> : !filas.length ? <Vacio icono="caja" titulo="Sin repuestos" texto="Registre filtros, breakers, grifería, chapas… con su existencia mínima para recibir avisos y generar la lista de compras." /> : (
         <div className="tabla-envoltura"><table className="tabla">
           <thead><tr><th>Código</th><th>Repuesto</th><th>Categoría</th><th className="der">{unidad ? 'Existencia' : 'Total'}</th><th className="der">Reservada</th><th className="der">Mínimo</th><th className="der">Costo prom.</th><th /></tr></thead>
           <tbody>{filas.map((r) => {
@@ -228,25 +227,52 @@ function Compras({ unidad }) {
   const { catalogo } = useApp();
   const avisar = useAvisos();
   const [l, setL] = useState(null);
-  useEffect(() => { api.get(`/api/repuestos/compras?${qs({ unidad })}`).then(setL).catch((e) => avisar(e.message, 'error')); }, [unidad, avisar]);
+  // §5 Lo que piden los pendientes en espera por repuesto: al llegar, el pendiente vuelve solo a «Para hacer»
+  const { puede } = useApp();
+  const [pedidos, setPedidos] = useState(null);
+  const cargar = useCallback(() => {
+    api.get(`/api/repuestos/compras?${qs({ unidad })}`).then(setL).catch((e) => avisar(e.message, 'error'));
+    api.get(`/api/compras?${qs({ unidad })}`).then(setPedidos).catch((e) => avisar(e.message, 'error'));
+  }, [unidad, avisar]);
+  useEffect(() => { setPedidos(null); cargar(); }, [cargar]);
+  useEvento((e) => !e || e.tipo === 'inventario' || e.tipo === 'reporte', cargar);
+  const cerrar = async (x, accion) => {
+    try { await api.post(`/api/compras/${x.id}/${accion}`); vibrar(); avisar(accion === 'llego' ? 'Listo: el pendiente vuelve a «Para hacer» y se le avisa al técnico.' : 'Quitado de la lista.'); cargar(); } catch (e) { avisar(e.message, 'error'); }
+  };
+  const hoy = hoyBogota();
   const nUnidad = catalogo.unidades.find((u) => u.id === unidad)?.nombre;
   const excel = () => excelEstandar([{ nombre: 'Lista de compras', filas: [['Unidad', 'Código', 'Repuesto', 'Marca o referencia', 'Proveedor', 'Existencia', 'Mínimo', 'Cantidad a comprar', 'Unidad de medida', 'Costo estimado'],
     ...l.map((r) => [r.sigla, r.codigo, r.nombre, r.marca || '', r.proveedor || '', r.existencia, r.minimo, r.sugerido, r.unidadMedida, Math.round(r.costoEstimado)])] }],
   { titulo: 'Lista de compras de repuestos', unidad: nUnidad || 'Todas las unidades', archivo: `Lista de compras ${nUnidad || 'todas las unidades'}` }).catch((e) => avisar(e.message, 'error'));
-  return (
+  return (<>
     <section className="panel">
-      <div className="panel-cab"><div><h2>Lista de compras</h2><p>Lo que está en la existencia mínima o por debajo. La cantidad sugerida deja la bodega en el doble del mínimo.</p></div>
-        {l?.length > 0 && <div className="fila"><button className="btn" onClick={excel}><Icon n="tabla" />Excel</button><BotonDocumento ruta={`/api/repuestos/compras/pdf?${qs({ unidad })}`} modo="descargar" texto="PDF" /></div>}</div>
+      <div className="panel-cab"><div><h2>Los espera un pendiente</h2><p>Se piden solos al poner un pendiente en espera por repuesto.</p></div></div>
+      {!pedidos ? <Cargando /> : !pedidos.length ? <p className="panel-cuerpo tenue">Ningún trabajo está esperando un repuesto.</p> : (
+        <ul className="lista-simple panel-cuerpo pedidos">{pedidos.map((x) => (
+          <li key={x.id}><span className="crece">
+            {!unidad && <NombreMotel id={x.unidadId} nombre={x.unidad} />}
+            <strong style={{ display: 'block' }}>{cantidadTexto(x.cantidad)} {x.unidadMedida} de {x.descripcion}</strong>
+            <span className="peq suave" style={{ display: 'block' }}><Enlace to={`/pendiente/${x.reporteId}`}>{x.titulo}</Enlace> · {x.ubicacionClase === 'habitacion' ? `Hab. ${x.ubicacion}` : x.ubicacion}</span>
+            {x.compromiso && <span className={`peq ${x.compromiso < hoy ? 'texto-alta' : 'tenue'}`} style={{ display: 'block' }}>{x.compromiso < hoy ? 'Debía llegar el' : 'Llega el'} {formatoFecha(x.compromiso)}{x.proveedor ? ` · ${x.proveedor}` : ''}</span>}
+            {x.telefono && <Contacto telefono={x.telefono} texto={`Buen día. ¿Cómo va el pedido de ${cantidadTexto(x.cantidad)} ${x.unidadMedida} de ${x.descripcion}?`} />}
+          </span>
+            {puede('movimientosRepuestos') && <span className="fila"><button className="btn" onClick={() => cerrar(x, 'llego')}><Icon n="check" t={16} />Llegó</button><MenuPuntos opciones={[{ i: 'cerrar', t: 'Quitar de la lista', onClick: () => cerrar(x, 'quitar') }]} /></span>}</li>
+        ))}</ul>
+      )}
+    </section>
+    <section className="panel">
+      <div className="panel-cab sin-salto"><div><h2>Bajo el mínimo en bodega</h2><p>La cantidad sugerida deja la bodega en el doble del mínimo.</p></div>
+        {l?.length > 0 && <MenuPuntos opciones={[{ i: 'tabla', t: 'Descargar Excel', onClick: excel }, { i: 'descargar', t: 'Descargar PDF', onClick: () => abrirDocumento(`/api/repuestos/compras/pdf?${qs({ unidad })}`, { descargar: true }).catch((e) => avisar(e.message, 'error')) }]} />}</div>
       {!l ? <Cargando /> : !l.length ? <Vacio titulo="Nada por comprar" texto="Ningún repuesto está en su mínimo." /> : (
         <div className="tabla-envoltura"><table className="tabla">
-          <thead><tr><th>Unidad</th><th>Repuesto</th><th>Proveedor</th><th className="der">Hay</th><th className="der">Mínimo</th><th className="der">Comprar</th><th className="der">Costo est.</th></tr></thead>
+          <thead><tr><th>Motel</th><th>Repuesto</th><th>Proveedor</th><th className="der">Hay</th><th className="der">Mínimo</th><th className="der">Comprar</th><th className="der">Costo est.</th></tr></thead>
           <tbody>{l.map((r) => <tr key={`${r.id}-${r.unidadId}`}><td><NombreMotel id={r.unidadId} nombre={r.unidad} /></td><td><span className="codigo">{r.codigo}</span> {r.nombre}</td><td>{r.proveedor || '—'}</td>
             <td className="der texto-alta">{cantidadTexto(r.existencia)}</td><td className="der">{cantidadTexto(r.minimo)}</td><td className="der negrita">{cantidadTexto(r.sugerido)} {r.unidadMedida}</td><td className="der">{pesos(r.costoEstimado)}</td></tr>)}</tbody>
           <tfoot><tr><th colSpan={6}>Total estimado</th><th className="der">{pesos(l.reduce((s, r) => s + r.costoEstimado, 0))}</th></tr></tfoot>
         </table></div>
       )}
     </section>
-  );
+  </>);
 }
 
 function Reservas({ unidad, puedeLiberar }) {

@@ -33,12 +33,14 @@ export async function guardarEnCola({ datos, fotos, etiqueta, tipo = 'reporte', 
 }
 export const listarCola = () => operar('readonly', (s) => s.getAll()).then((l) => l || []).catch(() => []);
 export async function quitarDeCola(id) { await operar('readwrite', (s) => s.delete(id)); avisarCambio(); }
+/** Quita la marca de error para que se intente de nuevo. */
+export async function reintentarDeCola(id) { const x = (await listarCola()).find((y) => y.id === id); if (x) { x.error = null; await actualizar(x); } }
 async function actualizar(item) { await operar('readwrite', (s) => s.put(item)); }
 
 let enviando = false;
 /** Envía lo que está en la cola. Devuelve cuántos se enviaron. Se detiene al primer error de conexión. */
-export async function enviarCola() {
-  if (enviando || !navigator.onLine) return 0;
+export async function enviarCola(forzar = false) {
+  if (enviando || (!forzar && !navigator.onLine)) return 0;
   enviando = true;
   let enviados = 0;
   try {

@@ -9,7 +9,7 @@ export const ACCIONES = {
   iniciar: { nombre: 'Iniciar', de: ['reportado', 'asignado'], permiso: 'pendientes.trabajar' },
   esperar: { nombre: 'En espera', de: ['asignado', 'en_proceso', 'reabierto'], permiso: 'pendientes.trabajar' },
   reanudar: { nombre: 'Reanudar', de: ['en_espera'], permiso: 'pendientes.trabajar' },
-  terminar: { nombre: 'Terminar', de: ['asignado', 'en_proceso', 'reabierto'], permiso: 'pendientes.trabajar' },
+  terminar: { nombre: 'Terminar', de: ['asignado', 'en_proceso', 'en_espera', 'reabierto'], permiso: 'pendientes.trabajar' },
   verificar: { nombre: 'Verificar', de: ['terminado'], permiso: 'pendientes.verificar' },
   reabrir: { nombre: 'Reabrir', de: ['terminado', 'verificado'], permiso: 'pendientes.reabrir' },
   anular: { nombre: 'Anular', de: ABIERTOS, permiso: 'pendientes.anular' },
@@ -52,6 +52,13 @@ export function motivoNoPuede(accion, reporte, usuario) {
   // Recepción solo reabre lo que acaba de terminarse (cuando al verificar ve que no quedó bien)
   if (accion === 'reabrir' && !tiene(usuario, 'pendientes.asignar') && !tiene(usuario, 'pendientes.anular') && reporte.estado !== 'terminado') return 'Recepción solo puede reabrir un pendiente terminado que aún no se ha verificado.';
   return null;
+}
+
+/** §17.2 La acción que sigue: una sola por pendiente, la del botón fijo de abajo. Las demás van en «⋯». */
+const ORDEN_PRINCIPAL = ['verificar', 'iniciar', 'terminar', 'reanudar', 'tomar', 'asignar', 'reabrir'];
+export function accionPrincipal(reporte, acciones) {
+  const orden = reporte.estado === 'en_espera' ? ['reanudar', 'terminar'] : ORDEN_PRINCIPAL;
+  return orden.find((a) => acciones.includes(a)) || null;
 }
 
 export const puede = (accion, reporte, usuario) => motivoNoPuede(accion, reporte, usuario) === null;
@@ -101,9 +108,11 @@ export function validarAccion(accion, reporte, usuario, datos = {}) {
       if (!responsableId) responsableId = usuario.id;
       break;
     case 'esperar':
-      if (!texto(datos.motivo)) return { error: 'Escriba el motivo de la espera.' };
+      // §5.6 Por repuesto: hay que decir cuál (del inventario o escrito); el motivo y a quién se espera salen de ahí
+      if (datos.repuesto && !datos.repuesto.repuestoId && texto(datos.repuesto.descripcion).length < 2) return { error: 'Elija el repuesto o escriba cuál falta.' };
+      if (!datos.repuesto && !texto(datos.motivo)) return { error: 'Escriba el motivo de la espera.' };
       // Quién: un proveedor del directorio o un texto (gerencia, un repuesto pedido a…)
-      if (!datos.proveedorId && !texto(datos.quien)) return { error: 'Indique de quién se espera (proveedor o persona).' };
+      if (!datos.repuesto && !datos.proveedorId && !texto(datos.quien)) return { error: 'Indique de quién se espera (proveedor o persona).' };
       if (!/^\d{4}-\d{2}-\d{2}$/.test(String(datos.compromiso || ''))) return { error: 'Escriba la fecha de compromiso.' };
       break;
     case 'terminar':

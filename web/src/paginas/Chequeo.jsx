@@ -4,9 +4,11 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api, esSinConexion } from '../api.js';
 import { useApp, leerLocal, guardarLocal } from '../estado.jsx';
 import { Cabecera } from '../Marco.jsx';
+import { BarraAccion, BotonGuardar } from '../ui/piezas.jsx';
+import { plural } from '@logica/texto.js';
 import Icon from '../ui/Icon.jsx';
 import { CampoFotos, Cargando, fotosListas, idsFotos, useAvisos } from '../ui/componentes.jsx';
-import { PillMotel } from '../ui/motel.jsx';
+import { NombreMotel } from '../ui/motel.jsx';
 import { RejillaLugares, nombreLugar } from '../ui/lugares.jsx';
 import { Enlace } from '../ui/ventana.jsx';
 import { guardarEnCola } from '../ui/cola.js';
@@ -67,7 +69,7 @@ export default function Chequeo() {
 
   if (listo) return (
     <>
-      <Cabecera titulo="Lista de chequeo" marca={<PillMotel id={ubicacion.unidadId} />} sub={ubicacion?.nombre} />
+      <Cabecera titulo="Lista de chequeo" sub={<><NombreMotel id={ubicacion.unidadId} /> · {ubicacion?.nombre}</>} />
       <div className="contenido estrecho">
         <section className="panel panel-cuerpo pila">
           <div className="banda ok"><Icon n="check" />Revisión de {ubicacion.clase === 'habitacion' ? `la habitación ${ubicacion.nombre}` : ubicacion.nombre} guardada.</div>
@@ -85,7 +87,7 @@ export default function Chequeo() {
 
   return (
     <>
-      <Cabecera titulo="Lista de chequeo" marca={ubicacion ? <PillMotel id={ubicacion.unidadId} /> : null} sub={ubicacion ? nombreLugar(ubicacion, unidadDe(ubicacion.unidadId)) : 'Elija la habitación'} />
+      <Cabecera titulo="Lista de chequeo" sub={ubicacion ? <><NombreMotel id={ubicacion.unidadId} /> · {nombreLugar(ubicacion, unidadDe(ubicacion.unidadId))}</> : 'Elija la habitación'} sinBuscar={!!ubicacion} />
       <div className="contenido estrecho">
         {!ubicacion ? (
           <section className="paso">
@@ -103,9 +105,8 @@ export default function Chequeo() {
           </section>
         ) : !items ? <Cargando /> : (
           <>
-            <div className="fila-entre">
-              <button className="btn btn-chico" onClick={() => { setUbicacionId(null); setRes({}); }}><Icon n="izq" t={15} />Cambiar</button>
-              <button className="btn btn-chico" onClick={() => setRes((r) => Object.fromEntries(lista.map((i) => [i.id, r[i.id]?.estado ? r[i.id] : { estado: 'bien', nota: '', fotos: [] }])))}><Icon n="check" t={15} />Marcar el resto como bien</button>
+            <div className="fila">
+              <button className="btn btn-fantasma" onClick={() => { setUbicacionId(null); setRes({}); }}><Icon n="izq" t={15} />Cambiar de habitación</button>
             </div>
             {lista.map((i) => {
               const r = res[i.id] || {};
@@ -129,12 +130,11 @@ export default function Chequeo() {
               );
             })}
             {usuario.compartido && <label className="campo paso"><span>Su nombre</span><input className="entrada" value={nombre} onChange={(e) => setNombre(e.target.value)} maxLength={80} /></label>}
-            <div className="enviar-fijo">
-              <button className="btn btn-primario btn-grande btn-bloque" disabled={!completo || enviando || !fotosOk || (usuario.compartido && !nombre.trim())} onClick={guardar}>
-                <Icon n="check" />{enviando ? 'Guardando…' : malos.length ? `Guardar y crear ${malos.length} pendiente${malos.length > 1 ? 's' : ''}` : 'Guardar revisión'}
-              </button>
-              {!completo && <p className="tenue mini" style={{ textAlign: 'center' }}>Marque todos los ítems ({lista.filter((i) => res[i.id]?.estado).length} de {lista.length}).</p>}
-            </div>
+            <BarraAccion>
+              {!completo && <button className="btn" onClick={() => setRes((r) => Object.fromEntries(lista.map((i) => [i.id, r[i.id]?.estado ? r[i.id] : { estado: 'bien', nota: '', fotos: [] }])))}><Icon n="check" />El resto está bien</button>}
+              <BotonGuardar enviando={enviando} falta={!completo ? `Van ${lista.filter((i) => res[i.id]?.estado).length} de ${lista.length}` : !fotosOk ? 'Espere a que suban las fotos' : usuario.compartido && !nombre.trim() ? 'Escriba su nombre' : null}
+                texto={malos.length ? `Guardar y crear ${plural(malos.length, 'pendiente', 'pendientes')}` : 'Guardar revisión'} onClick={guardar} />
+            </BarraAccion>
           </>
         )}
       </div>

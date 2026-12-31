@@ -20,7 +20,9 @@ Este archivo es el mapa: alcanza para empezar sin leer todo el repositorio.
 | Activos, clases, QR, importación | `activos.js`, `logic/activos.js`, `logic/importar.js` | `paginas/Activos.jsx`, `Activo.jsx`, `ui/activos.jsx` |
 | Cronograma y ejecución por activo | `cronograma.js`, `logic/cronograma.js` | `paginas/Cronograma.jsx`, `Tarea.jsx`, `ui/cronograma.jsx` |
 | Rutinas (lo que se repite) y lista de chequeo | `rutinas.js`, `logic/rutinas.js`, `extras.js` | `paginas/Preventivo.jsx`, `Rutina.jsx`, `Chequeo.jsx`, `ui/rutinas.jsx` |
-| Repuestos y herramientas | `inventario.js`, `logic/inventario.js` | `paginas/Herramientas.jsx` |
+| Repuestos, herramientas y Lista de compras | `inventario.js`, `compras.js`, `logic/inventario.js` | `paginas/Herramientas.jsx`, `config/Repuestos.jsx` |
+| Buscador general, QR, placa | `buscar.js`, `logic/placa.js`, `logic/frases.js` | `ui/buscador.jsx`, `ui/lectorQR.jsx`, `ui/placa.js`, `paginas/Completar.jsx`, `Escanear.jsx` |
+| Piezas comunes (⋯, barra de acción, pestañas, hojas, filas) | | `ui/piezas.jsx`, `Marco.jsx` (`Cabecera`) |
 | Unidades, ubicaciones, categorías | `catalogo.js` | `paginas/Configuracion.jsx`, `paginas/config/` |
 | Usuarios, roles, permisos | `usuarios.js`, `auth.js`, `logic/permisos.js` | `paginas/config/` |
 | Ingreso: enlace, PIN, huella | `auth.js`, `acceso.js` | `paginas/Ingreso.jsx`, `Entrar.jsx`, `ui/ingresoRapido.jsx`, `ui/huella.js` |
@@ -44,8 +46,9 @@ Este archivo es el mapa: alcanza para empezar sin leer todo el repositorio.
 - En el servidor, **nunca** `docker compose down -v`, ni otro contenedor en 80/443, ni `default_server` en nginx.
 - El motel siempre con su color **y** su nombre (`PillMotel`, `NombreMotel`). Cada pantalla tiene su propio filtro (`useUnidadPantalla`); no hay unidad global.
 - Enlaces a fichas con `<Enlace>`, no `<Link>`: se abren en ventana. Cambios de dirección al cerrar un modal, con `alLiberar`.
+- Una sola acción principal por pantalla: `Cabecera principal={…}` o `BarraAccion` (fija abajo en el celular); lo demás en `mas` (⋯). Chips para filtrar, `Pestanas` para cambiar de sección. Seis tamaños de letra: 12, 14, 16, 20, 24 y 28.
 - Botones: coral (`btn-accion`) solo para reportar; petróleo (`btn-primario`) para la acción principal; rojo solo para dar de baja o anular.
-- Fechas dd/mm/aaaa en pantalla; revisar en 1366 px y en celular.
+- Fechas dd/mm/aaaa en pantalla; revisar en 1366 px y en 360 px (que `innerWidth` siga en 360: si algo se sale, el celular encoge la página).
 
 ## Al terminar
 

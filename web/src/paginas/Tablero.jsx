@@ -7,7 +7,7 @@ import { api, esCancelada, qs } from '../api.js';
 import { useApp, useEvento, useUnidadPantalla, leerLocal, guardarLocal } from '../estado.jsx';
 import { Cabecera } from '../Marco.jsx';
 import Icon from '../ui/Icon.jsx';
-import { BotonDocumento } from '../ui/documentos.jsx';
+import { abrirDocumento } from '../ui/documentos.jsx';
 import { TareasProximas } from '../ui/cronograma.jsx';
 import { ChipsMotel, FranjaMotel, GruposMotel, TituloMotel } from '../ui/motel.jsx';
 import { SelectorUbicacion, nombreLugar } from '../ui/lugares.jsx';
@@ -145,9 +145,14 @@ export default function Tablero() {
   return (
     <>
       {indicadorJalar}
-      <Cabecera titulo="Pendientes" sub={datos ? `${plural(filas.length, 'pendiente', 'pendientes')} · ${vista.t.toLowerCase()}` : ' '}>
-        <Link to="/reportar" className="btn btn-accion solo-escritorio"><Icon n="camara" />Reportar daño</Link>
-      </Cabecera>
+      <Cabecera titulo="Pendientes" sub={datos ? `${plural(filas.length, 'pendiente', 'pendientes')} · ${vista.t.toLowerCase()}` : ' '} sinBuscar sinBarra
+        principal={{ t: 'Reportar daño', i: 'camara', a: '/reportar', clase: 'btn-accion' }}
+        mas={[
+          { i: 'etiqueta', t: 'Vistas guardadas', onClick: () => setVerVistas(true) },
+          { i: 'tabla', t: 'Descargar Excel', onClick: exportar, off: filas.length ? null : 'No hay pendientes en la lista' },
+          { i: 'descargar', t: 'Descargar PDF', onClick: () => abrirDocumento(`/api/reportes/pdf?${documento}`, { descargar: true }).catch((e) => avisar(e.message, 'error')), off: filas.length ? null : 'No hay pendientes en la lista' },
+          { i: 'imprimir', t: 'Imprimir', onClick: () => abrirDocumento(`/api/reportes/pdf?${documento}`).catch((e) => avisar(e.message, 'error')), off: filas.length ? null : 'No hay pendientes en la lista' },
+        ]} />
       <div className="contenido">
         <TareasProximas unidad={unidadId} />
         <BannerAvisos />
@@ -161,17 +166,12 @@ export default function Tablero() {
             <button className="btn" onClick={() => setVerFiltros(true)} aria-label="Filtros">
               <Icon n="filtro" /><span className="solo-escritorio">Filtros</span>{fichas.length > 0 && <span>({fichas.length})</span>}
             </button>
-            <button className="btn" onClick={() => setVerVistas(true)} aria-label="Vistas guardadas"><Icon n="etiqueta" /><span className="solo-escritorio">Vistas</span></button>
-            <div className="solo-escritorio fila">
-              {puedeTabla && (
-                <div className="segmentado" role="group" aria-label="Forma de ver">
-                  <button aria-pressed={!enTabla} onClick={() => setModo('tarjetas')} title="Tarjetas"><Icon n="lista" t={15} />Tarjetas</button>
-                  <button aria-pressed={enTabla} onClick={() => setModo('tabla')} title="Tabla"><Icon n="tabla" t={15} />Tabla</button>
-                </div>
-              )}
-              <button className="btn btn-icono" onClick={exportar} disabled={!filas.length} title="Descargar Excel" aria-label="Descargar Excel"><Icon n="descargar" /></button>
-              <BotonDocumento className="btn btn-icono" ruta={`/api/reportes/pdf?${documento}`} modo="descargar" icono="imprimir" texto="Lista en PDF" soloIcono />
-            </div>
+            {puedeTabla && escritorio && (
+              <div className="segmentado" role="radiogroup" aria-label="Forma de ver">
+                <button aria-pressed={!enTabla} onClick={() => setModo('tarjetas')}><Icon n="lista" t={16} />Tarjetas</button>
+                <button aria-pressed={enTabla} onClick={() => setModo('tabla')}><Icon n="tabla" t={16} />Tabla</button>
+              </div>
+            )}
           </div>
           <ChipsMotel valor={unidadId} onCambio={setUnidadId} conteos={porMotel} />
           <div className="chips" role="toolbar" aria-label="Estado">
@@ -195,15 +195,8 @@ export default function Tablero() {
               : vista.k === 'abiertos' ? <Link to="/reportar" className="btn btn-accion"><Icon n="camara" />Reportar daño</Link> : null} /></div>
         ) : enTabla ? <TablaPendientes filas={filas} nuevos={nuevos} agrupar={!unidadId && catalogo.unidades.length > 1} /> : (
           <GruposMotel filas={ordenadas} agrupar={!unidadId} texto={(n) => (vista.k === 'abiertos' ? plural(n, 'abierto', 'abiertos') : n)}>
-            {(l) => <div className="lista-tarjetas">{l.map((r) => <TarjetaReporte key={r.id} r={r} nueva={nuevos.has(r.id)} serie={serie} />)}</div>}
+            {(l) => <div className="lista-tarjetas">{l.map((r) => <TarjetaReporte key={r.id} r={r} conMotel={false} nueva={nuevos.has(r.id)} serie={serie} />)}</div>}
           </GruposMotel>
-        )}
-        {filas.length > 0 && (
-          <div className="fila solo-movil" style={{ justifyContent: 'center' }}>
-            <button className="btn btn-chico btn-fantasma" onClick={exportar}><Icon n="descargar" t={15} />Excel</button>
-            <a className="btn btn-chico btn-fantasma" href={`/imprimir/lista?${documento}`} target="_blank" rel="noreferrer"><Icon n="imprimir" t={15} />PDF</a>
-            {puede('informes') && <Link className="btn btn-chico btn-fantasma" to="/informes"><Icon n="informes" t={15} />Informes</Link>}
-          </div>
         )}
         {datos && datos.total > (datos.filas?.length || 0) && <p className="tenue peq" style={{ textAlign: 'center' }}>Se muestran los primeros {datos.filas.length} de {datos.total}. Use los filtros para ver el resto.</p>}
       </div>
@@ -296,7 +289,7 @@ function BannerAvisos() {
     <div className="banda info" style={{ alignItems: 'flex-start' }}>
       <Icon n="campana" />
       <span className="crece" style={{ fontWeight: 400 }}>{estado.estado === 'no-soportado' ? estado.motivo : 'Active los avisos para enterarse de lo muy urgente y de lo que le asignen, sin tener la app abierta.'}</span>
-      {estado.estado === 'inactivo' && <button className="btn btn-chico btn-primario" onClick={activar}>Activar</button>}
+      {estado.estado === 'inactivo' && <button className="btn" onClick={activar}>Activar</button>}
       <button className="btn btn-chico btn-icono btn-fantasma" onClick={cerrar} aria-label="Cerrar aviso"><Icon n="cerrar" t={15} /></button>
     </div>
   );
@@ -308,6 +301,8 @@ function TablaPendientes({ filas, nuevos, agrupar }) {
   const abrir = useAbrir();
   const [orden, setOrdenRaw] = useState(() => leerLocal('logbook:tablero-orden', { k: 'prioridad', asc: true }));
   const setOrden = (o) => { setOrdenRaw(o); guardarLocal('logbook:tablero-orden', o); };
+  // §17.4 Sin ningún costo en la lista, la columna no se muestra: el ancho es para el daño
+  const conCosto = filas.some((r) => Number(r.costo) > 0);
   const COLS = [
     { k: 'ubicacion', t: 'Lugar', v: (r) => r.ubicacion, cmp: compararNombres },
     { k: 'titulo', t: 'Daño', v: (r) => r.titulo },
@@ -316,9 +311,9 @@ function TablaPendientes({ filas, nuevos, agrupar }) {
     { k: 'responsable', t: 'Responsable', v: (r) => r.responsable || '~' },
     { k: 'tiempo', t: 'Tiempo', v: (r) => semaforo(r, ahora)?.restante ?? Infinity },
     { k: 'creado', t: 'Reportado', v: (r) => new Date(r.creado).getTime() },
-    { k: 'costo', t: 'Costo', v: (r) => Number(r.costo) || 0, der: true },
+    conCosto && { k: 'costo', t: 'Costo', v: (r) => Number(r.costo) || 0, der: true },
     { k: 'codigo', t: 'Número', v: (r) => r.codigo },
-  ];
+  ].filter(Boolean);
   const col = COLS.find((c) => c.k === orden.k) || COLS[2];
   const comparar = (a, b) => {
     const x = col.v(a), y = col.v(b);
@@ -329,7 +324,7 @@ function TablaPendientes({ filas, nuevos, agrupar }) {
   const serie = grupos.flatMap(([, l]) => l.map((r) => `/pendiente/${r.id}`));
   const cab = (c) => (
     <th key={c.k} className={c.der ? 'der' : ''} aria-sort={orden.k === c.k ? (orden.asc ? 'ascending' : 'descending') : 'none'}>
-      <button className="enlace" style={{ color: 'inherit', fontWeight: 700 }} onClick={() => setOrden({ k: c.k, asc: orden.k === c.k ? !orden.asc : true })}>
+      <button className="enlace" style={{ color: 'inherit' }} onClick={() => setOrden({ k: c.k, asc: orden.k === c.k ? !orden.asc : true })}>
         {c.t}{orden.k === c.k ? (orden.asc ? ' ▲' : ' ▼') : ''}</button>
     </th>
   );
@@ -347,9 +342,9 @@ function TablaPendientes({ filas, nuevos, agrupar }) {
                 <td><PillPrioridad codigo={r.prioridad} /></td>
                 <td><PillEstado estado={r.estado} /></td>
                 <td>{r.responsable || <span className="tenue">Sin asignar</span>}</td>
-                <td className="tiempo"><Semaforo r={r} /></td>
+                <td className="tiempo"><Semaforo r={r} corto /></td>
                 <td className="peq" title={fechaHora(r.creado)}>{fechaCorta(r.creado)}</td>
-                <td className="der num">{Number(r.costo) > 0 ? pesos(r.costo) : <span className="tenue">—</span>}</td>
+                {conCosto && <td className="der num">{Number(r.costo) > 0 ? pesos(r.costo) : ''}</td>}
                 <td><Enlace to={`/pendiente/${r.id}`} serie={serie} className="codigo">{r.codigo}</Enlace></td>
               </tr>
             ))}

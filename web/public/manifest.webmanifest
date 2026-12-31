@@ -17,6 +17,13 @@
   ],
   "shortcuts": [
     { "name": "Reportar daño", "short_name": "Reportar", "url": "/reportar", "icons": [{ "src": "/iconos/icono-192-v2.png", "sizes": "192x192" }] },
-    { "name": "Mis tareas", "url": "/mis-tareas" }
-  ]
+    { "name": "Mis tareas", "url": "/mis-tareas", "icons": [{ "src": "/iconos/icono-192-v2.png", "sizes": "192x192" }] },
+    { "name": "Escanear QR", "short_name": "Escanear", "url": "/escanear", "icons": [{ "src": "/iconos/icono-192-v2.png", "sizes": "192x192" }] }
+  ],
+  "share_target": {
+    "action": "/compartir",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": { "title": "titulo", "text": "texto", "files": [{ "name": "fotos", "accept": ["image/*"] }] }
+  }
 }

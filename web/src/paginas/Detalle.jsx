@@ -1,6 +1,6 @@
 // Detalle del pendiente: fotos de antes y después lado a lado, datos, acciones, línea de tiempo y comentarios.
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { useApp, useEvento, leerLocal, guardarLocal } from '../estado.jsx';
 import { Cabecera } from '../Marco.jsx';
@@ -9,7 +9,11 @@ import { CampoFotos, Cargando, Espera, Galeria, Modal, PillEstado, PillPrioridad
 import { PillMotel } from '../ui/motel.jsx';
 import { Enlace } from '../ui/ventana.jsx';
 import { lugarCorto } from '@logica/unidades.js';
-import { BotonesAccion, CamposCostos, cuerpoCostos, useAcciones, ICONO_ACCION } from '../ui/acciones.jsx';
+import { CamposCostos, ICONO_ACCION, cuerpoCostos, nombreBoton, nombrePrincipal, opcionesAccion, useAcciones } from '../ui/acciones.jsx';
+import { BarraAccion, BotonDictar, Contacto, FilaEnlace, MenuPuntos } from '../ui/piezas.jsx';
+import { iconoClase } from '../ui/iconoClase.js';
+import { alLiberar, cerrarCapas } from '../ui/historia.js';
+import { accionPrincipal } from '@logica/flujo.js';
 import { NOMBRE_ESTADO } from '@logica/constantes.js';
 import { plural } from '@logica/texto.js';
 import { duracion, ms, hoyBogota, formatoFecha } from '@logica/fechas.js';
@@ -17,7 +21,7 @@ import { tiempoPropio, tiempoEspera } from '@logica/tiempos.js';
 
 const TEXTO_ACCION = {
   reportar: 'Reportó el daño', asignar: 'Asignó', tomar: 'Tomó el trabajo', iniciar: 'Inició el trabajo', esperar: 'Puso en espera', reanudar: 'Reanudó el trabajo',
-  terminar: 'Terminó el trabajo', verificar: 'Revisó y quedó bien', reabrir: 'Reabrió', anular: 'Anuló', prioridad: 'Cambió la prioridad', costos: 'Actualizó materiales y costos',
+  llego_repuesto: 'Llegó el repuesto', activo: 'Cambió el activo', terminar: 'Terminó el trabajo', verificar: 'Revisó y quedó bien', reabrir: 'Reabrió', anular: 'Anuló', prioridad: 'Cambió la prioridad', costos: 'Actualizó materiales y costos',
 };
 
 export default function Detalle() {
@@ -29,13 +33,17 @@ export default function Detalle() {
   const cargar = useCallback(() => api.get(`/api/reportes/${id}`).then((d) => { setR(d); setError(''); }).catch((e) => setError(e.message)), [id]);
   useEffect(() => { setR(null); cargar(); }, [cargar]);
   useEvento((e) => !e || (e.tipo === 'reporte' && e.id === Number(id)), cargar);
-  const [ejecutar, dialogo] = useAcciones(() => cargar());
+  const [ejecutar, dialogo] = useAcciones(() => cargar(), (x) => setR((y) => ({ ...y, ...x })));
   const [comentario, setComentario] = useState('');
   const [fotosCom, setFotosCom] = useState([]);
   const [verFotosCom, setVerFotosCom] = useState(false);
   const [nombre, setNombre] = useState(() => usuario.persona || leerLocal('logbook:nombre-reportante', ''));
   const [enviando, setEnviando] = useState(false);
   const [editarCostos, setEditarCostos] = useState(false);
+  const [elegirActivo, setElegirActivo] = useState(false);
+  const [reservar, setReservar] = useState(false);
+  const [ver, setVer] = useState('');
+  const nav = useNavigate();
 
   const eventos = useMemo(() => {
     if (!r) return [];
@@ -67,37 +75,42 @@ export default function Detalle() {
     } catch { /* cancelado */ }
   };
 
+  const cerrado = ['verificado', 'anulado'].includes(r.estado);
+  const revisar = r.estado === 'terminado' && r.acciones.includes('verificar');
+  const principal = accionPrincipal(r, r.acciones);
+  const repetir = `/reportar?ubicacion=${r.ubicacionId}&repite=${r.id}&categoria=${r.categoriaId}${r.equipoId ? `&activo=${r.equipoId}` : ''}&titulo=${encodeURIComponent(r.titulo)}`;
+  const irReportar = () => { cerrarCapas(); alLiberar(() => nav(repetir)); };
+  const mas = [
+    ...opcionesAccion(r, r.acciones, principal, ejecutar).filter((o) => !(revisar && o.t === 'Sigue dañado')),
+    !cerrado && (puede('materiales') || puede('movimientosRepuestos')) && { i: 'caja', t: 'Reservar repuesto', onClick: () => setReservar(true) },
+    r.puedeCostos && { i: 'dinero', t: 'Materiales y costos', onClick: () => setEditarCostos(true) },
+    r.puedeRepetir && !(cerrado && !principal) && { i: 'repetir', t: 'Volvió a fallar', onClick: irReportar },
+    { i: 'compartir', t: 'Compartir', onClick: compartir },
+  ];
+  const enEspera = r.estado === 'en_espera';
+  const pedidas = r.compras.filter((c) => c.estado === 'pedida');
+  const provTel = r.proveedorEspera?.telefono || pedidas.find((c) => c.telefono)?.telefono;
+  const vencioCompromiso = r.esperaCompromiso && r.esperaCompromiso < hoyBogota();
+  const veCompras = puede('verRepuestos') || puede('repuestos') || puede('movimientosRepuestos');
+  const corta = (x) => <FilaEnlace key={x.id} to={`/pendiente/${x.id}`} titulo={x.titulo} nota={`${x.codigo} · ${NOMBRE_ESTADO[x.estado]} · ${formatoFecha(x.creado)}`} />;
+
   return (
     <>
-      <Cabecera titulo={r.codigo} marca={<PillMotel id={r.unidadId} nombre={r.unidad} />} volver="/">
-        <button className="btn btn-icono btn-fantasma" onClick={compartir} aria-label="Compartir"><Icon n="copiar" /></button>
-      </Cabecera>
+      <Cabecera titulo={r.codigo} marca={<PillMotel id={r.unidadId} nombre={r.unidad} />} volver="/" sinBuscar />
       <div className="contenido estrecho">
-        <section className="panel panel-cuerpo detalle-cab">
+        <section className="detalle-cab">
           <Enlace to={`/ubicacion/${r.ubicacionId}`} className="lugar-grande">{lugarCorto(r)}{r.ubicacionTipo && <small className="tenue">{r.ubicacionTipo}</small>}<Icon n="der" t={18} /></Enlace>
           <h2>{r.titulo}</h2>
-          <div className="fila envolver">
+          <div className="fila envolver" style={{ gap: '.3rem .9rem' }}>
             <PillPrioridad codigo={r.prioridad} />
             <PillEstado estado={r.estado} />
-            <span className="pill"><Icon n={r.categoriaIcono} t={13} />{r.categoria}</span>
-            {r.fueraDeServicio && <span className={`pill ${['verificado', 'anulado'].includes(r.estado) ? '' : 'fuera'}`}><Icon n="bloqueo" t={12} />{['verificado', 'anulado'].includes(r.estado) ? 'Estuvo fuera de servicio' : 'Fuera de servicio'}</span>}
-            {r.vecesReabierto > 0 && <span className="pill"><Icon n="deshacer" t={12} />Reabierto {plural(r.vecesReabierto, 'vez', 'veces')}</span>}
-          </div>
-          <div className="fila envolver" style={{ gap: '.4rem 1rem' }}>
             <Semaforo r={r} />
             <Espera r={r} />
-            {r.origen === 'preventivo' && <span className="pill"><Icon n="repetir" t={12} />Preventivo</span>}
-            {r.rutinaId && <Enlace className="pill" to={`/rutina/${r.rutinaId}`}><Icon n="repetir" t={12} />Encontrado en la rutina {r.rutina}</Enlace>}
-            {r.origen === 'chequeo' && <span className="pill"><Icon n="lista" t={12} />Lista de chequeo</span>}
+            {r.fueraDeServicio && <span className={`pill ${cerrado ? '' : 'fuera'}`}><Icon n="bloqueo" t={12} />{cerrado ? 'Estuvo fuera de servicio' : 'Fuera de servicio'}</span>}
+            {r.vecesReabierto > 0 && <span className="pill"><Icon n="deshacer" t={12} />Reabierto {plural(r.vecesReabierto, 'vez', 'veces')}</span>}
           </div>
           {r.descripcion && <p className="suave" style={{ whiteSpace: 'pre-wrap' }}>{r.descripcion}</p>}
-          {r.estado === 'en_espera' && r.esperaMotivo && (
-            <div className={`banda ${r.esperaCompromiso && r.esperaCompromiso < hoyBogota() ? 'peligro' : 'alerta'}`}><Icon n="pausa" />
-              <span>En espera: {r.esperaMotivo}{r.esperaQuien ? ` · de ${r.esperaQuien}` : ''}
-                {r.esperaCompromiso && <> · compromiso {formatoFecha(r.esperaCompromiso)}{r.esperaCompromiso < hoyBogota() ? ' (ya pasó)' : ''}</>}
-                <span className="peq" style={{ display: 'block', fontWeight: 400 }}>El reloj del tiempo objetivo está pausado mientras espera.</span></span>
-            </div>
-          )}
+          {r.repiteA && <div className="banda alerta"><Icon n="repetir" /><span>Volvió a fallar: antes fue <Enlace to={`/pendiente/${r.repiteA.id}`}>{r.repiteA.codigo}</Enlace>, del {formatoFecha(r.repiteA.creado)}.</span></div>}
           {r.motivoPrioridad && <div className="banda info"><Icon n="bandera" />Fuera de servicio con prioridad {prioridad(r.prioridad)?.nombre?.toLowerCase()}: {r.motivoPrioridad}</div>}
           {r.bloqueadaPor?.length > 0 && (
             <div className="banda info"><Icon n="bloqueo" /><span>Habitación bloqueada por {r.bloqueadaPor.map((b, i) => <span key={b.id}>{i ? ', ' : ''}<Enlace to={`/pendiente/${b.id}`}>{b.codigo}</Enlace></span>)}</span></div>
@@ -105,38 +118,53 @@ export default function Detalle() {
           {r.estado === 'anulado' && <div className="banda"><Icon n="anular" />Anulado: {r.motivoAnulacion}</div>}
         </section>
 
-        {r.estado === 'terminado' && r.acciones.includes('verificar') && <p className="pregunta">¿Quedó bien arreglado?</p>}
-        {r.estado === 'terminado' && !r.acciones.includes('verificar') && <div className="banda info"><Icon n="reloj" /><span>Esperando que quien reportó, Recepción o el Administrador diga si quedó bien. Nadie revisa su propio trabajo.</span></div>}
-        {r.acciones.length > 0 && <BotonesAccion reporte={r} acciones={r.acciones} onAccion={ejecutar} grande />}
+        {enEspera && r.esperaMotivo && (
+          <section className={`banda ${vencioCompromiso ? 'peligro' : 'alerta'}`} style={{ alignItems: 'flex-start' }}><Icon n="pausa" />
+            <div className="crece lineas-espera">
+              <span>Espera: {r.esperaMotivo}{r.esperaQuien ? ` · de ${r.esperaQuien}` : ''}{r.esperaCompromiso && <> · para el {formatoFecha(r.esperaCompromiso)}{vencioCompromiso ? ' (ya pasó)' : ''}</>}</span>
+              {pedidas.length > 0 && veCompras && <Link to="/repuestos?vista=compras" className="fila" style={{ minHeight: 44 }}><Icon n="carrito" t={18} />Ver en Lista de compras</Link>}
+              {provTel && <Contacto telefono={provTel} texto={`Buen día. ¿Cómo va ${pedidas[0]?.descripcion || r.esperaMotivo}? Es para ${r.unidad}, ${lugarCorto(r)}.`} />}
+            </div>
+          </section>
+        )}
+        {r.estado === 'terminado' && !revisar && <div className="banda info"><Icon n="reloj" /><span>Esperando que quien reportó, Recepción o el Administrador diga si quedó bien. Nadie revisa su propio trabajo.</span></div>}
 
-        <section className="panel panel-cuerpo">
-          <div className="antes-despues">
-            <div><h3>Antes</h3><Galeria ids={antes} grande vacio={r.origen === 'manual' ? 'Sin foto' : 'Creado sin foto'} /></div>
-            <div><h3>Después</h3><Galeria ids={despues} grande vacio={['terminado', 'verificado'].includes(r.estado) ? 'Sin foto' : 'Cuando se termine, aquí va la foto del arreglo'} /></div>
-          </div>
-          {r.notaCierre && <p style={{ marginTop: '.75rem' }}><strong>Lo que se hizo:</strong> {r.notaCierre}</p>}
+        {despues.length ? (
+          <section className="antes-despues">
+            <div><h3>Antes</h3><Galeria ids={antes} grande vacio="Sin foto inicial" /></div>
+            <div><h3>Después</h3><Galeria ids={despues} grande /></div>
+          </section>
+        ) : <section className="detalle-foto"><Galeria ids={antes} grande vacio="Sin foto inicial" /></section>}
+
+        <section>
+          <div className="fila-dato"><span>Reportó</span><span>{r.reportadoPor || '—'}</span></div>
+          <div className="fila-dato"><span>Cuándo</span><span>{fechaHora(r.creado)}</span></div>
+          <div className="fila-dato"><span>Responsable</span><span>{r.responsable || 'Sin asignar'}</span></div>
+          <div className="fila-dato"><span>Categoría</span><span>{r.categoria}</span></div>
+          <div className="fila-dato"><span>Activo</span><span>{r.equipo ? <Enlace to={`/activos/${r.equipo.id}`}>{r.equipo.nombre || r.equipo.tipo}</Enlace> : r.puedeActivo ? '' : 'Sin activo'}
+            {r.puedeActivo && <button className="btn btn-fantasma" style={{ paddingRight: 0 }} onClick={() => setElegirActivo(true)}>{r.equipo ? 'Cambiar' : 'Elegir'}</button>}</span></div>
+          {r.equipo && <div className="fila-dato"><span>Fallas anteriores</span><span>{r.fallasActivo.length ? <button className="enlace" onClick={() => setVer(ver === 'fallas' ? '' : 'fallas')}>{plural(r.fallasActivo.length, 'falla', 'fallas')}</button> : 'Ninguna'}</span></div>}
+          {ver === 'fallas' && r.fallasActivo.map(corta)}
+          {r.rutinaId && <div className="fila-dato"><span>Encontrado en</span><Enlace to={`/rutina/${r.rutinaId}`}>Rutina {r.rutina}</Enlace></div>}
+          {r.origen === 'chequeo' && <div className="fila-dato"><span>Encontrado en</span><span>Lista de chequeo</span></div>}
+          {r.terminadoEn && <div className="fila-dato"><span>Terminó</span><span>{fechaHora(r.terminadoEn)}{r.terminadoPor ? ` · ${r.terminadoPor}` : ''}</span></div>}
+          {r.verificadoEn && <div className="fila-dato"><span>{r.verificacionAuto ? 'Cierre automático' : 'Quedó bien'}</span><span>{fechaHora(r.verificadoEn)}</span></div>}
+          {r.habitacionBloqueadaDesde && <div className="fila-dato"><span>Habitación bloqueada</span><strong className="texto-alta">{duracion(ahora - ms(r.habitacionBloqueadaDesde) + (r.segundosBloqueo || 0) * 1000)}</strong></div>}
+          {ver === 'todo' ? <>
+            <div className="fila-dato"><span>Tiempo objetivo</span><span>{numero(r.horasObjetivo, 1)} h</span></div>
+            <div className="fila-dato"><span>{['terminado', 'verificado'].includes(r.estado) ? 'Tiempo de solución' : 'Tiempo propio'}</span><span>{duracion(tiempoPropio(r, r.terminadoEn ?? r.anuladoEn ?? ahora))}</span></div>
+            {tiempoEspera(r, ahora) > 0 && <div className="fila-dato"><span>Tiempo en espera</span><span>{duracion(tiempoEspera(r, r.terminadoEn ? ms(r.terminadoEn) : ahora))}</span></div>}
+            {r.iniciadoEn && <div className="fila-dato"><span>Inició</span><span>{fechaHora(r.iniciadoEn)}{r.inicioDeclarado ? ' (dicho al terminar)' : ''}</span></div>}
+            {r.usoRepuestos != null && <div className="fila-dato"><span>Repuestos</span><span>{r.usoRepuestos ? 'Se usaron' : 'No se usaron'}</span></div>}
+            {r.capturadoEn && <div className="fila-dato"><span>Capturado sin señal</span><span>{fechaHora(r.capturadoEn)}</span></div>}
+            {!r.habitacionBloqueadaDesde && r.segundosBloqueo > 0 && <div className="fila-dato"><span>Estuvo bloqueada</span><span>{duracion(r.segundosBloqueo * 1000)}</span></div>}
+          </> : <button className="btn btn-fantasma" style={{ paddingLeft: 0 }} onClick={() => setVer('todo')}>Ver tiempos y más datos</button>}
         </section>
 
-        <section className="panel panel-cuerpo">
-          <div className="datos">
-            <div><span>Reportado</span><strong>{fechaHora(r.creado)}</strong></div>
-            <div><span>Reportado por</span><strong>{r.reportadoPor || '—'}</strong></div>
-            <div><span>Responsable</span><strong>{r.responsable || 'Sin asignar'}</strong></div>
-            <div><span>Tiempo objetivo</span><strong>{numero(r.horasObjetivo, 1)} h</strong></div>
-            <div><span>{['terminado', 'verificado'].includes(r.estado) ? 'Tiempo de solución (propio)' : 'Tiempo propio'}</span><strong>{duracion(tiempoPropio(r, r.terminadoEn ?? r.anuladoEn ?? ahora))}</strong></div>
-            {tiempoEspera(r, ahora) > 0 && <div><span>Tiempo en espera</span><strong>{duracion(tiempoEspera(r, r.terminadoEn ? ms(r.terminadoEn) : ahora))}</strong></div>}
-            {r.iniciadoEn && <div><span>Inició</span><strong>{fechaHora(r.iniciadoEn)}{r.inicioDeclarado ? ' (dicho al terminar)' : ''}</strong></div>}
-            {r.terminadoEn && <div><span>Terminó</span><strong>{fechaHora(r.terminadoEn)}{r.terminadoPor && r.terminadoPor !== r.responsable ? ` · ${r.terminadoPor}` : ''}</strong></div>}
-            {r.usoRepuestos != null && <div><span>Repuestos</span><strong>{r.usoRepuestos ? 'Se usaron' : 'No se usaron'}</strong></div>}
-            {r.verificadoEn && <div><span>{r.verificacionAuto ? 'Cierre automático' : 'Quedó bien'}</span><strong>{fechaHora(r.verificadoEn)}</strong></div>}
-            {r.capturadoEn && <div><span>Capturado sin señal</span><strong>{fechaHora(r.capturadoEn)}</strong></div>}
-            {r.equipo && <div><span>Activo</span><strong><Enlace to={`/activos/${r.equipo.id}`}>{r.equipo.nombre || r.equipo.tipo}{r.equipo.codigo ? ` · ${r.equipo.codigo}` : ''}</Enlace></strong></div>}
-            {r.habitacionBloqueadaDesde && <div><span>Habitación bloqueada</span><strong className="texto-alta">{duracion(ahora - ms(r.habitacionBloqueadaDesde) + (r.segundosBloqueo || 0) * 1000)}</strong></div>}
-            {!r.habitacionBloqueadaDesde && r.segundosBloqueo > 0 && <div><span>Estuvo bloqueada</span><strong>{duracion(r.segundosBloqueo * 1000)}</strong></div>}
-          </div>
-        </section>
+        {r.repetidoEn.length > 0 && <section><h2 className="seccion-titulo">Volvió a fallar después</h2>{r.repetidoEn.map(corta)}</section>}
+        {r.otrosAbiertos.length > 0 && <section><h2 className="seccion-titulo">También abiertos en {lugarCorto(r)}</h2>{r.otrosAbiertos.map(corta)}</section>}
 
-        {!['terminado', 'verificado', 'anulado'].includes(r.estado) && (puede('materiales') || puede('movimientosRepuestos')) && <Reservas r={r} />}
+        {!cerrado && r.estado !== 'terminado' && (puede('materiales') || puede('movimientosRepuestos')) && <Reservas r={r} nueva={reservar} setNueva={setReservar} />}
 
         {(r.materiales.length > 0 || r.costoContratista > 0 || r.costoManoObra > 0 || (r.puedeCostos && ['terminado', 'verificado'].includes(r.estado))) && (
           <section className="panel">
@@ -183,38 +211,46 @@ export default function Detalle() {
               {usuario.compartido && <input className="entrada" placeholder="Su nombre" value={nombre} onChange={(e) => setNombre(e.target.value)} maxLength={80} aria-label="Su nombre" />}
               <textarea className="entrada" rows={2} placeholder={tiene('pendientes.trabajar') ? 'Registrar un avance o comentario…' : 'Escribir un comentario…'} value={comentario} onChange={(e) => setComentario(e.target.value)} maxLength={1000} aria-label="Comentario" />
               {verFotosCom && <CampoFotos fotos={fotosCom} setFotos={setFotosCom} max={3} min={0} etiqueta="Agregar foto" />}
-              <div className="fila-entre">
-                {!verFotosCom ? <button className="btn btn-fantasma btn-chico" onClick={() => setVerFotosCom(true)}><Icon n="camara" t={16} />Foto</button> : <span />}
-                <button className="btn btn-primario" disabled={enviando || (!comentario.trim() && !fotosCom.length) || (fotosCom.length > 0 && !fotosListas(fotosCom))} onClick={comentar}>
+              <div className="fila-entre envolver">
+                {!verFotosCom ? <span className="fila"><button className="btn btn-fantasma" onClick={() => setVerFotosCom(true)}><Icon n="camara" />Foto</button><BotonDictar onTexto={(t) => setComentario((x) => (x.trim() ? `${x.trim()} ${t}` : t))} /></span> : <span />}
+                <button className="btn" disabled={enviando || (!comentario.trim() && !fotosCom.length) || (fotosCom.length > 0 && !fotosListas(fotosCom))} onClick={comentar}>
                   <Icon n="chat" t={17} />{enviando ? 'Enviando…' : 'Comentar'}
                 </button>
               </div>
             </div>}
           </div>
         </section>
+        {(principal || (cerrado && r.puedeRepetir) || mas.some(Boolean)) && (
+          <BarraAccion nota={revisar ? '¿Quedó bien arreglado?' : null}>
+            {revisar && r.acciones.includes('reabrir') && <button className="btn" onClick={() => ejecutar('reabrir', r)}><Icon n="deshacer" />Sigue dañado</button>}
+            {principal && !(cerrado && r.puedeRepetir) ? <button className="btn btn-primario" onClick={() => ejecutar(principal, r)}><Icon n={ICONO_ACCION[principal]} />{nombrePrincipal(principal, r)}</button>
+              : r.puedeRepetir ? <button className="btn" onClick={irReportar}><Icon n="repetir" />Volvió a fallar</button> : <button className="btn" onClick={compartir}><Icon n="compartir" />Compartir</button>}
+            <MenuPuntos opciones={cerrado && r.puedeRepetir && principal ? [{ i: ICONO_ACCION[principal], t: nombreBoton(principal, r), onClick: () => ejecutar(principal, r) }, ...mas.filter((o) => o && o.t !== 'Volvió a fallar')] : mas} />
+          </BarraAccion>
+        )}
       </div>
       {dialogo}
+      {elegirActivo && <ElegirActivo r={r} onCerrar={() => setElegirActivo(false)} onListo={() => { setElegirActivo(false); cargar(); }} />}
       {editarCostos && <EditarCostos r={r} onCerrar={() => setEditarCostos(false)} onListo={() => { setEditarCostos(false); cargar(); }} />}
     </>
   );
 }
 
 /** 12.8.5 Repuestos reservados para este pendiente (por ejemplo, mientras está en espera): nadie más los puede usar. */
-function Reservas({ r }) {
+function Reservas({ r, nueva, setNueva }) {
   const avisar = useAvisos();
   const [l, setL] = useState(null);
-  const [nueva, setNueva] = useState(false);
   const [repuestos, setRepuestos] = useState([]);
   const [d, setD] = useState({ repuestoId: '', cantidad: 1 });
   const cargar = useCallback(() => api.get(`/api/repuestos/reservas?reporte=${r.id}`).then(setL).catch(() => setL([])), [r.id]);
   useEffect(() => { cargar(); }, [cargar]);
-  const abrir = () => { setNueva(true); api.get('/api/repuestos').then((x) => setRepuestos(x.filter((y) => y.activo))).catch(() => {}); };
+  useEffect(() => { if (nueva) api.get('/api/repuestos').then((x) => setRepuestos(x.filter((y) => y.activo))).catch(() => {}); }, [nueva]);
   const libre = (x) => { const e = x.existencias?.[r.unidadId]; return e ? e.cantidad - e.reservada : 0; };
   const reservar = async () => {
     try { await api.post(`/api/reportes/${r.id}/reservas`, { repuestoId: Number(d.repuestoId), cantidad: Number(d.cantidad) }); setNueva(false); avisar('Repuesto reservado.'); cargar(); } catch (e) { avisar(e.message, 'error'); }
   };
   const liberar = async (x) => { try { await api.del(`/api/repuestos/reservas/${x.id}`); cargar(); } catch (e) { avisar(e.message, 'error'); } };
-  if (l === null || (!l.length && r.estado !== 'en_espera')) return l?.length === 0 ? <div><button className="btn btn-chico" onClick={abrir}><Icon n="caja" t={15} />Reservar repuesto</button>{nueva && modal()}</div> : null;
+  if (!l?.length) return nueva ? modal() : null;
   function modal() {
     return (
       <Modal titulo="Reservar repuesto" descripcion="Queda apartado para este pendiente y no se puede usar en otro." onCerrar={() => setNueva(false)}
@@ -227,13 +263,28 @@ function Reservas({ r }) {
   }
   return (
     <section className="panel">
-      <div className="panel-cab"><h2>Repuestos reservados</h2><button className="btn btn-chico" onClick={abrir}><Icon n="mas" t={15} />Reservar</button></div>
+      <div className="panel-cab"><h2>Repuestos reservados</h2></div>
       <ul className="lista-simple panel-cuerpo">
-        {!l.length && <li className="tenue peq">Si el arreglo espera un repuesto que ya está en bodega, resérvelo para que no se use en otro lado.</li>}
         {l.map((x) => <li key={x.id}><Icon n="caja" /><span className="crece">{numero(x.cantidad, 2)} {x.unidadMedida} de <strong>{x.repuesto}</strong></span><button className="btn btn-chico" onClick={() => liberar(x)}>Liberar</button></li>)}
       </ul>
       {nueva && modal()}
     </section>
+  );
+}
+
+/** §4 y §10 Unir el pendiente con su activo: así la hoja de vida acumula la historia. */
+function ElegirActivo({ r, onCerrar, onListo }) {
+  const avisar = useAvisos();
+  const [l, setL] = useState(null);
+  useEffect(() => { api.get(`/api/activos?ubicacion=${r.ubicacionId}`).then((x) => setL(x.filter((a) => a.estado !== 'dado_de_baja'))).catch((e) => { avisar(e.message, 'error'); setL([]); }); }, [r.ubicacionId, avisar]);
+  const poner = async (id) => { try { await api.put(`/api/reportes/${r.id}/activo`, { equipoId: id }); avisar(id ? 'Quedó unido al activo.' : 'Quedó sin activo.'); onListo(); } catch (e) { avisar(e.message, 'error'); } };
+  return (
+    <Modal titulo="¿Qué activo es?" descripcion={lugarCorto(r)} onCerrar={onCerrar} sinPreguntar pie={r.equipo ? <button className="btn" onClick={() => poner(null)}>Ninguno en particular</button> : null}>
+      {!l ? <Cargando /> : !l.length ? <p className="suave">No hay activos registrados en este lugar.</p> : <div className="opciones-activo">{l.map((a) => (
+        <button key={a.id} type="button" className="opcion-activo" aria-pressed={a.id === r.equipo?.id} onClick={() => poner(a.id)}>
+          {a.fotoId ? <img className="foto-equipo" src={`/api/documentos/${a.fotoId}`} alt="" loading="lazy" /> : <span className="foto-equipo"><Icon n={iconoClase(a.clase)} t={24} /></span>}
+          <span className="crece">{a.nombre || a.clase}<small>{[a.marca, a.modelo, a.codigo].filter(Boolean).join(' · ')}</small></span></button>))}</div>}
+    </Modal>
   );
 }
 

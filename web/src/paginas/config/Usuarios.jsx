@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../../api.js';
 import { useApp } from '../../estado.jsx';
+import { BotonNuevo } from '../../ui/piezas.jsx';
 import Icon from '../../ui/Icon.jsx';
 import { Cargando, Modal, normalizar, useAvisos } from '../../ui/componentes.jsx';
 import { limpiarUsuario, usuarioValido, cedulaValida } from '@logica/constantes.js';
@@ -73,7 +74,7 @@ export default function Usuarios() {
   return (
     <section className="panel">
       <div className="panel-cab"><div><h2>Usuarios</h2><p>Cada persona o cuenta compartida entra con su usuario. Desactivar quita el acceso y conserva el historial.</p></div>
-        <button className="btn btn-primario" onClick={nuevo}><Icon n="mas" />Nuevo</button></div>
+        <BotonNuevo t="Nuevo usuario" onClick={nuevo} /></div>
       <div className="panel-cuerpo pila">
         <div className="fila envolver">
           <input className="entrada crece" type="search" placeholder="Buscar por nombre, usuario o cédula" value={buscar} onChange={(e) => setBuscar(e.target.value)} style={{ minWidth: 180 }} />

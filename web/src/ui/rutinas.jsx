@@ -16,7 +16,7 @@ export const valorPunto = (p) => (p.tipo === 'foto' ? (p.valor ? 'Con foto' : 'â
 export function TarjetaRutina({ r, onHacer, conMotel = true }) {
   const u = useMotel()(r.unidadId);
   return (
-    <div className="tarjeta-caja">
+    <div className={`tarjeta-caja ${r.puedeHacer ? 'con-boton' : ''}`}>
       <Enlace to={`/rutina/${r.id}`} className={`tarjeta tarjeta-rutina con-motel ${r.estado === 'hecha' ? 'hecha' : ''}`} style={estiloMotel(u.color)}>
         <span className="mini-foto"><Icon n={r.estado === 'hecha' ? 'check' : 'repetir'} t={24} /></span>
         <div className="tarjeta-cuerpo">
@@ -25,7 +25,7 @@ export function TarjetaRutina({ r, onHacer, conMotel = true }) {
           <div className="linea-datos"><span>{r.estado === 'hecha' ? `Hecha ${fechaHora(r.hechaEn).split(' ').slice(-3).join(' ')} Â· ${r.hechaPor || ''}` : r.responsable || 'Cualquiera del equipo'}</span><span className="codigo">{r.codigo}</span></div>
         </div>
       </Enlace>
-      {r.puedeHacer && <div className="tarjeta-acciones"><button className="btn btn-primario btn-grande btn-bloque" onClick={() => onHacer(r)}><Icon n="check" />Hacer</button></div>}
+      {r.puedeHacer && <button className="btn boton-en-tarjeta" onClick={() => onHacer(r)}><Icon n="check" t={16} />Hacer</button>}
     </div>
   );
 }

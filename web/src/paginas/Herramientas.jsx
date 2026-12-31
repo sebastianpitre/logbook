@@ -5,12 +5,13 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, qs } from '../api.js';
 import { useApp, useEvento, useUnidadPantalla } from '../estado.jsx';
 import { Cabecera } from '../Marco.jsx';
+import { Elegir, Pestanas } from '../ui/piezas.jsx';
 import Icon from '../ui/Icon.jsx';
 import { Cargando, Modal, Vacio, fechaHora, pesos, useAvisos } from '../ui/componentes.jsx';
-import { ChipsMotel, FranjaMotel, NombreMotel, PillMotel } from '../ui/motel.jsx';
+import { ChipsMotel, FranjaMotel, NombreMotel } from '../ui/motel.jsx';
 import { Enlace, useAbrir } from '../ui/ventana.jsx';
 import { alLiberar } from '../ui/historia.js';
-import { BotonDocumento } from '../ui/documentos.jsx';
+import { abrirDocumento } from '../ui/documentos.jsx';
 import { comprimirFoto } from '../ui/fotos.js';
 import { leerXlsx, crearXlsx, descargar } from '../ui/xlsx.js';
 import { excelEstandar } from '../ui/exportar.js';
@@ -49,29 +50,27 @@ export default function Herramientas() {
   if (!puede('verHerramientas')) return <><Cabecera titulo="Herramientas" /><div className="contenido"><NoDisponible /></div></>;
   const nUnidad = catalogo.unidades.find((u) => u.id === unidad)?.nombre;
   const hoy = hoyBogota();
+  const pdf = (ruta, descargar) => abrirDocumento(`/api/herramientas/${ruta}`, { descargar }).catch((e) => avisar(e.message, 'error'));
   const excel = () => excelEstandar([{ nombre: 'Herramientas', filas: [['Código', 'Herramienta', 'Tipo', 'Marca', 'Modelo', 'Serie', 'Unidad', 'Bodega', 'Estado', 'Prestada a', 'Días prestada', 'Fecha de compra', 'Valor', 'Última calibración', 'Próxima calibración'],
     ...filas.map((h) => [h.codigo, h.nombre, h.nombreTipo, h.marca || '', h.modelo || '', h.serie || '', h.sigla, h.bodega || '', h.nombreEstado, h.prestadaANombre || '', h.diasPrestada ?? '',
       h.fechaCompra ? formatoFecha(h.fechaCompra) : '', h.valor ?? '', h.ultimaCalibracion ? formatoFecha(h.ultimaCalibracion) : '', h.proximaCalibracion ? formatoFecha(h.proximaCalibracion) : ''])] }],
   { titulo: vista === 'prestadas' ? 'Herramientas prestadas' : 'Inventario de herramientas', unidad: nUnidad || 'Todas las unidades', archivo: `Herramientas ${nUnidad || 'todas las unidades'}` }).catch((e) => avisar(e.message, 'error'));
   return (
     <>
-      <Cabecera titulo="Herramientas" sub={d ? plural(filas.length, 'herramienta', 'herramientas') : ' '}>
-        <BotonDocumento ruta={`/api/herramientas/etiquetas/pdf?${qs({ unidad })}`} modo="imprimir" icono="qr" texto="Etiquetas QR" className="btn btn-icono" soloIcono />
-        {puede('herramientas') && <button className="btn btn-icono solo-escritorio" onClick={() => setImportar(true)} title="Importar Excel" aria-label="Importar Excel"><Icon n="subir" /></button>}
-        {puede('herramientas') && <button className="btn btn-primario" onClick={() => setNueva(true)}><Icon n="mas" /><span className="solo-escritorio">Nueva herramienta</span></button>}
-      </Cabecera>
+      <Cabecera titulo="Herramientas" sub={d ? plural(filas.length, 'herramienta', 'herramientas') : ' '} sinBuscar
+        principal={puede('herramientas') ? { t: 'Nueva herramienta', i: 'mas', onClick: () => setNueva(true) } : null}
+        mas={[
+          { i: 'tabla', t: 'Descargar Excel', onClick: excel, off: filas.length ? null : 'No hay herramientas en la lista' },
+          { i: 'descargar', t: 'Descargar PDF', onClick: () => pdf(`lista/pdf?${qs({ unidad, vista: vista === 'prestadas' ? 'prestadas' : '' })}`, true), off: filas.length ? null : 'No hay herramientas en la lista' },
+          { i: 'qr', t: 'Etiquetas QR', onClick: () => pdf(`etiquetas/pdf?${qs({ unidad })}`, false) },
+          puede('herramientas') && { i: 'subir', t: 'Importar Excel', onClick: () => setImportar(true) },
+        ]} />
       <div className="contenido">
-        <div className="fila envolver filtros-herramientas">
-          <div className="segmentado" role="tablist" aria-label="Vista">
-            {VISTAS.map(([k, t]) => <button key={k} role="tab" aria-selected={vista === k} className={vista === k ? 'activo' : ''} onClick={() => fijar({ vista: k })}>{t}</button>)}
-          </div>
+        <Pestanas valor={vista} opciones={VISTAS} onCambio={(k) => fijar({ vista: k })} />
+        <div className="fila envolver">
           <input className="entrada crece" type="search" placeholder="Buscar" title="Buscar por código, nombre, serie o persona" aria-label="Buscar herramientas" value={f.q} onChange={(e) => { setF({ ...f, q: e.target.value }); fijar({ q: e.target.value }); }} style={{ minWidth: 140 }} />
-          <select className="entrada" style={{ width: 'auto' }} value={f.tipo} onChange={(e) => { setF({ ...f, tipo: e.target.value }); fijar({ tipo: e.target.value }); }} aria-label="Tipo"><option value="">Todos los tipos</option>{Object.entries(TIPOS_HERRAMIENTA).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
-          {!vista && <select className="entrada" style={{ width: 'auto' }} value={f.estado} onChange={(e) => { setF({ ...f, estado: e.target.value }); fijar({ estado: e.target.value }); }} aria-label="Estado"><option value="">En uso</option>{Object.entries(ESTADOS_HERRAMIENTA).map(([k, v]) => <option key={k} value={k}>{v}</option>)}<option value="todas">Todas (con dadas de baja)</option></select>}
-          <span className="fila">
-            <button className="btn btn-icono" onClick={excel} title="Excel" aria-label="Descargar Excel" disabled={!filas.length}><Icon n="tabla" /></button>
-            <BotonDocumento ruta={`/api/herramientas/lista/pdf?${qs({ unidad, vista: vista === 'prestadas' ? 'prestadas' : '' })}`} modo="descargar" icono="imprimir" texto="Lista en PDF" className="btn btn-icono" soloIcono />
-          </span>
+          <Elegir titulo="Tipo" opciones={[['', 'Todos los tipos'], ...Object.entries(TIPOS_HERRAMIENTA)]} valor={f.tipo} onCambio={(v) => { setF({ ...f, tipo: v }); fijar({ tipo: v }); }} />
+          {!vista && <Elegir titulo="Estado" opciones={[['', 'En uso'], ...Object.entries(ESTADOS_HERRAMIENTA), ['todas', 'Todas (con dadas de baja)']]} valor={f.estado} onCambio={(v) => { setF({ ...f, estado: v }); fijar({ estado: v }); }} />}
         </div>
         <ChipsMotel valor={unidadSel} onCambio={setUnidadSel} conteos={d ? conteos : null} />
         <FranjaMotel valor={unidadSel} onCambio={setUnidadSel} otros={todas.length - filas.length} cosa={['herramienta', 'herramientas']} />
@@ -220,34 +219,32 @@ export function Herramienta() {
   if (!h) return <><Cabecera titulo="Herramienta" volver="/herramientas" /><Cargando /></>;
   const listo = (msg) => { setDialogo(null); if (msg) avisar(msg); cargar(); };
   const estado = async (accion, motivo = null) => { try { await api.post(`/api/herramientas/${h.id}/estado`, { accion, motivo }); listo('Listo.'); } catch (e) { avisar(e.message, 'error'); } };
-  const dato = (t, v) => <div><span>{t}</span><strong>{v == null || v === '' ? 'Sin dato' : v}</strong></div>;
+  const dato = (t, v) => v != null && v !== '' && <div><span>{t}</span><strong>{v}</strong></div>;
   const MOV = { creada: 'Registrada', editada: 'Datos editados', entrega: 'Entregada', devolucion: 'Devuelta', calibracion: 'Calibración', reparada: 'Reparada', reparacion: 'A reparación', baja: 'Dada de baja', reactivar: 'Reactivada' };
   return (
     <>
-      <Cabecera titulo={h.codigo} marca={<PillMotel id={h.unidadId} nombre={h.unidad} />} sub={h.nombreTipo} volver="/herramientas">
-        {h.acciones.editar && <button className="btn" onClick={() => setDialogo('editar')}><Icon n="editar" /><span className="solo-escritorio">Editar</span></button>}
-      </Cabecera>
+      <Cabecera titulo={h.nombre} sub={<><NombreMotel id={h.unidadId} nombre={h.unidad} /> · {h.codigo}</>} volver="/herramientas" sinBuscar
+        principal={h.acciones.prestar ? { t: 'Entregar', i: 'persona', onClick: () => setDialogo('entregar') } : h.acciones.recibir ? { t: 'Recibir', i: 'check', onClick: () => setDialogo('recibir') }
+          : h.acciones.reparada ? { t: 'Ya está reparada', i: 'check', onClick: () => estado('reparada') } : null}
+        mas={[
+          h.acciones.editar && { i: 'editar', t: 'Editar', onClick: () => setDialogo('editar') },
+          h.acciones.calibrar && h.tipo === 'medicion' && { i: 'medidor', t: 'Registrar calibración', onClick: () => setDialogo('calibrar') },
+          h.estado === 'en_reparacion' && puede('reportar') && { i: 'camara', t: 'Reportar daño', onClick: () => nav(`/reportar?titulo=${encodeURIComponent(`Herramienta dañada: ${h.codigo} ${h.nombre}`)}`) },
+          { i: 'qr', t: 'Imprimir etiqueta QR', onClick: () => abrirDocumento(`/api/herramientas/etiquetas/pdf?ids=${h.id}`).catch((e) => avisar(e.message, 'error')) },
+          h.acciones.reactivar && { i: 'deshacer', t: 'Reactivar', onClick: () => estado('reactivar') },
+          h.acciones.baja && { i: 'anular', t: 'Dar de baja', peligro: true, onClick: () => setDialogo('baja') },
+        ]} />
       <div className="contenido hoja-activo">
         <div className="hoja-columnas">
           <div className="hoja-principal">
             <section className="panel panel-cuerpo pila">
               <div className="pila-chica">
-                <h2 style={{ fontSize: '1.3rem' }}>{h.nombre}</h2>
                 <div className="fila envolver"><PillHerramienta estado={h.estado} />{h.bodega && <span className="pill">{h.bodega}</span>}</div>
                 {h.estado === 'prestada' && <div className={`banda ${h.diasPrestada > 7 ? 'alerta' : 'info'}`}><Icon n="persona" />En poder de <strong>{h.prestadaANombre}</strong> desde {fechaHora(h.prestadaDesde)} ({plural(h.diasPrestada, 'día', 'días')})
                   {h.prestadaReporteId && <> · para <Enlace to={`/pendiente/${h.prestadaReporteId}`}>{h.prestadaReporte}</Enlace></>}{h.prestadaTareaId && <> · para <Link to={`/cronograma/tarea/${h.prestadaTareaId}`}>{h.prestadaTarea}</Link></>}</div>}
                 {h.proximaCalibracion && <div className={`banda ${h.proximaCalibracion < hoyBogota() ? 'peligro' : 'info'}`}><Icon n="medidor" />Próxima calibración: {formatoFecha(h.proximaCalibracion)}{h.ultimaCalibracion ? ` (la última fue el ${formatoFecha(h.ultimaCalibracion)})` : ''}</div>}
               </div>
             </section>
-            <div className="acciones-grandes">
-              {h.acciones.prestar && <button className="btn btn-grande btn-primario" onClick={() => setDialogo('entregar')}><Icon n="persona" />Entregar</button>}
-              {h.acciones.recibir && <button className="btn btn-grande btn-primario" onClick={() => setDialogo('recibir')}><Icon n="check" />Recibir</button>}
-              {h.acciones.calibrar && h.tipo === 'medicion' && <button className="btn btn-grande" onClick={() => setDialogo('calibrar')}><Icon n="medidor" />Calibración</button>}
-              {h.acciones.reparada && <button className="btn btn-grande" onClick={() => estado('reparada')}><Icon n="check" />Ya está reparada</button>}
-              {h.estado === 'en_reparacion' && puede('reportar') && <button className="btn btn-grande btn-accion" onClick={() => nav(`/reportar?titulo=${encodeURIComponent(`Herramienta dañada: ${h.codigo} ${h.nombre}`)}`)}><Icon n="camara" />Reportar el daño</button>}
-              {h.acciones.baja && <button className="btn btn-grande btn-peligro" onClick={() => setDialogo('baja')}><Icon n="anular" />Dar de baja</button>}
-              {h.acciones.reactivar && <button className="btn btn-grande" onClick={() => estado('reactivar')}><Icon n="deshacer" />Reactivar</button>}
-            </div>
             <section className="panel panel-cuerpo">
               <div className="datos">
                 {dato('Código', <span className="codigo-activo">{h.codigo}</span>)}{dato('Tipo', h.nombreTipo)}{dato('Marca', h.marca)}{dato('Modelo', h.modelo)}{dato('Serie', h.serie)}
@@ -271,8 +268,7 @@ export function Herramienta() {
           <aside className="hoja-lateral">
             <section className="panel panel-cuerpo pila-chica">
               {h.foto ? <img className="foto-activo" src={h.foto} alt={`Foto de ${h.nombre}`} /> : <div className="foto-activo vacia"><Icon n="martillo" t={28} /><span className="tenue peq">Sin foto</span></div>}
-              <div className="qr-lateral"><CodigoQR texto={`${window.location.origin}/herramienta/${h.codigo}`} tam={104} />
-                <BotonDocumento ruta={`/api/herramientas/etiquetas/pdf?ids=${h.id}`} modo="imprimir" texto="Etiqueta QR" className="btn btn-chico" /></div>
+              <div className="qr-lateral"><CodigoQR texto={`${window.location.origin}/herramienta/${h.codigo}`} tam={104} /></div>
             </section>
           </aside>
         </div>

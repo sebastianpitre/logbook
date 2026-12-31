@@ -27,6 +27,8 @@ export async function resolverAvisos(db, reporteId = null) {
       and (
         (n.tipo in ('muy_urgente', 'asignado', 'vencido', 'reabierto', 'sin_asignar', 'compromiso') and r.estado in ('terminado', 'verificado', 'anulado'))
         or (n.tipo = 'sin_asignar' and r.responsable_id is not null)
+        -- §9.4 Vencido y sin responsable es un solo aviso, con los dos motivos
+        or (n.tipo = 'vencido' and r.responsable_id is null and exists (select 1 from notificaciones o where o.usuario_id = n.usuario_id and o.reporte_id = n.reporte_id and o.tipo = 'sin_asignar' and not o.resuelta))
         or (n.tipo = 'compromiso' and r.estado <> 'en_espera')
         or (n.tipo = 'terminado' and r.estado <> 'terminado')
       )`, [reporteId]);
@@ -57,12 +59,20 @@ export async function prepararVapid(db, { publica, privada, contacto }) {
   return { publica: claves.publicKey, privada: claves.privateKey, contacto: contacto || 'https://logbook.ocloudev.lat' };
 }
 
+/** Trabajos asignados a la persona que todavía no ha iniciado. */
+export async function sinIniciar(db, usuarioId) {
+  const { rows: [r] } = await db.query(`select count(*)::int as n from reportes where responsable_id = $1 and estado in ('asignado', 'reabierto')`, [usuarioId]);
+  return r.n;
+}
+
 export function crearNotificador({ db, eventos, log, vapid, push = true }) {
   const opciones = vapid ? { vapidDetails: { subject: vapid.contacto, publicKey: vapid.publica, privateKey: vapid.privada }, TTL: 6 * 3600 } : null;
 
   async function enviarPush(usuarioId, datos) {
     if (!push || !opciones) return;
     const { rows } = await db.query('select id, endpoint, p256dh, auth from suscripciones_push where usuario_id = $1', [usuarioId]);
+    if (!rows.length) return;
+    datos = { ...datos, insignia: await sinIniciar(db, usuarioId) };
     await Promise.all(rows.map(async (s) => {
       try {
         await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, JSON.stringify(datos), opciones);
@@ -127,26 +137,35 @@ export function rutasNotificaciones(app, { db, vapid }) {
     const unidad = entero(req.query.unidad);
     // 13.4 La lista y el contador salen de la misma consulta: «N sin leer» siempre coincide con lo que se ve. `noLeidas`
     // (la campana) cuenta todo lo de la lista sin filtros; `noLeidasVista`, lo mismo pero con el tipo y la unidad elegidos.
+    // §9.5 «activas» es la lista principal; lo que ya se resolvió pasa al Historial
+    const vista = { activas: false, historial: true }[req.query.vista] ?? null;
     const { rows } = await db.query(
       `with base as (
          select n.*, (n.tipo = any($2) and ($3::int is null or n.unidad_id = $3)) as en_vista
            from notificaciones n where n.usuario_id = $1 and n.tipo = any($5))
        select b.id, b.reporte_id, b.enlace, b.tipo, b.titulo, b.texto, b.leida, b.resuelta, b.creado, coalesce(b.actualizado, b.creado) as actualizado, b.veces,
           un.nombre as unidad, un.sigla, un.color, b.unidad_id, b.en_vista,
-          (select count(*)::int from base where not leida) as total_no_leidas,
-          (select count(*)::int from base where not leida and en_vista) as vista_no_leidas
+          (select count(*)::int from base where not leida and not resuelta) as total_no_leidas,
+          (select count(*)::int from base where not leida and not resuelta and en_vista) as vista_no_leidas
         from base b left join unidades un on un.id = b.unidad_id
-        where b.en_vista and ($4::boolean is false or not b.leida)
-        order by b.leida, coalesce(b.actualizado, b.creado) desc limit 80`, [req.usuario.id, tipos, unidad, req.query.noLeidas === '1', [...TIPOS_LISTA]]);
+        where b.en_vista and ($4::boolean is false or not b.leida) and ($6::boolean is null or b.resuelta = $6)
+        order by (case when $6::boolean is null then b.leida end), coalesce(b.actualizado, b.creado) desc limit 80`, [req.usuario.id, tipos, unidad, req.query.noLeidas === '1', [...TIPOS_LISTA], vista]);
     let c = rows[0] ? { n: rows[0].total_no_leidas, v: rows[0].vista_no_leidas } : null;
     if (!c) {
       const { rows: [x] } = await db.query(`select count(*) filter (where true)::int as n, count(*) filter (where tipo = any($3) and ($4::int is null or unidad_id = $4))::int as v
-        from notificaciones where usuario_id = $1 and not leida and tipo = any($2)`, [req.usuario.id, [...TIPOS_LISTA], tipos, unidad]);
+        from notificaciones where usuario_id = $1 and not leida and not resuelta and tipo = any($2)`, [req.usuario.id, [...TIPOS_LISTA], tipos, unidad]);
       c = x;
     }
     const { rows: unidades } = await db.query(`select distinct un.id, un.sigla, un.nombre from notificaciones n join unidades un on un.id = n.unidad_id where n.usuario_id = $1 order by un.nombre`, [req.usuario.id]);
     return { noLeidas: c.n, noLeidasVista: c.v, unidades, filas: rows.map((r) => ({ id: r.id, reporteId: r.reporte_id, enlace: r.enlace, tipo: r.tipo, titulo: r.titulo, texto: limpiarTexto(r.texto),
       leida: r.leida, resuelta: r.resuelta, creado: r.creado, actualizado: r.actualizado, veces: r.veces, unidadId: r.unidad_id, unidad: r.unidad, sigla: r.sigla, color: r.color || (r.unidad ? colorInicial(r.unidad) : null) })) };
+  });
+
+  // §3.9 Número del ícono de la app: trabajos asignados sin iniciar
+  app.get('/api/insignia', async (req) => {
+    const [n, { rows: [x] }] = await Promise.all([sinIniciar(db, req.usuario.id),
+      db.query('select count(*)::int as n from notificaciones where usuario_id = $1 and not leida and not resuelta and tipo = any($2)', [req.usuario.id, [...TIPOS_LISTA]])]);
+    return { n, noLeidas: x.n };
   });
 
   app.post('/api/notificaciones/leer', {

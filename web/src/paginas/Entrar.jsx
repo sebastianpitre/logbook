@@ -47,7 +47,7 @@ export default function Entrar() {
               : (
                 <form onSubmit={crear} noValidate>
                   <div className="logo-ingreso"><Logo v="vertical" alto={112} alt="Logbook" /><Logo v="vertical-oscuro" alto={112} alt="Logbook" /></div>
-                  <div><h2 style={{ fontSize: '1.45rem' }}>{q ? `Hola, ${q.nombre}` : 'Un momento…'}</h2>{q && <p className="tenue" style={{ marginTop: 4 }}>Su usuario es <strong>{q.usuario}</strong>. Cree la contraseña que solo usted conocerá.</p>}</div>
+                  <div><h2 style={{ fontSize: 24 }}>{q ? `Hola, ${q.nombre}` : 'Un momento…'}</h2>{q && <p className="tenue" style={{ marginTop: 4 }}>Su usuario es <strong>{q.usuario}</strong>. Cree la contraseña que solo usted conocerá.</p>}</div>
                   <input type="hidden" autoComplete="username" value={q?.usuario || ''} readOnly />
                   <CampoClave etiqueta="Nueva contraseña" valor={d.clave} onCambio={(clave) => setD({ ...d, clave })} autoComplete="new-password" nota="Mínimo 8 caracteres. No use su cédula ni su usuario." />
                   <CampoClave etiqueta="Repita la contraseña" valor={d.repetir} onCambio={(repetir) => setD({ ...d, repetir })} autoComplete="new-password" />

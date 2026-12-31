@@ -6,11 +6,12 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { useEvento } from '../estado.jsx';
 import { Cabecera } from '../Marco.jsx';
-import { PillMotel } from '../ui/motel.jsx';
+import { NombreMotel } from '../ui/motel.jsx';
 import { Enlace, useVentana } from '../ui/ventana.jsx';
 import Icon from '../ui/Icon.jsx';
-import { Cargando, Indicador, Modal, PillEstado, Vacio, fechaHora, numero, pesos } from '../ui/componentes.jsx';
-import { BotonDocumento } from '../ui/documentos.jsx';
+import { Cargando, Indicador, PillEstado, Vacio, fechaHora, numero, pesos, useAvisos } from '../ui/componentes.jsx';
+import { abrirDocumento } from '../ui/documentos.jsx';
+import { BarraAccion, Contacto, FilaEnlace, MenuPuntos } from '../ui/piezas.jsx';
 import { CodigoQR } from './CodigosQR.jsx';
 import { FormActivo, DialogoTraslado, DialogoEstado, DialogoBaja, DialogoMantenimiento, DialogoDocumento, DialogoEtiquetas, PillEstadoActivo, lugarActivo, valorCampoClase } from '../ui/activos.jsx';
 import { NOMBRE_DOCUMENTO } from '@logica/activos.js';
@@ -23,6 +24,7 @@ export default function Activo() {
   const { id, codigo } = useParams();
   const ref = codigo || id;
   const nav = useNavigate();
+  const avisar = useAvisos();
   const [a, setA] = useState(null);
   const [error, setError] = useState('');
   const [dialogo, setDialogo] = useState(null);
@@ -38,16 +40,33 @@ export default function Activo() {
   if (error) return <><Cabecera titulo="Activo" volver="/activos" /><div className="contenido"><div className="panel"><Vacio icono="alerta" titulo="No se pudo abrir" texto={error} accion={<Link className="btn" to="/">Ir al tablero</Link>} /></div></div></>;
   if (!a) return <><Cabecera titulo="Activo" volver="/activos" /><Cargando /></>;
   const reportar = () => nav(`/reportar?ubicacion=${a.ubicacionId || ''}&activo=${a.id}`);
-  const dato = (t, v) => <div><span>{t}</span><strong>{v == null || v === '' ? '—' : v}</strong></div>;
+  // §17.4 Los campos vacíos no se muestran: quedan detrás de «Agregar datos de compra y garantía»
+  const dato = (t, v) => (v == null || v === '' ? null : <div><span>{t}</span><strong>{v}</strong></div>);
+  const conDatosClase = (a.camposClase || []).filter((c) => a.datos?.[c.clave] != null && a.datos[c.clave] !== '');
+  const compra = [a.proveedor, a.fechaCompra, a.factura, a.valor, a.garantiaHasta].some((v) => v != null && v !== '');
+  const documento = (descargar) => abrirDocumento(`/api/activos/${a.id}/pdf`, { descargar }).catch((e) => avisar(e.message, 'error'));
   const garantia = a.garantiaHasta ? (a.garantiaHasta >= hoyBogota() ? `Hasta ${formatoFecha(a.garantiaHasta)}` : `Vencida (${formatoFecha(a.garantiaHasta)})`) : null;
   const fotos = (a.documentos || []).filter((d) => d.mime.startsWith('image/'));
-  const otras = [a.acciones.editar && ['editar', 'editar', 'Editar'], a.acciones.trasladar && ['traslado', 'traslado', 'Trasladar'], (a.acciones.estado || a.acciones.mantenimiento) && ['estado', 'bandera', 'Estado'],
-    a.acciones.documentos && ['documento', 'documento', 'Documento'], a.acciones.reactivar && ['estado', 'deshacer', 'Reactivar'],
-    a.acciones.baja && ['baja', 'anular', 'Dar de baja', true]].filter(Boolean);
+  const mas = [
+    a.acciones.editar && { i: 'editar', t: 'Editar', onClick: () => setDialogo('editar') },
+    a.acciones.trasladar && { i: 'traslado', t: 'Trasladar', onClick: () => setDialogo('traslado') },
+    (a.acciones.estado || a.acciones.mantenimiento) && { i: 'bandera', t: 'Cambiar estado', onClick: () => setDialogo('estado') },
+    a.acciones.documentos && { i: 'documento', t: 'Agregar foto o documento', onClick: () => setDialogo('documento') },
+    a.acciones.pdf && { i: 'descargar', t: 'Descargar PDF', onClick: () => documento(true) },
+    a.acciones.pdf && { i: 'imprimir', t: 'Imprimir', onClick: () => documento(false) },
+    { i: 'qr', t: 'Imprimir etiqueta QR', onClick: () => setDialogo('etiqueta') },
+    a.acciones.reactivar && { i: 'deshacer', t: 'Reactivar', onClick: () => setDialogo('estado') },
+    a.acciones.baja && { i: 'anular', t: 'Dar de baja', peligro: true, onClick: () => setDialogo('baja') },
+  ];
+  // Dos botones y ⋯: Mantenimiento (principal) y Reportar daño. A quien solo reporta le queda uno, en coral.
+  const botones = <>
+    {a.acciones.reportar && <button className={`btn ${a.acciones.mantenimiento ? '' : 'btn-accion'}`} onClick={reportar}><Icon n="camara" />Reportar daño</button>}
+    {a.acciones.mantenimiento && <button className="btn btn-primario" onClick={() => setDialogo('mantenimiento')}><Icon n="herramienta" />Mantenimiento</button>}
+  </>;
 
   return (
     <>
-      <Cabecera titulo={<>{lugarActivo(a)}<small className="codigo-cab">{a.codigo}</small></>} marca={<PillMotel id={a.unidadId} nombre={a.unidad} />} volver="/activos" />
+      <Cabecera titulo={<>{lugarActivo(a)}<small className="codigo-cab">{a.codigo}</small></>} sub={<NombreMotel id={a.unidadId} nombre={a.unidad} />} volver="/activos" sinBuscar />
       <div className="contenido hoja-activo" data-pest={pest}>
         <section className="hoja-titulo">
           <div className="crece pila-chica">
@@ -58,13 +77,7 @@ export default function Activo() {
               {a.ubicacionId ? <Enlace className="pill" to={`/ubicacion/${a.ubicacionId}`}><Icon n={a.ubicacionClase === 'habitacion' ? 'cama' : 'puerta'} t={12} />{lugarActivo(a)}</Enlace> : <span className="pill">{lugarActivo(a)}</span>}
             </div>
           </div>
-          <div className="fila envolver solo-escritorio">
-            {a.acciones.pdf && <BotonDocumento ruta={`/api/activos/${a.id}/pdf`} modo="descargar" texto="Hoja de vida en PDF" className="btn btn-icono" soloIcono />}
-            {a.acciones.pdf && <BotonDocumento ruta={`/api/activos/${a.id}/pdf`} modo="imprimir" texto="Imprimir" className="btn btn-icono" soloIcono />}
-            {a.acciones.mantenimiento && <button className="btn" onClick={() => setDialogo('mantenimiento')}><Icon n="herramienta" />Mantenimiento</button>}
-            {a.acciones.reportar && <button className="btn btn-accion" onClick={reportar}><Icon n="camara" />Reportar daño</button>}
-            {otras.length > 0 && <button className="btn btn-icono" onClick={() => setDialogo('mas')} aria-label="Más acciones"><Icon n="puntos" /></button>}
-          </div>
+          <div className="fila solo-escritorio">{botones}<MenuPuntos opciones={mas} /></div>
         </section>
         {!a.basico && (
           <nav className="pestanas solo-escritorio" role="tablist" aria-label="Secciones del activo">
@@ -73,8 +86,8 @@ export default function Activo() {
             ))}
           </nav>
         )}
-        <nav className="segmentado pestanas-activo solo-movil" role="tablist" aria-label="Secciones del activo">
-          {[['resumen', 'Resumen'], ['datos', 'Datos'], ...(a.basico ? [] : [['historial', 'Historial'], ['documentos', 'Documentos']])].map(([k, t]) => (
+        <nav className="pestanas pestanas-activo solo-movil" role="tablist" aria-label="Secciones del activo">
+          {[['resumen', 'Resumen'], ['datos', 'Datos'], ...(a.basico ? [] : [['historial', 'Historial'], ['documentos', 'Fotos']])].map(([k, t]) => (
             <button key={k} role="tab" aria-selected={pest === k} className={pest === k ? 'activo' : ''} onClick={(e) => { setPest(k); (enVentana ? e.currentTarget.closest('.ventana') : window)?.scrollTo?.(0, 0); }}>{t}</button>
           ))}
         </nav>
@@ -83,12 +96,17 @@ export default function Activo() {
         <div className="pila-chica sec-resumen avisos-hoja">
               {a.abiertos > 0 && <div className="banda alerta"><Icon n="alerta" />{plural(a.abiertos, 'daño abierto', 'daños abiertos')} en este activo.</div>}
               {a.estado === 'dado_de_baja' && <div className="banda"><Icon n="anular" />Dado de baja {a.bajaEn ? `el ${formatoFecha(a.bajaEn)}` : ''}{a.bajaMotivo ? `: ${a.bajaMotivo}` : ''}</div>}
-              {a.faltantes?.length > 0 && <div className="banda alerta"><Icon n="info" /><span>Faltan datos importantes: {a.faltantes.join(', ')}.{a.acciones.editar && <> <button className="btn btn-chico" style={{ marginLeft: 6 }} onClick={() => setDialogo('editar')}>Completar</button></>}</span></div>}
+              {a.faltantes?.length > 0 && <div className="banda alerta"><Icon n="info" /><span>Faltan datos importantes: {a.faltantes.join(', ')}.{a.acciones.editar && <> <button className="enlace" onClick={() => setDialogo('editar')}>Completar</button></>}</span></div>}
         </div>
 
         {a.tareasEnCurso?.length > 0 && a.acciones.mantenimiento && (
           <div className="banda info sec-resumen" style={{ flexWrap: 'wrap' }}><Icon n="gantt" /><span className="crece">Está en {a.tareasEnCurso.length === 1 ? 'una tarea programada' : 'tareas programadas'} sin marcar:</span>
-            {a.tareasEnCurso.map((t) => <Link key={t.id} className="btn btn-chico btn-primario" to={`/cronograma/tarea/${t.id}?activo=${a.id}`}>Marcar en {t.nombre.split(' – ').slice(0, 2).join(' – ')}</Link>)}</div>
+            {a.tareasEnCurso.map((t) => <Link key={t.id} className="btn" to={`/cronograma/tarea/${t.id}?activo=${a.id}`}>Marcar en {t.nombre.split(' – ').slice(0, 2).join(' – ')}</Link>)}</div>
+        )}
+        {a.proximo && (
+          <section className="panel panel-cuerpo sec-resumen">
+            <FilaEnlace to={a.proximo.tipo === 'cronograma' ? `/cronograma/tarea/${a.proximo.id}?activo=${a.id}` : '/cronograma?vista=preventivos'} icono="calendario" titulo={`Próximo mantenimiento: ${formatoFecha(a.proximo.fecha)}`} nota={a.proximo.plan || a.proximo.titulo} />
+          </section>
         )}
         {a.indicadores?.evaluarReemplazo && <div className="banda alerta sec-resumen"><Icon n="dinero" />El mantenimiento ya cuesta la mitad o más de lo que costó el activo: evalúe reemplazarlo.</div>}
 
@@ -97,34 +115,37 @@ export default function Activo() {
             <div className="datos">
               {dato('Código interno', <span className="codigo-activo">{a.codigo}</span>)}{dato('Unidad', a.unidad)}
               {dato('Marca', a.marca)}{dato('Modelo', a.modelo)}{dato('Serie', a.serie)}{dato('Capacidad', a.capacidad)}
-              {(a.voltaje || !a.basico) && dato('Voltaje', a.voltaje)}{(a.refrigerante || a.claseSigla === 'AA') && dato('Refrigerante', a.refrigerante)}
-              {a.dimensiones && dato('Dimensiones', a.dimensiones)}{a.material && dato('Material', a.material)}{a.accesorios && dato('Accesorios', a.accesorios)}
+              {dato('Voltaje', a.voltaje)}{dato('Refrigerante', a.refrigerante)}
+              {dato('Dimensiones', a.dimensiones)}{dato('Material', a.material)}{dato('Accesorios', a.accesorios)}
             </div>
           </div>
-          {a.camposClase?.length > 0 && (
+          {conDatosClase.length > 0 && (
             <div className="grupo-datos"><h3>Datos de {a.clase.toLowerCase()}</h3>
-              <div className="datos">{a.camposClase.map((c) => <div key={c.clave}><span>{c.nombre}</span><strong>{valorCampoClase(c, a.datos?.[c.clave])}</strong></div>)}</div>
+              <div className="datos">{conDatosClase.map((c) => <div key={c.clave}><span>{c.nombre}</span><strong>{valorCampoClase(c, a.datos?.[c.clave])}</strong></div>)}</div>
             </div>
           )}
-          {!a.basico && (
+          {!a.basico && compra && (
             <div className="grupo-datos"><h3>Compra y garantía</h3>
               <div className="datos">
                 {dato('Proveedor', a.proveedor)}{dato('Fecha de compra', a.fechaCompra ? formatoFecha(a.fechaCompra) : null)}{dato('Factura', a.factura)}
                 {dato('Valor', a.valor != null ? pesos(a.valor) : null)}{dato('Garantía', garantia)}{dato('Vida útil', a.vidaUtilAnos != null ? `${numero(a.vidaUtilAnos, 1)} años` : null)}
               </div>
+              {a.proveedorTelefono && <Contacto telefono={a.proveedorTelefono} texto={`Buen día. Le escribo de ${a.unidad} por ${a.nombre}${a.serie ? ` (serie ${a.serie})` : ''}.`} />}
             </div>
           )}
+          {!a.basico && !compra && a.acciones.editar && <button className="btn" onClick={() => setDialogo('editar')}><Icon n="mas" t={16} />Agregar datos de compra y garantía</button>}
           {a.notas && <p className="suave" style={{ whiteSpace: 'pre-wrap' }}>{a.notas}</p>}
         </section>
 
         <section className="panel sec-resumen">
           <div className="panel-cab"><h2>{a.basico ? 'Daños abiertos' : 'Daños y reparaciones'}</h2></div>
           {!a.reportes.length ? <div className="panel-cuerpo tenue">{a.basico ? 'No hay daños abiertos.' : 'Sin daños registrados.'}</div> : (
-            <div className="tabla-envoltura"><table className="tabla">
+            <><div className="solo-movil-bloque panel-cuerpo">{a.reportes.map((r) => <FilaEnlace key={r.id} to={`/pendiente/${r.id}`} titulo={r.titulo} nota={`${formatoFecha(r.creado)}${!a.basico && r.costo ? ` · ${pesos(r.costo)}` : ''}`} der={<PillEstado estado={r.estado} />} />)}</div>
+            <div className="tabla-envoltura solo-escritorio-bloque"><table className="tabla">
               <thead><tr><th>Número</th><th>Daño</th><th>Fecha</th><th>Estado</th>{!a.basico && <th className="der">Costo</th>}</tr></thead>
               <tbody>{a.reportes.map((r) => <tr key={r.id}><td><Enlace to={`/pendiente/${r.id}`} className="codigo">{r.codigo}</Enlace></td><td>{r.titulo}{r.notaCierre && <span className="tenue mini" style={{ display: 'block' }}>{r.notaCierre}</span>}</td>
                 <td>{formatoFecha(r.creado)}</td><td><PillEstado estado={r.estado} /></td>{!a.basico && <td className="der">{r.costo ? pesos(r.costo) : '—'}</td>}</tr>)}</tbody>
-            </table></div>
+            </table></div></>
           )}
         </section>
 
@@ -190,7 +211,6 @@ export default function Activo() {
             <Indicador etiqueta="Tiempo sin operar" valor={a.indicadores.horasNoOperativo < 48 ? `${numero(a.indicadores.horasNoOperativo, 1)} h` : `${numero(a.indicadores.horasNoOperativo / 24, 1)} d`} />
             <Indicador etiqueta="Costo de mantenimiento" valor={pesos(a.indicadores.costoTotal)} nota={a.indicadores.pctValor != null ? `${numero(a.indicadores.pctValor, 1)} % del valor de compra` : null}
               estado={a.indicadores.evaluarReemplazo ? 'malo' : ''} />
-            <Indicador etiqueta="Próximo mantenimiento" valor={a.proximo ? formatoFecha(a.proximo.fecha) : '—'} nota={a.proximo?.titulo} />
           </div>
         )}
           {/* 13.5 Celular: la etiqueta QR va al final del resumen, no junto al título */}
@@ -199,24 +219,12 @@ export default function Activo() {
             <button className="qr-lateral" onClick={() => setDialogo('etiqueta')} aria-label="Imprimir etiqueta QR">
               <CodigoQR texto={`${window.location.origin}/activo/${a.codigo}`} tam={120} /><span className="tenue peq">Tocar para imprimir la etiqueta</span>
             </button>
-            {a.acciones.pdf && <BotonDocumento ruta={`/api/activos/${a.id}/pdf`} modo="descargar" texto="Hoja de vida (PDF)" className="btn" />}
           </section>
         </aside>
         </div>
       </div>
       {/* 13.5 Celular: acciones fijas abajo; lo menos usado va en «⋯» */}
-      {(a.acciones.reportar || a.acciones.mantenimiento || otras.length > 0) && (
-        <div className="barra-acciones-activo solo-movil">
-          {a.acciones.reportar && <button className="btn btn-accion" onClick={reportar}><Icon n="camara" />Reportar daño</button>}
-          {a.acciones.mantenimiento && <button className="btn" onClick={() => setDialogo('mantenimiento')}><Icon n="herramienta" />Mantenimiento</button>}
-          {otras.length > 0 && <button className="btn btn-icono" onClick={() => setDialogo('mas')} aria-label="Más acciones"><Icon n="puntos" /></button>}
-        </div>
-      )}
-      {dialogo === 'mas' && (
-        <Modal titulo="Más acciones" onCerrar={cerrar}>
-          <div className="pila-chica">{otras.map(([k, n, t, peligro]) => <button key={t} className={`btn btn-grande btn-izq ${peligro ? 'btn-peligro' : ''}`} onClick={() => setDialogo(k)}><Icon n={n} />{t}</button>)}</div>
-        </Modal>
-      )}
+      <div className="solo-movil"><BarraAccion>{botones}<MenuPuntos opciones={mas} /></BarraAccion></div>
       {dialogo === 'editar' && <FormActivo d0={a} onCerrar={cerrar} onListo={listo} />}
       {dialogo === 'traslado' && <DialogoTraslado activo={a} onCerrar={cerrar} onListo={listo} />}
       {dialogo === 'estado' && <DialogoEstado activo={a} onCerrar={cerrar} onListo={listo} />}

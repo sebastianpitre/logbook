@@ -15,6 +15,7 @@ import { esFechaValida, formatoFecha, hoyBogota, sumarDias, inicioDia, finDia } 
 import { P, veUnidad } from './logic/permisos.js';
 import { TIPOS_HERRAMIENTA, ESTADOS_HERRAMIENTA, ESTADOS_DEVOLUCION, CATEGORIAS_REPUESTO, UNIDADES_MEDIDA, TIPOS_MOVIMIENTO, codigoConsecutivo, costoPromedio, diasDesde, cantidadTexto } from './logic/inventario.js';
 import { documentoEstandar, pdfEtiquetas, pesos } from './pdf.js';
+import { comprasDe, entroRepuesto } from './compras.js';
 import { registrarDocumento, quienGenera, nombreArchivo } from './formatos.js';
 
 const num = (v) => (v == null ? null : Number(v));
@@ -139,7 +140,7 @@ const mapRepuesto = (r, existencias = []) => {
 // ====================================================================================================
 // Rutas
 // ====================================================================================================
-export function rutasInventario(app, { db, eventos, dirFotos, notificar }) {
+export function rutasInventario(app, { db, eventos, dirFotos, notificar, avisarVuelta }) {
   const dirInv = path.join(dirFotos, 'inventario');
   const unidadesDe = (u) => (u.todas ? null : u.unidades);
   // Presentación: los repuestos de la prueba solo los ve y mueve el usuario de prueba, y los reales solo los usuarios reales
@@ -255,8 +256,10 @@ export function rutasInventario(app, { db, eventos, dirFotos, notificar }) {
       if (b.tipo === 'entrada') {
         if (!(b.cantidad > 0)) throw invalido('Escriba la cantidad que entra.');
         if (b.costoUnitario == null) throw invalido('Escriba el costo unitario de la compra.');
-        return registrarMovimiento(c, { repuestoId: id, unidadId: b.unidadId, tipo: 'entrada', cantidad: b.cantidad, costoUnitario: b.costoUnitario, proveedorId: b.proveedorId || null,
+        const m = await registrarMovimiento(c, { repuestoId: id, unidadId: b.unidadId, tipo: 'entrada', cantidad: b.cantidad, costoUnitario: b.costoUnitario, proveedorId: b.proveedorId || null,
           factura: t(b.factura, 60), motivo: 'compra', usuarioId: u.id, nombre });
+        // §5.6 Lo que estaba esperando este repuesto vuelve solo a «Para hacer», con el repuesto apartado
+        return { ...m, vuelven: await entroRepuesto(c, { repuestoId: id, unidadId: b.unidadId, cantidad: b.cantidad, usuarioId: u.id, nombre }) };
       }
       if (b.tipo === 'ajuste') {
         if (b.conteo == null) throw invalido('Escriba lo que contó en la bodega.');
@@ -270,11 +273,13 @@ export function rutasInventario(app, { db, eventos, dirFotos, notificar }) {
       if (!(b.cantidad > 0)) throw invalido('Escriba la cantidad a trasladar.');
       exigirUnidad(req, b.destinoId);
       await registrarMovimiento(c, { repuestoId: id, unidadId: b.unidadId, tipo: 'traslado_salida', cantidad: -b.cantidad, otraUnidadId: b.destinoId, motivo: b.motivo?.trim() || 'traslado', usuarioId: u.id, nombre });
-      return registrarMovimiento(c, { repuestoId: id, unidadId: b.destinoId, tipo: 'traslado_entrada', cantidad: b.cantidad, otraUnidadId: b.unidadId, motivo: b.motivo?.trim() || 'traslado', usuarioId: u.id, nombre });
+      const m = await registrarMovimiento(c, { repuestoId: id, unidadId: b.destinoId, tipo: 'traslado_entrada', cantidad: b.cantidad, otraUnidadId: b.unidadId, motivo: b.motivo?.trim() || 'traslado', usuarioId: u.id, nombre });
+      return { ...m, vuelven: await entroRepuesto(c, { repuestoId: id, unidadId: b.destinoId, cantidad: b.cantidad, usuarioId: u.id, nombre }) };
     });
     await auditar(db, req, 'repuesto_movimiento', { id, tipo: b.tipo, unidadId: b.unidadId, cantidad: b.cantidad ?? b.conteo, destinoId: b.destinoId || null });
+    if (r.vuelven?.length) await avisarVuelta(r.vuelven, u.id);
     avisarCambio(b.unidadId);
-    return { ok: true, saldo: r.saldo };
+    return { ok: true, saldo: r.saldo, vuelven: r.vuelven?.length || 0 };
   });
 
   // Kardex (12.8.6): entradas, salidas, saldo y costo promedio, por bodega o de todas
@@ -378,6 +383,7 @@ export function rutasInventario(app, { db, eventos, dirFotos, notificar }) {
     const unidad = entero(req.query.unidad);
     if (unidad) exigirUnidad(req, unidad);
     const filas = await listaCompras(u, unidad);
+    const pedidos = await comprasDe(db, { unidad, unidades: unidadesDe(u) });
     const empresa = await leerEmpresa(db, dirFotos);
     const nUnidad = unidad ? filas[0]?.unidad || (await db.query('select nombre from unidades where id = $1', [unidad])).rows[0]?.nombre : 'Todas las unidades';
     const qr = await registrarDocumento(db, req, { tipo: 'compras', titulo: 'Lista de compras de repuestos', unidad: nUnidad });
@@ -391,6 +397,11 @@ export function rutasInventario(app, { db, eventos, dirFotos, notificar }) {
     filas: filas.map((r) => [r.sigla, r.codigo, [r.nombre, r.marca].filter(Boolean).join(' · '), r.proveedor || { tenue: 'Sin dato' }, `${cantidadTexto(r.existencia)} ${r.unidadMedida}`,
       cantidadTexto(r.minimo), { fuerte: `${cantidadTexto(r.sugerido)} ${r.unidadMedida}` }, pesos(r.costoEstimado)]),
     total: [null, null, null, null, null, null, 'Total', pesos(filas.reduce((s, r) => s + r.costoEstimado, 0))] });
+    if (pedidos.length) {
+      ctx.parrafo('Pedidos de pendientes que están en espera por repuesto. Cuando el repuesto llega, el pendiente vuelve a «Para hacer».');
+      ctx.tabla({ columnas: [{ t: 'Unidad', w: 44 }, { t: 'Pendiente', w: 64 }, { t: 'Repuesto', w: w - 44 - 64 - 120 - 62 - 70 }, { t: 'Proveedor', w: 120 }, { t: 'Comprar', w: 62, al: 'right' }, { t: 'Para el', w: 70 }],
+        filas: pedidos.map((p) => [p.sigla, p.reporte, p.descripcion, p.proveedor || { tenue: 'Sin dato' }, { fuerte: `${cantidadTexto(p.cantidad)} ${p.unidadMedida}` }, p.compromiso ? formatoFecha(p.compromiso) : '']) });
+    }
     ctx.firmas([{ titulo: 'Solicitó (jefe de mantenimiento)' }, { titulo: 'Aprobó (compras o gerencia)' }]);
     const pdf = await ctx.cerrar();
     nombreArchivo(reply, `Lista de compras ${nUnidad}.pdf`, { descargar: req.query.descargar === '1' }).type('application/pdf');

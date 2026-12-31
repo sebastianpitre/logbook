@@ -1,14 +1,15 @@
 // Informes de gestión: los números los calcula la lógica pura (logic/indicadores.js) sobre los pendientes del rango.
 import { prohibido, invalido, exigirUnidad } from './auth.js';
 import { SQL_REPORTE, mapReporte, entero } from './comun.js';
-import { calcularIndicadores } from './logic/indicadores.js';
+import { calcularIndicadores, pendientesDe } from './logic/indicadores.js';
 import { CERRADOS } from './logic/constantes.js';
 import { esFechaValida, finDia, hoyBogota, inicioDia, sumarDias } from './logic/fechas.js';
 import { P } from './logic/permisos.js';
 import { cumplimientoRutinas } from './logic/rutinas.js';
 
 export function rutasInformes(app, { db }) {
-  app.get('/api/informes', async (req) => {
+  /** Los pendientes que entran en el informe con sus filtros (la misma consulta para los números y para la lista que los forma). */
+  async function leerInforme(req) {
     const u = req.usuario;
     if (!P.informes(u)) throw prohibido();
     const q = req.query;
@@ -29,7 +30,20 @@ export function rutasInformes(app, { db }) {
     if (q.prioridad) add('r.prioridad = ?', String(q.prioridad));
     if (entero(q.operador)) add('r.responsable_id = ?', entero(q.operador));
     const { rows } = await db.query(`${SQL_REPORTE} where ${cond.join(' and ')}`, val);
-    const reportes = rows.map(mapReporte);
+    return { u, q, desde, hasta, unidad, D, H, reportes: rows.map(mapReporte) };
+  }
+  const agrupacionDe = (q) => (['dia', 'semana', 'mes'].includes(q.agrupacion) ? q.agrupacion : undefined);
+
+  // §10 Cada número y cada barra abre la lista de pendientes que lo forman
+  app.get('/api/informes/lista', async (req) => {
+    const { q, desde, hasta, reportes } = await leerInforme(req);
+    const lista = pendientesDe({ reportes, desde, hasta, grupo: q.grupo, clave: q.clave == null || q.clave === '' ? null : String(q.clave), agrupacion: agrupacionDe(q) });
+    if (!lista) throw invalido('No se reconoce esa parte del informe.');
+    return { total: lista.length, filas: lista.slice(0, 300).map((r) => (P.costos(req.usuario) ? r : { ...r, costo: 0 })) };
+  });
+
+  app.get('/api/informes', async (req) => {
+    const { u, q, desde, hasta, unidad, D, H, reportes } = await leerInforme(req);
 
     const { rows: bloqueos } = await db.query(
       `select b.ubicacion_id, b.desde, b.hasta, ub.nombre as ubicacion, un.nombre as unidad, ub.unidad_id, coalesce(ub.tarifa_hora, un.tarifa_hora) as tarifa
@@ -62,7 +76,7 @@ export function rutasInformes(app, { db }) {
       conTarifas: P.costos(u), activos, unidades,
       costosCronograma: cron.map((c) => ({ fecha: c.creado, costo: Number(c.costo), unidadId: c.unidad_id, unidad: c.unidad, ubicacionId: c.ubicacion_id, ubicacion: c.ubicacion || 'Sin ubicación', equipoId: c.equipo_id, activo: `${c.codigo} · ${c.activo}` })),
       bloqueos: bloqueos.map((b) => ({ ubicacionId: b.ubicacion_id, ubicacion: b.ubicacion, unidadId: b.unidad_id, unidad: b.unidad, desde: b.desde, hasta: b.hasta, tarifa: Number(b.tarifa) || 0 })),
-      agrupacion: ['dia', 'semana', 'mes'].includes(q.agrupacion) ? q.agrupacion : undefined,
+      agrupacion: agrupacionDe(q),
     });
     // §7.4 Las rutinas van en su propio bloque: no suman en fallas, categorías ni tiempos
     if (sinFiltrosDePendiente) {

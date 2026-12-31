@@ -29,7 +29,7 @@ export const nombreLugar = (u, unidad) => (u.clase === 'habitacion' ? `Hab. ${si
  * Rejilla de lugares. `valor`: id o lista de ids. `fijo`: el motel no se puede cambiar.
  * `extra(u)`: { clase, nota, titulo } para marcar un lugar (lo usa la lista de chequeo).
  */
-export function RejillaLugares({ unidadId = null, onUnidad = null, fijo = false, valor = null, onElegir, excluir = null, multiple = false, onTodas = null, extra = null, soloHabitaciones = false, filtro = null }) {
+export function RejillaLugares({ unidadId = null, onUnidad = null, fijo = false, valor = null, onElegir, excluir = null, multiple = false, onTodas = null, extra = null, soloHabitaciones = false, filtro = null, sinNotas = false }) {
   const { catalogo, unidadesActivas } = useApp();
   const conteos = useConteos();
   const [propia, setPropia] = useState(unidadId);
@@ -46,12 +46,12 @@ export function RejillaLugares({ unidadId = null, onUnidad = null, fijo = false,
   }).filter((b) => b.habs.length || b.areas.length);
   const boton = (u, un) => {
     const c = conteos?.get(u.id), x = extra?.(u);
-    const nota = x?.nota ?? (c ? plural(c.activos, 'activo', 'activos') : null);
+    const nota = x?.nota ?? (c && !sinNotas ? plural(c.activos, 'activo', 'activos') : null);
     const titulo = [un.nombre, u.tipo, u.fueraDeServicio && 'Fuera de servicio', c?.incompletos && `${plural(c.incompletos, 'activo', 'activos')} con datos por completar`, x?.titulo].filter(Boolean).join(' · ');
     return (
       <button type="button" key={u.id} className={`${u.clase === 'area' ? 'area' : ''} ${x?.clase || ''}`} aria-pressed={elegidos.includes(u.id)} title={titulo} onClick={() => onElegir(u.id, u)}>
         {sinSigla(u.nombre, un)}{nota && <small>{nota}</small>}
-        {u.fueraDeServicio && <span className="marca-fs" />}{c?.incompletos > 0 && <span className="marca-falta" aria-label="Faltan datos" />}
+        {u.fueraDeServicio && <span className="marca-fs" />}{c?.incompletos > 0 && !sinNotas && <span className="marca-falta" aria-label="Faltan datos" />}
       </button>
     );
   };

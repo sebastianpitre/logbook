@@ -118,7 +118,7 @@ El documento «Logbook – Requerimientos de mejora para el programador» se ent
 | 7 | Marca, diseño, hojas de vida, estándar PDF/Excel, herramientas, repuestos y avisos (sección 12 y paso 1 de la 11) | Hecha |
 | 8 | Tercera revisión: íconos de la app, tabla de roles, barra inferior y vista de celular (sección 13) | Hecha |
 
-La «Nueva solicitud de mejoras» del 30/12/2026 va por fases (su sección 18): la 1 está hecha (ver más abajo).
+La «Nueva solicitud de mejoras» del 30/12/2026 va por fases (su sección 18): la 1 y la 2 están hechas (ver más abajo); falta la 3 (secciones 11 y 13).
 
 Decisiones de la fase 1:
 
@@ -229,6 +229,19 @@ Fase 1 (secciones 2, 4 paso 1, 6, 7, 8, 12 y 16), hecha. Decisiones:
 109. **Mensajes de ingreso (12)**: los intentos que quedan y el bloqueo se muestran igual exista o no el usuario, para no revelar quién tiene cuenta.
 110. **Ficha en ventana (16)**: activos, pendientes, habitaciones, herramientas y rutinas se abren sobre la lista; con su enlace o su QR se abren como página. La ejecución de una tarea del cronograma sigue siendo página completa. Los repuestos no tienen ficha propia: su kardex ya se abre en ventana.
 111. **Borradores (16.4)**: Reportar y Nuevo activo guardan lo escrito 7 días en ese dispositivo, sin las fotos. Los demás formularios preguntan antes de cerrarse si hay cambios.
+
+Fase 2 (secciones 17, 3, 4, 5, 9 y 10), hecha. Decisiones:
+
+112. **Acción principal**: cada pantalla tiene un solo botón lleno. En el celular va fijo abajo y mientras está se oculta la cámara flotante; lo demás va en «⋯» con su nombre. En la hoja de vida quien hace mantenimiento ve «Mantenimiento» lleno y «Reportar daño» al lado; quien solo reporta lo ve en coral.
+113. **Cronograma**: en el celular abre en Lista; en el computador sigue abriendo en Anual y la Lista es la primera pestaña. «Lo que viene» y «Próximos 30 días» van de corrido aunque cambie el año.
+114. **Lista de compras**: al poner un pendiente en espera por repuesto se crea el pedido. «Llegó» (o la entrada a la bodega del mismo motel, que además lo aparta) lo devuelve solo a «Para hacer» y avisa al técnico. Si el trabajo sigue sin esperar, el pedido sale de la lista.
+115. **Avisos**: uno por pendiente, que se actualiza; al resolverse pasa a Historial y deja de contar. El número del ícono es lo asignado sin iniciar, no los avisos sin leer.
+116. **Datos por completar**: se marcan solo en aires, TV, neveras, motobombas, calentadores y jacuzzis. El recorrido y la lectura de la placa son para quien puede editar activos (hoy, Superadministrador y Administrador; se cambia en Roles). La placa se lee en el mismo celular, sin enviarla a otro servicio; la primera vez descarga unos 7 MB. Siempre se revisa antes de guardar.
+117. **Informes**: cada número o barra abre su lista en una pantalla propia, para que «Atrás» vuelva al mismo punto. En costos solo salen los pendientes; los del cronograma se ven en la hoja del activo.
+118. **Compartir desde WhatsApp**: funciona en Android con la app instalada. El iPhone no deja que una app web reciba fotos compartidas: ahí se usa «Elegir de la galería». El dictado aparece solo si el navegador lo trae.
+119. **QR de la habitación**: abre un menú corto (reportar, ver pendientes, lista de chequeo). Los QR ya impresos siguen sirviendo.
+120. **Tema**: sigue el del celular, salvo que la persona elija claro u oscuro.
+121. **Descargas e importaciones**: quedaron en «⋯». En el celular, la vista Anual del cronograma no se ofrece.
 
 ## Desarrollo
 

@@ -7,6 +7,7 @@ import Icon from '../ui/Icon.jsx';
 import { Cargando, PillEstado, PillPrioridad, Vacio, fechaHora } from '../ui/componentes.jsx';
 import { ChipsMotel, FranjaMotel, PillMotel, estiloMotel } from '../ui/motel.jsx';
 import { Enlace } from '../ui/ventana.jsx';
+import { plural } from '@logica/texto.js';
 import { duracion, ms } from '@logica/fechas.js';
 
 export default function FueraServicio() {
@@ -24,7 +25,7 @@ export default function FueraServicio() {
 
   return (
     <>
-      <Cabecera titulo="Fuera de servicio" sub={lista ? `${filas.length} habitación${filas.length === 1 ? '' : 'es'} bloqueada${filas.length === 1 ? '' : 's'}` : ' '} />
+      <Cabecera titulo="Fuera de servicio" sub={lista ? plural(filas.length, 'habitación bloqueada', 'habitaciones bloqueadas') : ' '} />
       <div className="contenido">
         <ChipsMotel valor={unidadSel} onCambio={setUnidadSel} conteos={lista ? conteos : null} />
         <FranjaMotel valor={unidadSel} onCambio={setUnidadSel} otros={(lista || []).length - filas.length} cosa={['habitación bloqueada', 'habitaciones bloqueadas']} />
@@ -38,16 +39,16 @@ export default function FueraServicio() {
                 <div className="fila-entre">
                   <Enlace to={`/ubicacion/${x.ubicacionId}`} style={{ textDecoration: 'none', color: 'inherit' }}>
                     <PillMotel id={x.unidadId} nombre={x.unidad} />
-                    <h2 style={{ fontSize: '1.5rem' }}>Hab. {x.ubicacion}</h2>
+                    <h2 style={{ fontSize: 24 }}>Hab. {x.ubicacion}</h2>
                     {x.tipo && <div className="tenue peq">{x.tipo}</div>}
                   </Enlace>
                   <div style={{ textAlign: 'right' }}>
-                    <div className="num texto-alta" style={{ fontSize: '1.45rem', fontWeight: 700 }}>{duracion(ahora - ms(x.desde))}</div>
+                    <div className="num texto-alta" style={{ fontSize: 24, fontWeight: 700 }}>{duracion(ahora - ms(x.desde))}</div>
                     <div className="tenue mini">desde {fechaHora(x.desde)}</div>
                   </div>
                 </div>
                 {x.reportes.map((r) => (
-                  <Enlace key={r.id} to={`/pendiente/${r.id}`} className="fila envolver" style={{ textDecoration: 'none', color: 'inherit', borderTop: '1px solid var(--linea)', paddingTop: '.45rem' }}>
+                  <Enlace key={r.id} to={`/pendiente/${r.id}`} className="fila envolver fila-fuera" style={{ textDecoration: 'none', color: 'inherit', borderTop: '1px solid var(--linea)', paddingTop: '.45rem' }}>
                     <span className="crece negrita">{r.titulo}</span>
                     <PillPrioridad codigo={r.prioridad} /><PillEstado estado={r.estado} />
                     <span className="tenue peq"><Icon n="persona" t={13} /> {r.responsable || 'Sin asignar'}</span><span className="codigo">{r.codigo}</span>

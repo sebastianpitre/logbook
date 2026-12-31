@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../../api.js';
 import { useApp } from '../../estado.jsx';
+import { BotonNuevo } from '../../ui/piezas.jsx';
 import Icon from '../../ui/Icon.jsx';
 import { Cargando, Modal, normalizar, useAvisos } from '../../ui/componentes.jsx';
 import { formatoFecha, hoyBogota, sumarDias } from '@logica/fechas.js';
@@ -31,7 +32,7 @@ export default function Proveedores() {
   return (
     <section className="panel">
       <div className="panel-cab"><div><h2>Proveedores y técnicos externos</h2><p>Aires, jacuzzi, cerrajería, lavado de tanques, extintores… con su certificación y vencimiento.</p></div>
-        {editable && <button className="btn btn-primario" onClick={() => setEditar({ ...VACIO })}><Icon n="mas" />Nuevo</button>}</div>
+        {editable && <BotonNuevo t="Nuevo proveedor" onClick={() => setEditar({ ...VACIO })} />}</div>
       <div className="panel-cuerpo pila">
         <input className="entrada" type="search" placeholder="Buscar por nombre, especialidad o contacto" value={buscar} onChange={(e) => setBuscar(e.target.value)} />
         {!lista ? <Cargando /> : (
@@ -49,8 +50,8 @@ export default function Proveedores() {
                     <span className="tenue peq" style={{ display: 'block' }}>{[p.especialidad, p.contacto, p.telefono].filter(Boolean).join(' · ') || 'Sin datos de contacto'}</span>
                     {p.certificacion && <span className="tenue mini" style={{ display: 'block' }}>{p.certificacion}{p.certificacionVence ? ` · vence ${formatoFecha(p.certificacionVence)}` : ''}</span>}
                   </span>
-                  {p.telefono && <a className="btn btn-chico btn-icono" href={`tel:${p.telefono.replace(/\s/g, '')}`} aria-label={`Llamar a ${p.nombre}`}><Icon n="telefono" t={15} /></a>}
-                  {editable && <button className="btn btn-chico" onClick={() => setEditar({ ...VACIO, ...Object.fromEntries(Object.entries(p).map(([k, v]) => [k, v ?? ''])) })}><Icon n="editar" t={15} />Editar</button>}
+                  {p.telefono && <a className="btn btn-icono" href={`tel:${p.telefono.replace(/\s/g, '')}`} aria-label={`Llamar a ${p.nombre}`}><Icon n="telefono" t={15} /></a>}
+                  {editable && <button className="btn btn-icono" aria-label={`Editar ${p.nombre}`} title="Editar" onClick={() => setEditar({ ...VACIO, ...Object.fromEntries(Object.entries(p).map(([k, v]) => [k, v ?? ''])) })}><Icon n="editar" t={16} /></button>}
                 </li>
               );
             })}

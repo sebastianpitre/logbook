@@ -1,21 +1,23 @@
-// Mis tareas: rutinas de hoy, lo suyo con acciones de un toque, lo que puede tomar y lo que debe revisar, agrupado por motel.
+// §5 Mis tareas, en el orden de lo que se puede hacer ya: rutinas de hoy, para hacer, en proceso, en espera y disponibles.
 import { useJalarParaActualizar } from '../ui/jalar.jsx';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api.js';
 import { TareasProximas } from '../ui/cronograma.jsx';
 import { useApp, useEvento, useUnidadPantalla } from '../estado.jsx';
 import { Cabecera } from '../Marco.jsx';
-import { Cargando, TarjetaReporte, Vacio } from '../ui/componentes.jsx';
-import { BotonesAccion, useAcciones } from '../ui/acciones.jsx';
+import { Cargando, Vacio } from '../ui/componentes.jsx';
+import { ListaTareas } from '../ui/tareas.jsx';
+import { useAcciones } from '../ui/acciones.jsx';
 import { ChipsMotel, FranjaMotel, GruposMotel } from '../ui/motel.jsx';
 import { DialogoRutina, TarjetaRutina } from '../ui/rutinas.jsx';
-import { accionesDisponibles } from '@logica/flujo.js';
+import { accionPrincipal, accionesDisponibles } from '@logica/flujo.js';
 import { plural } from '@logica/texto.js';
 
+const TRABAJO = ['tomar', 'iniciar', 'esperar', 'reanudar', 'terminar'];
 const VACIO = { mias: [], disponibles: [], porVerificar: [], porRevisar: [] };
 
 export default function MisTareas() {
-  const { usuario } = useApp();
+  const { usuario, unidadesActivas } = useApp();
   const [unidadId, setUnidadId] = useUnidadPantalla();
   const [d, setD] = useState(null);
   const [rutinas, setRutinas] = useState([]);
@@ -28,9 +30,11 @@ export default function MisTareas() {
   const indicadorJalar = useJalarParaActualizar(cargar);
   useEffect(() => { cargar(); }, [cargar]);
   useEvento((e) => !e || e.tipo === 'reporte' || e.tipo === 'rutina', cargar);
-  const [ejecutar, dialogo] = useAcciones(cargar);
-  const rapidas = (r, cuales) => accionesDisponibles(r, usuario).filter((a) => cuales.includes(a));
-  const TRABAJO = ['tomar', 'iniciar', 'esperar', 'reanudar', 'terminar'];
+  // §3.7 El cambio se ve al instante; si el servidor no lo acepta, se vuelve a cargar
+  const optimista = (r) => setD((x) => x && ({ ...x, mias: x.mias.some((y) => y.id === r.id) ? x.mias.map((y) => (y.id === r.id ? r : y)) : r.responsableId === usuario.id ? [...x.mias, r] : x.mias, disponibles: x.disponibles.filter((y) => y.id !== r.id || r.responsableId !== usuario.id) }));
+  const [ejecutar, dialogo] = useAcciones(cargar, optimista);
+  const sigue = (r) => accionPrincipal(r, accionesDisponibles(r, usuario).filter((a) => TRABAJO.includes(a)));
+  const tomarPrimero = (r) => (accionesDisponibles(r, usuario).includes('tomar') ? 'tomar' : sigue(r));
 
   const conteos = useMemo(() => {
     const m = new Map();
@@ -42,35 +46,25 @@ export default function MisTareas() {
   const deHoy = solo(rutinas);
   const porHacer = deHoy.filter((r) => r.estado === 'pendiente').length;
 
-  const bloque = (titulo, filas, acciones = null, cosa = ['pendiente', 'pendientes']) => {
-    const l = solo(filas);
-    if (!l.length) return null;
-    const serie = l.map((r) => `/pendiente/${r.id}`);
-    return (
-      <section className="pila-chica">
-        <h2 className="seccion-titulo">{titulo} <span className="cuenta-seccion">{l.length}</span></h2>
-        <GruposMotel filas={l} agrupar={!unidadId} texto={(n) => plural(n, ...cosa)}>
-          {(g) => (
-            <div className="lista-tarjetas">
-              {g.map((r) => {
-                const a = acciones ? rapidas(r, acciones) : [];
-                return <TarjetaReporte key={r.id} r={r} serie={serie}>{a.length > 0 && <div className="tarjeta-acciones"><BotonesAccion reporte={r} acciones={a} onAccion={ejecutar} grande /></div>}</TarjetaReporte>;
-              })}
-            </div>
-          )}
-        </GruposMotel>
-      </section>
-    );
-  };
+  const mias = d ? solo(d.mias) : [];
+  const grupos = d ? [
+    ['Para hacer hoy', mias.filter((r) => !['en_proceso', 'en_espera'].includes(r.estado)), sigue],
+    ['En proceso', mias.filter((r) => r.estado === 'en_proceso'), sigue],
+    ['En espera', mias.filter((r) => r.estado === 'en_espera'), sigue],
+    ['Para revisar: ¿quedó bien?', solo(d.porRevisar), null],
+    ['Disponibles para tomar', solo(d.disponibles), tomarPrimero],
+    ['Terminadas por mí, esperando revisión', solo(d.porVerificar), null],
+  ] : [];
+  const serie = grupos.flatMap(([, l]) => l.map((r) => `/pendiente/${r.id}`));
+  const porHacerHoy = grupos.length ? grupos[0][1].length : 0;
 
   return (
     <>
       {indicadorJalar}
-      <Cabecera titulo="Mis tareas" sub={d ? `${d.mias.length} en curso · ${d.disponibles.length} sin asignar${rutinas.length ? ` · ${plural(rutinas.filter((r) => r.estado === 'pendiente').length, 'rutina por hacer', 'rutinas por hacer')}` : ''}` : ' '} />
+      <Cabecera titulo="Mis tareas" sub={d ? [`${porHacerHoy} para hacer`, grupos[1][1].length && `${grupos[1][1].length} en proceso`, grupos[2][1].length && `${grupos[2][1].length} en espera`, porHacer && plural(porHacer, 'rutina', 'rutinas')].filter(Boolean).join(' · ') : ' '} />
       <div className="contenido">
         <ChipsMotel valor={unidadId} onCambio={setUnidadId} conteos={d ? conteos : null} />
         <FranjaMotel valor={unidadId} onCambio={setUnidadId} otros={otros} cosa={['tarea', 'tareas']} />
-        <TareasProximas unidad={unidadId} />
         {error && <div className="banda peligro">{error}</div>}
         {!d ? <Cargando /> : (
           <>
@@ -82,11 +76,15 @@ export default function MisTareas() {
                 </GruposMotel>
               </section>
             )}
-            {bloque('Para revisar: ¿quedó bien?', d.porRevisar, ['verificar', 'reabrir'])}
-            {bloque('Asignadas a mí', d.mias, TRABAJO)}
-            {!solo(d.mias).length && <div className="panel"><Vacio titulo="No tiene tareas en curso" texto={otros ? `Tiene ${plural(otros, 'tarea', 'tareas')} en otros moteles.` : 'Tome una de las disponibles o espere a que el jefe le asigne.'} /></div>}
-            {bloque('Disponibles para tomar', d.disponibles, TRABAJO)}
-            {bloque('Terminadas por mí, esperando que alguien las revise', d.porVerificar)}
+            {grupos.map(([t, l, accion]) => l.length > 0 && (
+              <section key={t} className="pila-chica">
+                <h2 className="seccion-titulo">{t} <span className="cuenta-seccion">{l.length}</span></h2>
+                <ListaTareas filas={l} conTitulo={!unidadId && unidadesActivas.length > 1} accionDe={accion || (() => null)} onAccion={ejecutar} serie={serie} />
+              </section>
+            ))}
+            {!mias.length && !solo(d.disponibles).length && <Vacio titulo="No tiene tareas por hacer" texto={otros ? `Tiene ${plural(otros, 'tarea', 'tareas')} en otros moteles.` : 'Cuando le asignen un daño aparecerá aquí al instante.'}
+              accion={otros ? <button className="btn" onClick={() => setUnidadId(null)}>Ver todos los moteles</button> : null} />}
+            <TareasProximas unidad={unidadId} />
           </>
         )}
       </div>

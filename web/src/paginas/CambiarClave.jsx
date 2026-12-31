@@ -49,7 +49,7 @@ export default function CambiarClave() {
       </section>
       <section className="ingreso-forma">
         <div style={{ maxWidth: 380, margin: '0 auto', width: '100%' }} className="pila">
-          <h2 style={{ fontSize: '1.35rem' }}>Cambiar contraseña</h2>
+          <h2 style={{ fontSize: 20 }}>Cambiar contraseña</h2>
           <FormClave alTerminar={cargarSesion} />
           <button className="btn btn-fantasma btn-bloque" onClick={salir}>Salir</button>
         </div>

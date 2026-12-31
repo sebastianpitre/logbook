@@ -87,7 +87,7 @@ export default function Ingreso() {
         <form onSubmit={enviar} noValidate>
           <div className="logo-ingreso"><Logo v="vertical" alto={112} alt="Logbook" /><Logo v="vertical-oscuro" alto={112} alt="Logbook" /></div>
           <div>
-            <h2 style={{ fontSize: '1.45rem' }}>Ingresar</h2>
+            <h2 style={{ fontSize: 24 }}>Ingresar</h2>
             <p className="tenue" style={{ marginTop: 4 }}>Use el usuario y la contraseña que le entregaron.</p>
           </div>
           {aviso && <div className="banda alerta" role="status"><Icon n="info" /><span>{aviso}</span></div>}
@@ -142,7 +142,7 @@ export function SegundoPaso({ paso, codigo, setCodigo, error, enviando, onEnviar
   return (
     <form onSubmit={onEnviar} noValidate>
       <div>
-        <h2 style={{ fontSize: '1.45rem' }}>Verificación en dos pasos</h2>
+        <h2 style={{ fontSize: 24 }}>Verificación en dos pasos</h2>
         <p className="tenue" style={{ marginTop: 4 }}>{paso.tipo === 'configurar'
           ? 'Abra su app autenticadora (Google Authenticator, Microsoft Authenticator o Authy), toque «Agregar» y escanee este código. Luego escriba los 6 números que muestra.'
           : 'Escriba los 6 números que muestra su app autenticadora para Logbook.'}</p>
@@ -155,7 +155,7 @@ export function SegundoPaso({ paso, codigo, setCodigo, error, enviando, onEnviar
       )}
       <label className="campo"><span>Código</span>
         <input className="entrada" inputMode="numeric" autoComplete="one-time-code" maxLength={7} value={codigo} autoFocus
-          onChange={(e) => setCodigo(e.target.value.replace(/[^\d ]/g, ''))} style={{ fontSize: '1.4rem', letterSpacing: '.3em', textAlign: 'center' }} aria-invalid={!!error} /></label>
+          onChange={(e) => setCodigo(e.target.value.replace(/[^\d ]/g, ''))} style={{ fontSize: 24, letterSpacing: '.3em', textAlign: 'center' }} aria-invalid={!!error} /></label>
       {error && <p role="alert" style={{ color: 'var(--alta)', fontWeight: 700 }}>{error}</p>}
       <button className="btn btn-primario btn-grande" disabled={enviando || codigo.replace(/\D/g, '').length !== 6}>{enviando ? 'Verificando…' : 'Verificar'}</button>
       <button type="button" className="btn btn-fantasma" onClick={onVolver}><Icon n="izq" t={16} />Volver</button>

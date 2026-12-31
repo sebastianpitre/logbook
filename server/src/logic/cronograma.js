@@ -1,6 +1,6 @@
 // Cronograma anual de mantenimientos: fechas de cada plan, nombre de cada tarea, estado (vencida), avance y cumplimiento.
 // Lógica pura: la usan el servidor y la web (@logica). Fechas como texto AAAA-MM-DD (hora de Bogotá).
-import { sumarDias, sumarMeses, MESES, esFechaValida, fechaBogota } from './fechas.js';
+import { sumarDias, sumarMeses, MESES, esFechaValida, fechaBogota, lunesDe } from './fechas.js';
 
 export const FRECUENCIAS = ['diaria', 'semanal', 'mensual', 'bimestral', 'trimestral', 'semestral', 'anual', 'dias', 'manual'];
 export const NOMBRE_FRECUENCIA = {
@@ -162,3 +162,23 @@ export const PLANTILLAS_INICIALES = [
     actividades: act('Rotación o volteo', 'Limpieza o desinfección', 'Revisión de manchas o daños', 'Cambio de protector'),
     mediciones: [], campos: [{ clave: 'estado', nombre: 'Estado', tipo: 'lista', opciones: ['Bueno', 'Regular', 'Malo'] }] },
 ];
+
+/** §9.1 En qué grupo de la lista va una tarea por hacer. */
+export const GRUPOS_LISTA = [['vencidas', 'Vencidas'], ['semana', 'Esta semana'], ['mes', 'Este mes'], ['despues', 'Después']];
+export function grupoLista(t, hoy) {
+  if (t.estadoVisible === 'vencida') return 'vencidas';
+  if (t.fecha <= sumarDias(lunesDe(hoy), 6)) return 'semana';
+  return t.fecha.slice(0, 7) === hoy.slice(0, 7) ? 'mes' : 'despues';
+}
+
+/** §9.2 Resumen de un motel. Los próximos 30 días se cuentan de corrido, aunque pasen al año siguiente (§9.3). */
+export function resumenLista(tareas, hoy) {
+  const abiertas = tareas.filter((t) => t.estadoVisible !== 'vencida');
+  const proximas = abiertas.filter((t) => t.fecha <= sumarDias(hoy, 30));
+  return {
+    vencidas: tareas.length - abiertas.length,
+    delMes: abiertas.filter((t) => t.fecha.slice(0, 7) === hoy.slice(0, 7)).length,
+    proxima: abiertas.map((t) => t.fecha).filter((f) => f >= hoy).sort()[0] || null,
+    proximos: proximas.length, activosProximos: proximas.reduce((n, t) => n + Math.max(0, (t.total || 0) - (t.marcados || 0)), 0),
+  };
+}

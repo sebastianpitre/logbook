@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { useApp } from '../estado.jsx';
 import { Cabecera } from '../Marco.jsx';
+import { BotonNuevo } from '../ui/piezas.jsx';
 import Icon from '../ui/Icon.jsx';
 import { Cargando, Modal, Vacio, useAvisos, useConfirmar } from '../ui/componentes.jsx';
 import { ChipsMotel, NombreMotel, estiloMotel } from '../ui/motel.jsx';
@@ -36,17 +37,15 @@ export default function Preventivo({ embebido = false, unidad: fija = null }) {
   return (
     <>
       {!embebido && (
-        <Cabecera titulo="Rutinas programadas" sub="Lo que se repite">
-          <button className="btn btn-primario" onClick={nuevo}><Icon n="mas" /><span className="solo-escritorio">Nueva rutina</span></button>
-        </Cabecera>
+        <Cabecera titulo="Rutinas programadas" sub="Lo que se repite" />
       )}
       <div className={embebido ? 'pila' : 'contenido'}>
         <div className="fila-entre envolver">
           <p className="suave peq" style={{ maxWidth: 720 }}>Lo que se repite por habitación o área: piscinas, plantas, filtros… Cada día, a primera hora, Logbook crea la rutina de lo que toca y aparece en «Rutinas de hoy» de quien la hace, con su lista de verificación. Si no se hace, queda como «No realizada» y no se acumula. Los mantenimientos por tipo de activo, con formato y firmas, van en «Planes».</p>
-          {embebido && <button className="btn btn-primario" onClick={nuevo}><Icon n="mas" />Nueva rutina</button>}
+          <BotonNuevo t="Nueva rutina" onClick={nuevo} />
         </div>
         {!fija && <ChipsMotel valor={elegida} onCambio={setElegida} />}
-        {!lista ? <Cargando /> : !filas.length ? <div className="panel"><Vacio icono="repetir" titulo="Sin rutinas programadas" texto="Programe lo que se repite: filtros de aires cada mes, jacuzzis, motobombas, calentadores, extintores." accion={<button className="btn btn-primario" onClick={nuevo}><Icon n="mas" />Nueva rutina</button>} /></div> : (
+        {!lista ? <Cargando /> : !filas.length ? <div className="panel"><Vacio icono="repetir" titulo="Sin rutinas programadas" texto="Programe lo que se repite: filtros de aires cada mes, jacuzzis, motobombas, calentadores, extintores." /></div> : (
           <div className="lista-tarjetas">
             {filas.map((p) => (
               <div key={p.id} className="panel panel-cuerpo pila-chica con-motel borde-motel" style={{ opacity: p.activo ? 1 : 0.6, ...estiloMotel(unidadesActivas.find((u) => u.id === p.unidadId)?.color) }}>

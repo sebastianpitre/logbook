@@ -5,6 +5,7 @@ import { invalido, noEncontrado, prohibido, exigirUnidad, nombreActor } from './
 import { SQL_REPORTE, mapReporte, usuariosDeUnidad, entero, PERMISO_SQL, UNIDAD_SQL, quien as quienFue } from './comun.js';
 import { adjuntarFotos } from './fotos.js';
 import { actualizarEstadoPorReportes } from './activos.js';
+import { cerrarPedidos, comprasDe, pedirCompra } from './compras.js';
 import { moverInventario, valorarMateriales, liberarReservas } from './inventario.js';
 import { ABIERTOS, PENDIENTES, ESTADOS, codigoReporte, PRIORIDAD_FUERA_DE_SERVICIO } from './logic/constantes.js';
 import { ACCIONES, accionesDisponibles, validarAccion } from './logic/flujo.js';
@@ -81,16 +82,16 @@ export async function crearReporte(c, d) {
   const estado = d.responsableId ? 'asignado' : 'reportado';
   const { rows: [r] } = await c.query(
     `insert into reportes (unidad_id, numero, codigo, ubicacion_id, categoria_id, equipo_id, titulo, descripcion, prioridad, horas_objetivo, estado,
-       fuera_de_servicio, origen, preventivo_id, reportado_por, nombre_reportante, responsable_id, asignado_en, capturado_en, motivo_prioridad, rutina_id)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17, case when $17::int is null then null else now() end, $18, $19, $20) returning id`,
+       fuera_de_servicio, origen, preventivo_id, reportado_por, nombre_reportante, responsable_id, asignado_en, capturado_en, motivo_prioridad, rutina_id, repite_id)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17, case when $17::int is null then null else now() end, $18, $19, $20, $21) returning id`,
     [d.unidadId, un.consecutivo, codigo, d.ubicacionId, d.categoriaId, d.equipoId || null, d.titulo, d.descripcion || null, d.prioridad, p.horas_objetivo, estado,
       !!d.fueraDeServicio, d.origen || 'manual', d.preventivoId || null, d.reportadoPor ?? null, d.nombreReportante || null, d.responsableId || null, d.capturadoEn || null,
-      d.motivoPrioridad || null, d.rutinaId || null]);
+      d.motivoPrioridad || null, d.rutinaId || null, d.repiteId || null]);
   if (d.fotos?.length) await adjuntarFotos(c, { ids: d.fotos, usuarioId: d.reportadoPor, reporteId: r.id, tipo: 'antes' });
   await historial(c, { reporteId: r.id, usuarioId: d.reportadoPor ?? null, nombre: d.nombreReportante || null, accion: 'reportar', a: 'reportado',
     comentario: d.origen === 'preventivo' ? 'Creado por el mantenimiento preventivo programado.' : d.origen === 'chequeo' ? 'Creado desde la lista de chequeo.' : null,
     datos: { ...(d.capturadoEn ? { capturadoSinSenal: d.capturadoEn } : {}), ...(d.prioridadSubida ? { prioridadSubida: d.prioridadSubida } : {}),
-      ...(d.motivoPrioridad ? { motivoPrioridad: d.motivoPrioridad } : {}) } });
+      ...(d.motivoPrioridad ? { motivoPrioridad: d.motivoPrioridad } : {}), ...(d.repiteId ? { repiteId: d.repiteId } : {}) } });
   if (d.responsableId) await historial(c, { reporteId: r.id, usuarioId: null, accion: 'asignar', de: 'reportado', a: 'asignado', datos: { responsableId: d.responsableId } });
   if (d.fueraDeServicio) await c.query('insert into bloqueos (ubicacion_id, reporte_id) values ($1, $2)', [d.ubicacionId, r.id]);
   return { id: r.id, codigo };
@@ -189,6 +190,16 @@ export function rutasReportes(app, { db, eventos, notificar }) {
       db.query(`select b.reporte_id, b.desde, b.hasta, r.codigo from bloqueos b join reportes r on r.id = b.reporte_id
         where (b.ubicacion_id = $1 and b.hasta is null) or b.reporte_id = $2 order by b.desde`, [rep.ubicacionId, rep.id]),
     ]);
+    // §10 Todo lo que se nombra se puede abrir: otros daños abiertos del mismo lugar, fallas anteriores del activo,
+    // el repuesto que se espera, a quién llamar, y el reporte anterior si volvió a fallar
+    const [otrosAb, fallas, compras, provEspera, cadena] = await Promise.all([
+      db.query(`${SQL_REPORTE} where r.ubicacion_id = $1 and r.id <> $2 and r.estado = any($3) order by ${ORDEN_PRIORIDAD}, r.creado limit 20`, [rep.ubicacionId, rep.id, ABIERTOS]),
+      rep.equipoId ? db.query(`select id, codigo, titulo, estado, creado from reportes where equipo_id = $1 and id <> $2 and estado <> 'anulado' order by creado desc limit 10`, [rep.equipoId, rep.id]) : { rows: [] },
+      comprasDe(db, { reporteId: rep.id, soloAbiertas: false }),
+      rep.esperaProveedorId ? db.query('select id, nombre, contacto, telefono from proveedores where id = $1', [rep.esperaProveedorId]) : { rows: [] },
+      db.query('select id, codigo, titulo, creado, estado from reportes where id = $1 or repite_id = $2 order by id', [rep.repiteId ?? 0, rep.id]),
+    ]);
+    const corto = (x) => ({ id: x.id, codigo: x.codigo, titulo: x.titulo, estado: x.estado, creado: x.creado });
     // 6.4: el tiempo de bloqueo se muestra solo en el pendiente que bloqueó la habitación; los demás dicen quién la tiene bloqueada
     const propios = bloqueo.rows.filter((b) => b.reporte_id === rep.id);
     const abiertoPropio = propios.find((b) => b.hasta == null);
@@ -204,6 +215,14 @@ export function rutasReportes(app, { db, eventos, notificar }) {
         usuario: quienFue(k.nombre_actor, k.usuario, k.rol), fotos: fotosPorComentario.get(k.id) || [] })),
       materiales: mats.rows.map((m) => ({ id: m.id, descripcion: m.descripcion, cantidad: Number(m.cantidad), valorUnitario: Number(m.valor_unitario), repuestoId: m.repuesto_id, instalado: m.instalado })),
       equipo: equipo.rows[0] || null,
+      otrosAbiertos: otrosAb.rows.map(mapReporte).map((x) => ({ ...corto(x), prioridad: x.prioridad })),
+      fallasActivo: fallas.rows.map(corto),
+      compras: compras.map((x) => ({ id: x.id, repuestoId: x.repuestoId, descripcion: x.descripcion, cantidad: x.cantidad, unidadMedida: x.unidadMedida, estado: x.estado, proveedor: x.proveedor, telefono: x.telefono })),
+      proveedorEspera: provEspera.rows[0] || null,
+      repiteA: cadena.rows.filter((x) => x.id === rep.repiteId).map(corto)[0] || null,
+      repetidoEn: cadena.rows.filter((x) => x.id !== rep.repiteId).map(corto),
+      puedeActivo: ABIERTOS.includes(rep.estado) && (tiene(req.usuario, 'pendientes.asignar') || rep.responsableId === req.usuario.id || (rep.reportadoPorId === req.usuario.id && !req.usuario.compartido)),
+      puedeRepetir: ['verificado', 'terminado'].includes(rep.estado) && P.reportar(req.usuario),
       habitacionBloqueadaDesde: abiertoPropio?.desde || null,
       segundosBloqueo: propios.filter((b) => b.hasta).reduce((t, b) => t + (new Date(b.hasta) - new Date(b.desde)) / 1000, 0),
       bloqueadaPor: abiertoPropio ? [] : [...new Map(otros.map((b) => [b.reporte_id, { id: b.reporte_id, codigo: b.codigo }])).values()],
@@ -218,7 +237,7 @@ export function rutasReportes(app, { db, eventos, notificar }) {
     titulo: { type: 'string', minLength: 3, maxLength: 80 }, descripcion: { type: ['string', 'null'], maxLength: 1000 }, prioridad: { type: 'string', maxLength: 20 },
     fotos: { type: 'array', items: { type: 'integer' }, minItems: 1, maxItems: 3 }, fueraDeServicio: { type: 'boolean' },
     nombreReportante: { type: ['string', 'null'], maxLength: 80 }, capturadoEn: { type: ['string', 'null'], maxLength: 40 },
-    motivoPrioridad: { type: ['string', 'null'], maxLength: 300 }, rutinaId: { type: ['integer', 'null'] } } } } }, async (req) => {
+    motivoPrioridad: { type: ['string', 'null'], maxLength: 300 }, rutinaId: { type: ['integer', 'null'] }, repiteId: { type: ['integer', 'null'] } } } } }, async (req) => {
     const u = req.usuario;
     const b = req.body;
     if (!P.reportar(u)) throw prohibido('No tiene permiso para reportar daños.');
@@ -250,6 +269,11 @@ export function rutasReportes(app, { db, eventos, notificar }) {
       const { rows: [ru] } = await db.query('select unidad_id from rutinas where id = $1', [b.rutinaId]);
       if (!ru || ru.unidad_id !== ub.unidad_id) throw invalido('La rutina no es de esa unidad.');
     }
+    // §10 «Volvió a fallar»: queda unido al que ya se cerró, que tiene que ser del mismo lugar
+    if (b.repiteId) {
+      const { rows: [ant] } = await db.query('select ubicacion_id from reportes where id = $1', [b.repiteId]);
+      if (!ant || ant.ubicacion_id !== ub.id) throw invalido('El reporte anterior no es de ese lugar.');
+    }
     let capturadoEn = null;
     if (b.capturadoEn) {
       const t = Date.parse(b.capturadoEn);
@@ -257,7 +281,7 @@ export function rutasReportes(app, { db, eventos, notificar }) {
     }
     const creado = await tx(db, (c) => crearReporte(c, {
       unidadId: ub.unidad_id, ubicacionId: ub.id, categoriaId: b.categoriaId, equipoId: b.equipoId, titulo: b.titulo.trim(), descripcion: b.descripcion?.trim(),
-      prioridad, fotos: b.fotos, fueraDeServicio: !!b.fueraDeServicio, reportadoPor: u.id, nombreReportante: nombre, capturadoEn, motivoPrioridad, prioridadSubida, rutinaId: b.rutinaId,
+      prioridad, fotos: b.fotos, fueraDeServicio: !!b.fueraDeServicio, reportadoPor: u.id, nombreReportante: nombre, capturadoEn, motivoPrioridad, prioridadSubida, rutinaId: b.rutinaId, repiteId: b.repiteId,
     }));
     const rep = await leerReporte(db, creado.id);
     await actualizarEstadoPorReportes(db, rep.equipoId);
@@ -266,12 +290,33 @@ export function rutasReportes(app, { db, eventos, notificar }) {
     return rep;
   });
 
+  // §4.6 Decir de qué activo es el daño, después de reportarlo (o corregirlo)
+  app.put('/api/reportes/:id/activo', { schema: { body: { type: 'object', required: ['equipoId'], additionalProperties: false, properties: { equipoId: { type: ['integer', 'null'] } } } } }, async (req) => {
+    const u = req.usuario;
+    const rep = await leerReporte(db, Number(req.params.id) || 0);
+    if (!rep) throw noEncontrado('El pendiente no existe.');
+    exigirUnidad(req, rep.unidadId);
+    if (!(tiene(u, 'pendientes.asignar') || rep.responsableId === u.id || rep.reportadoPorId === u.id)) throw prohibido();
+    if (!ABIERTOS.includes(rep.estado)) throw invalido('El pendiente ya está cerrado.');
+    let eq = null;
+    if (req.body.equipoId) {
+      ({ rows: [eq] } = await db.query('select id, codigo, nombre from equipos where id = $1 and activo and ubicacion_id = $2', [req.body.equipoId, rep.ubicacionId]));
+      if (!eq) throw invalido('Ese activo no está en este lugar.');
+    }
+    await db.query('update reportes set equipo_id = $2, actualizado = now() where id = $1', [rep.id, eq?.id || null]);
+    await historial(db, { reporteId: rep.id, usuarioId: u.id, nombre: nombreActor(u), accion: 'activo', de: rep.estado, a: rep.estado, comentario: eq ? `${eq.codigo} · ${eq.nombre}` : 'Sin activo' });
+    for (const id of new Set([rep.equipoId, eq?.id])) if (id) await actualizarEstadoPorReportes(db, id);
+    emitir(rep);
+    return leerReporte(db, rep.id);
+  });
+
   // ---------- Flujo de estados
   const esquemaAccion = { type: 'object', additionalProperties: false, properties: {
     responsableId: { type: ['integer', 'null'] }, motivo: { type: 'string', maxLength: 300 }, comentario: { type: 'string', maxLength: 1000 },
     nota: { type: 'string', maxLength: 1000 }, fotos: { type: 'array', items: { type: 'integer' }, maxItems: 3 }, prioridad: { type: 'string', maxLength: 20 },
     nombre: { type: ['string', 'null'], maxLength: 80 }, materiales: { type: 'array', maxItems: 40 }, contratista: { type: ['string', 'null'], maxLength: 120 },
     costoContratista: { type: ['number', 'null'] }, costoManoObra: { type: ['number', 'null'] }, quien: { type: ['string', 'null'], maxLength: 120 }, proveedorId: { type: ['integer', 'null'] },
+    repuesto: { type: ['object', 'null'], additionalProperties: false, properties: { repuestoId: { type: ['integer', 'null'] }, descripcion: { type: ['string', 'null'], maxLength: 120 }, cantidad: { type: 'number', exclusiveMinimum: 0, maximum: 1e6 } } },
     compromiso: { type: ['string', 'null'], maxLength: 10 }, inicioEn: { type: ['string', 'null'], maxLength: 40 }, usoRepuestos: { type: ['boolean', 'null'] } } };
 
   app.post('/api/reportes/:id/:accion', { schema: { body: esquemaAccion } }, async (req) => {
@@ -315,14 +360,23 @@ export function rutasReportes(app, { db, eventos, notificar }) {
             if (!pv) throw invalido('El proveedor no existe o está inactivo.');
             proveedorId = pv.id; quien = pv.nombre;
           }
+          // §5.6 Por repuesto: el pedido aparece en la Lista de compras y, cuando llegue, el pendiente vuelve solo
+          let motivo = b.motivo?.trim();
+          if (b.repuesto) {
+            const p = await pedirCompra(c, { reporte: r, repuesto: b.repuesto, proveedorId, compromiso: b.compromiso, usuarioId: u.id, nombre });
+            motivo = `Repuesto: ${p.descripcion}`; quien = quien || 'quien compra los repuestos';
+            Object.assign(datos, { repuesto: p.descripcion, repuestoId: p.repuestoId, cantidad: p.cantidad });
+          }
           sets.push('espera_desde = now()', 'aviso_compromiso_en = null');
-          set('espera_motivo = ?', b.motivo.trim()); set('espera_quien = ?', quien); set('espera_proveedor_id = ?', proveedorId); set('espera_compromiso = ?', b.compromiso);
-          comentario = `${b.motivo.trim()} · Espera a: ${quien} · Compromiso: ${formatoFecha(b.compromiso)}`;
+          set('espera_motivo = ?', motivo); set('espera_quien = ?', quien); set('espera_proveedor_id = ?', proveedorId); set('espera_compromiso = ?', b.compromiso);
+          comentario = `${motivo} · Espera a: ${quien} · Compromiso: ${formatoFecha(b.compromiso)}`;
           Object.assign(datos, { quien, proveedorId, compromiso: b.compromiso });
           break;
         }
-        case 'reanudar': salirDeEspera(); break;
+        case 'reanudar': salirDeEspera(); await cerrarPedidos(c, r.id, u.id); break;
         case 'terminar':
+          // §5.5 Lo que estaba en espera se puede terminar directo
+          salirDeEspera(); await cerrarPedidos(c, r.id, u.id);
           sets.push('terminado_en = now()');
           set('terminado_por = ?', u.id);
           // §6.3 La hora real en que empezó, si la persona la corrigió (nunca antes del reporte ni en el futuro)
@@ -358,7 +412,7 @@ export function rutasReportes(app, { db, eventos, notificar }) {
           break;
         case 'anular':
           salirDeEspera(); sets.push('anulado_en = now()'); set('motivo_anulacion = ?', b.motivo.trim()); comentario = b.motivo.trim();
-          await liberarBloqueos(c, r.id);
+          await liberarBloqueos(c, r.id); await liberarReservas(c, r.id, 'pendiente anulado'); await cerrarPedidos(c, r.id, u.id);
           break;
         case 'prioridad': {
           const { rows: [p] } = await c.query('select codigo, nombre, horas_objetivo from prioridades where codigo = $1', [b.prioridad]);
@@ -377,6 +431,7 @@ export function rutasReportes(app, { db, eventos, notificar }) {
     const rep = await leerReporte(db, resultado.id);
     if (['verificar', 'anular', 'reabrir'].includes(accion)) await actualizarEstadoPorReportes(db, rep.equipoId);
     emitir(rep);
+    if (b.repuesto || resultado.anterior.estado === 'en_espera') eventos.emitir({ tipo: 'inventario', unidadId: rep.unidadId });
     // Avisos: los que ya no aplican (se cerró, ya tiene responsable…) quedan resueltos
     await resolverAvisos(db, rep.id);
     if (['asignar', 'tomar'].includes(accion) || (accion === 'iniciar' && !resultado.anterior.responsable_id)) {
@@ -464,6 +519,16 @@ export function rutasReportes(app, { db, eventos, notificar }) {
         where ch.ubicacion_id = $1 order by ch.id desc limit 10`, [id]),
       db.query('select min(desde) as desde from bloqueos where ubicacion_id = $1 and hasta is null', [id]),
     ]);
+    // §10 Desde la habitación se llega a sus rutinas y a los próximos mantenimientos de sus activos
+    const [rutinas, proximos] = await Promise.all([
+      db.query(`select id, codigo, titulo, estado, fecha, hasta from rutinas where ubicacion_id = $1 order by fecha desc, id desc limit 10`, [id]),
+      db.query(`select t.id, t.nombre, t.fecha, count(*)::int as activos from tareas_programadas t join planes p on p.id = t.plan_id
+          join equipos e on e.ubicacion_id = $1 and e.estado <> 'dado_de_baja'
+            and (case when t.activos is not null then e.id = any(t.activos) when p.alcance = 'seleccion' then e.id = any(p.activos) else p.clase_id = e.clase_id end)
+          where t.unidad_id = $2 and t.estado in ('programada', 'en_ejecucion') and p.activo
+            and not exists (select 1 from tarea_activos x where x.tarea_id = t.id and x.equipo_id = e.id)
+          group by t.id order by t.fecha limit 5`, [id, ub.unidad_id]),
+    ]);
     const lista = reps.rows.map(mapReporte);
     const hace90 = Date.now() - 90 * 24 * 3600e3;
     const recientes = lista.filter((r) => r.estado !== 'anulado' && new Date(r.creado).getTime() >= hace90);
@@ -480,6 +545,8 @@ export function rutasReportes(app, { db, eventos, notificar }) {
         costo: lista.reduce((s, r) => s + r.costo, 0),
       },
       equipos: equipos.rows,
+      rutinas: rutinas.rows,
+      proximos: proximos.rows,
       chequeos: chequeos.rows.map((x) => ({ id: x.id, creado: x.creado, usuario: x.usuario, malos: (x.resultados || []).filter((y) => y.estado === 'malo').length, total: (x.resultados || []).length, reportes: x.reportes })),
     };
   });

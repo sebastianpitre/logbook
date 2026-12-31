@@ -23,7 +23,7 @@ export function escalaNice(max) {
 }
 
 /** Línea con varias series sobre las mismas x. series: [{ clave, nombre, color }] (color = variable CSS). */
-export function LineaSeries({ puntos, series, titulo, alto = 220 }) {
+export function LineaSeries({ puntos, series, titulo, alto = 220, onPunto = null }) {
   const [g, setG] = useState(null);
   const [hover, setHover] = useState(null);
   const ref = useRef(null);
@@ -58,7 +58,7 @@ export function LineaSeries({ puntos, series, titulo, alto = 220 }) {
   return (
     <div ref={caja}>
       <svg ref={ref} className="grafica" viewBox={`0 0 ${ancho} ${alto}`} role="img" aria-label={titulo}
-        onPointerMove={mover} onPointerDown={mover} onPointerLeave={() => { setG(null); setHover(null); }} style={{ touchAction: 'pan-y' }}>
+        onPointerMove={mover} onPointerDown={mover} onPointerLeave={() => { setG(null); setHover(null); }} onClick={() => { if (onPunto && hover != null) { setG(null); onPunto(puntos[hover]); } }} style={{ touchAction: 'pan-y', cursor: onPunto ? 'pointer' : undefined }}>
         {pasos.map((v) => <g key={v}><line className="reja" x1={m.l} x2={ancho - m.r} y1={y(v)} y2={y(v)} /><text x={m.l - 6} y={y(v) + 4} textAnchor="end">{numero(v)}</text></g>)}
         {puntos.map((p, i) => conEtiqueta(i) && <text key={p.clave} x={x(i)} y={alto - 8} textAnchor="middle">{p.etiqueta}</text>)}
         {series.map((s) => (
@@ -82,19 +82,23 @@ export function Leyenda({ series }) {
   return <div className="leyenda">{series.map((s) => <span key={s.clave}><i style={{ '--c': s.color }} />{s.nombre}</span>)}</div>;
 }
 
-/** Barras horizontales en HTML (se leen bien en el celular). datos: [{ clave, nombre, n, color?, detalle? }] */
-export function BarrasLista({ datos, formato = (v) => numero(v), max, vacio = 'Sin datos en el periodo.' }) {
+/** Barras horizontales en HTML. datos: [{ clave, nombre, n, color?, detalle? }]. §10 `onAbrir(d)`: la barra abre su lista. */
+export function BarrasLista({ datos, formato = (v) => numero(v), max, vacio = 'Sin datos en el periodo.', onAbrir = null }) {
   if (!datos.length) return <p className="tenue peq">{vacio}</p>;
   const tope = max ?? Math.max(1, ...datos.map((d) => d.n));
   return (
-    <div className="barras-lista" role="list">
-      {datos.map((d) => (
-        <div key={d.clave} className="item" role="listitem" title={d.detalle || `${d.nombre}: ${formato(d.n)}`}>
-          <span className="nombre">{d.nombre}</span>
-          <span className="barra-fondo"><span style={{ width: `${Math.max(2, (100 * d.n) / tope)}%`, '--c': d.color || 'var(--serie-1)' }} /></span>
-          <span className="valor">{formato(d.n)}</span>
-        </div>
-      ))}
+    <div className="barras-lista">
+      {datos.map((d) => {
+        const toca = onAbrir && d.n > 0;
+        const T = toca ? 'button' : 'div';
+        return (
+          <T key={d.clave} className="item" {...(toca ? { type: 'button', onClick: () => onAbrir(d) } : {})} title={d.detalle || `${d.nombre}: ${formato(d.n)}`}>
+            <span className="nombre">{d.nombre}</span>
+            <span className="barra-fondo"><span style={{ width: `${Math.max(2, (100 * d.n) / tope)}%`, '--c': d.color || 'var(--serie-1)' }} /></span>
+            <span className="valor">{formato(d.n)}</span>
+          </T>
+        );
+      })}
     </div>
   );
 }

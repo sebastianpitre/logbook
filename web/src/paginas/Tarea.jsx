@@ -1,12 +1,15 @@
 // Ejecución de una tarea programada, activo por activo: avance, lista por ubicación, búsqueda o QR, registro de
 // actividades, mediciones, fotos y materiales (también sin señal), pendientes, terminar, verificar y certificados.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api, esSinConexion } from '../api.js';
 import { useApp, useEvento, leerLocal, guardarLocal } from '../estado.jsx';
 import { Cabecera } from '../Marco.jsx';
-import { PillMotel } from '../ui/motel.jsx';
+import { NombreMotel } from '../ui/motel.jsx';
 import { Enlace } from '../ui/ventana.jsx';
+import { BarraAccion } from '../ui/piezas.jsx';
+import { LectorQR, rutaDeQR } from '../ui/lectorQR.jsx';
+import { alLiberar } from '../ui/historia.js';
 import Icon from '../ui/Icon.jsx';
 import { BotonDocumento } from '../ui/documentos.jsx';
 import { Materiales, materialesValidos } from '../ui/acciones.jsx';
@@ -65,10 +68,16 @@ export default function Tarea() {
 
   return (
     <>
-      <Cabecera titulo={t.codigo} marca={<PillMotel id={t.unidadId} nombre={t.unidad} />} volver="/cronograma" />
+      <Cabecera titulo={t.codigo} sub={<NombreMotel id={t.unidadId} nombre={t.unidad} />} volver="/cronograma" sinBuscar
+        mas={[
+          t.puede.marcar && { i: 'documento', t: 'Adjuntar informe o certificado', onClick: () => setDialogo('certificado') },
+          t.puede.mover && { i: 'calendario', t: 'Mover la fecha', onClick: () => setDialogo('mover') },
+          t.marcados > 0 && puede('formatosPdf') && { i: 'descargar', t: 'Descargar PDF', onClick: () => setDialogo('pdf') },
+          t.puede.reabrir && { i: 'deshacer', t: 'Reabrir', onClick: () => setDialogo('reabrir') },
+        ]} />
       <div className="contenido estrecho">
         <section className="panel panel-cuerpo pila">
-          <h2 style={{ fontSize: '1.2rem' }}>{t.nombre}</h2>
+          <h2>{t.nombre}</h2>
           <div className="fila envolver"><PillTarea estado={t.estadoVisible} />{t.plan.formatoCodigo && <span className="pill"><Icon n="documento" t={12} />{t.plan.formatoCodigo}</span>}
             {t.reprogramacionDe && <Link className="pill" to={`/cronograma/tarea/${t.reprogramacionDe}`}><Icon n="repetir" t={12} />Reprogramación</Link>}</div>
           <div className="datos">
@@ -79,22 +88,13 @@ export default function Tarea() {
           </div>
           {t.fecha !== t.fechaOriginal && <p className="peq suave"><Icon n="calendario" t={13} style={{ verticalAlign: '-2px' }} /> Se movió del {formatoFecha(t.fechaOriginal)}: {t.motivoCambio}</p>}
           <div className="pila-chica">
-            <div className="fila-entre"><strong>{marcados} de {t.total} activos</strong><span className="tenue peq">{t.total ? Math.round((100 * marcados) / t.total) : 0} %</span></div>
+            <div className="fila-entre"><strong>{marcados} de {plural(t.total, 'activo', 'activos')}</strong><span className="tenue peq">{t.total ? Math.round((100 * marcados) / t.total) : 0} %</span></div>
             <Avance marcados={marcados} total={t.total} grande />
           </div>
           {!enLinea && <div className="banda alerta"><Icon n="sinsenal" />Sin señal: lo que marque se guarda en el celular y se envía solo.</div>}
           {t.nota && <p className="peq suave">{t.nota}</p>}
           {t.reprogramaciones?.length > 0 && <div className="banda info"><Icon n="repetir" /><span>Los no realizados pasaron a {t.reprogramaciones.map((r, i) => <span key={r.id}>{i ? ', ' : ''}<Link to={`/cronograma/tarea/${r.id}`}>{r.codigo}</Link></span>)}.</span></div>}
         </section>
-
-        <div className="acciones-grandes">
-          {t.puede.terminar && <button className="btn btn-grande btn-primario" disabled={faltan > 0 || enCola.size > 0} onClick={() => setDialogo('terminar')}><Icon n="check" />{faltan > 0 ? `Faltan ${faltan}` : 'Terminar'}</button>}
-          {t.puede.verificar && <button className="btn btn-grande btn-primario" onClick={() => accion('verificar', {}, 'Tarea verificada.')}><Icon n="doblecheck" />Verificar</button>}
-          {t.puede.mover && <button className="btn btn-grande" onClick={() => setDialogo('mover')}><Icon n="calendario" />Mover fecha</button>}
-          {t.puede.reabrir && <button className="btn btn-grande" onClick={() => setDialogo('reabrir')}><Icon n="deshacer" />Reabrir</button>}
-          {t.marcados > 0 && puede('formatosPdf') && <button className="btn btn-grande" onClick={() => setDialogo('pdf')}><Icon n="imprimir" />Formatos PDF</button>}
-          {'BarcodeDetector' in window && t.puede.marcar && <button className="btn btn-grande" onClick={() => setDialogo('qr')}><Icon n="qr" />Escanear QR</button>}
-        </div>
 
         {(externo || t.documentos.length > 0) && (
           <section className="panel">
@@ -124,6 +124,13 @@ export default function Tarea() {
             </div>
           ))}
         </section>
+        {(t.puede.terminar || t.puede.verificar || t.puede.marcar) && (
+          <BarraAccion nota={t.puede.terminar && faltan > 0 ? `${faltan === 1 ? 'Falta' : 'Faltan'} ${plural(faltan, 'activo', 'activos')} por marcar` : null}>
+            {t.puede.marcar && <button className={`btn ${t.puede.terminar && faltan > 0 ? 'btn-primario' : ''}`} onClick={() => setDialogo('qr')}><Icon n="qr" />Escanear QR</button>}
+            {t.puede.terminar && <button className={`btn ${faltan > 0 && t.puede.marcar ? '' : 'btn-primario'}`} disabled={faltan > 0 || enCola.size > 0} onClick={() => setDialogo('terminar')}><Icon n="check" />Terminar</button>}
+            {t.puede.verificar && <button className="btn btn-primario" onClick={() => accion('verificar', {}, 'Tarea verificada.')}><Icon n="doblecheck" />Verificar</button>}
+          </BarraAccion>
+        )}
       </div>
       {activo && <RegistroActivo t={t} a={activo} onCerrar={() => setAbierto(null)} onListo={() => { setAbierto(null); cargar(); leerCola(); }} usuario={usuario} />}
       {dialogo === 'terminar' && (
@@ -141,9 +148,11 @@ export default function Tarea() {
       {dialogo === 'mover' && <MoverFecha t={t} onCerrar={() => setDialogo(null)} onMover={(c) => accion('mover', c, 'Fecha movida. Quedó en Auditoría.')} />}
       {dialogo === 'reabrir' && <ConMotivo titulo="Reabrir la tarea" onCerrar={() => setDialogo(null)} onAceptar={(motivo) => accion('reabrir', { motivo }, 'Tarea reabierta.')} />}
       {dialogo === 'certificado' && <Certificado t={t} onCerrar={() => setDialogo(null)} onListo={() => { setDialogo(null); cargar(); }} />}
-      {dialogo === 'qr' && <EscanerQR onCerrar={() => setDialogo(null)} onCodigo={(c) => {
-        const a = t.activos.find((x) => x.codigo.toUpperCase() === c.toUpperCase());
-        if (a) { setDialogo(null); setAbierto(a.id); } else avisar(`El activo ${c} no está en esta tarea.`, 'error');
+      {dialogo === 'qr' && <LectorQR ayuda="Apunte al código pegado en el activo." onCerrar={() => setDialogo(null)} onLeer={(texto) => {
+        const c = /^\/activo\/([^/?#]+)/.exec(rutaDeQR(texto) || '')?.[1];
+        const a = c && t.activos.find((x) => x.codigo.toUpperCase() === decodeURIComponent(c).toUpperCase());
+        if (!a) { avisar(c ? `El activo ${decodeURIComponent(c)} no está en esta tarea.` : 'Ese código no es de un activo.', 'error'); return false; }
+        setDialogo(null); alLiberar(() => setAbierto(a.id)); return true;
       }} />}
     </>
   );
@@ -346,38 +355,6 @@ function Certificado({ t, onCerrar, onListo }) {
       pie={<><button className="btn" onClick={onCerrar}>Cancelar</button><button className="btn btn-primario" disabled={!archivo || enviando} onClick={enviar}><Icon n="subir" />Adjuntar</button></>}>
       <label className="campo"><span>Archivo (PDF o foto)</span><input className="entrada" type="file" accept="application/pdf,image/*" onChange={(e) => setArchivo(e.target.files?.[0] || null)} /></label>
       <label className="campo"><span>Nombre</span><input className="entrada" value={nombre} onChange={(e) => setNombre(e.target.value)} maxLength={120} placeholder="Certificado de lavado de tanques" /></label>
-    </Modal>
-  );
-}
-
-/** Lee el QR de un activo con la cámara (BarcodeDetector del navegador). */
-function EscanerQR({ onCerrar, onCodigo }) {
-  const video = useRef(null);
-  const [error, setError] = useState('');
-  useEffect(() => {
-    let flujo, vivo = true, t;
-    const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
-    navigator.mediaDevices?.getUserMedia({ video: { facingMode: 'environment' } }).then((s) => {
-      flujo = s;
-      if (!video.current) return;
-      video.current.srcObject = s;
-      video.current.play();
-      const leer = async () => {
-        if (!vivo) return;
-        try {
-          const r = await detector.detect(video.current);
-          const m = r[0] && /\/activo\/([^/?#]+)/.exec(r[0].rawValue);
-          if (m) { onCodigo(decodeURIComponent(m[1])); return; }
-        } catch { /* sigue intentando */ }
-        t = setTimeout(leer, 300);
-      };
-      leer();
-    }).catch(() => setError('No se pudo abrir la cámara. Busque el activo por su código.'));
-    return () => { vivo = false; clearTimeout(t); flujo?.getTracks().forEach((x) => x.stop()); };
-  }, [onCodigo]);
-  return (
-    <Modal titulo="Escanear QR del activo" onCerrar={onCerrar} pie={<button className="btn" onClick={onCerrar}>Cerrar</button>}>
-      {error ? <p className="banda alerta">{error}</p> : <video ref={video} playsInline muted style={{ width: '100%', borderRadius: 12, background: '#000' }} />}
     </Modal>
   );
 }

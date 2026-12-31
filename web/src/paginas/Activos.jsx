@@ -2,18 +2,20 @@
 // En el celular, tarjetas; en el computador, tabla con columnas. Carga masiva por Excel y etiquetas QR en PDF.
 // §16.2 Los filtros van en la dirección y la hoja de vida se abre encima: al cerrarla, la lista sigue igual.
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api, qs } from '../api.js';
 import { useApp, useEvento, useUnidadPantalla } from '../estado.jsx';
 import { Cabecera } from '../Marco.jsx';
 import Icon from '../ui/Icon.jsx';
-import { Cargando, Modal, Vacio, pesos, useAvisos, useEscritorio } from '../ui/componentes.jsx';
+import { Cargando, Modal, Vacio, useAvisos, useEscritorio } from '../ui/componentes.jsx';
 import { FormActivo, ImportarActivos, DialogoEtiquetas, PillEstadoActivo, lugarActivo, MiniaturaActivo } from '../ui/activos.jsx';
-import { ChipsMotel, FranjaMotel, GruposMotel, NombreMotel, PillMotel } from '../ui/motel.jsx';
+import { ChipsMotel, FranjaMotel, NombreMotel, PillMotel, estiloMotel } from '../ui/motel.jsx';
 import { ElegirUbicaciones } from '../ui/lugares.jsx';
 import { Enlace, useAbrir } from '../ui/ventana.jsx';
 import { alLiberar } from '../ui/historia.js';
-import { BotonDocumento } from '../ui/documentos.jsx';
+import { abrirDocumento } from '../ui/documentos.jsx';
+import { FilaEnlace, useIr } from '../ui/piezas.jsx';
+import { LectorQR, rutaDeQR } from '../ui/lectorQR.jsx';
 import { exportarHojasUbicacion } from '../ui/exportar.js';
 import { ESTADOS_ACTIVO, NOMBRE_ESTADO_ACTIVO, NOMBRE_GRUPO, GRUPOS_ACTIVO } from '@logica/activos.js';
 import { buscador, textoBusqueda, textoLugar } from '@logica/busqueda.js';
@@ -34,6 +36,8 @@ export default function Activos() {
   const [nuevo, setNuevo] = useState(false);
   const [importar, setImportar] = useState(false);
   const [etiquetas, setEtiquetas] = useState(false);
+  const [lector, setLector] = useState(false);
+  const ir = useIr();
   const [verFiltros, setVerFiltros] = useState(false);
   const [tope, setTope] = useState(PAGINA);
   const unidad = unidadSel || (unidadesActivas.length === 1 ? unidadesActivas[0].id : null);
@@ -45,6 +49,8 @@ export default function Activos() {
     for (const [k, v] of Object.entries(c)) { const x = k === 'ubicaciones' ? v.join(',') : v === true ? '1' : v; const kk = k === 'ubicaciones' ? 'ubicacion' : k; if (x) n.set(kk, x); else n.delete(kk); }
     return n;
   }, { replace: true }), [setParams]);
+  // La habitación queda en el historial: «Atrás» vuelve a la lista de lugares, en el mismo punto
+  const abrirLugar = (id) => setParams((p) => { const n = new URLSearchParams(p); n.set('ubicacion', String(id)); return n; });
   const limpiar = () => fijar({ ...Object.fromEntries(CAMPOS.map((k) => [k, ''])) });
   useEffect(() => { const t = setTimeout(() => { if (texto.trim() !== f.q) fijar({ q: texto.trim() }); }, 250); return () => clearTimeout(t); }, [texto]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -97,18 +103,23 @@ export default function Activos() {
 
   return (
     <>
-      <Cabecera titulo="Activos" sub={lista ? `${plural(filas.length, 'activo', 'activos')}${conFaltas ? ` · ${conFaltas} con datos por completar` : ''}` : ' '}>
-        {puede('etiquetasActivo') && <button className="btn btn-icono" onClick={() => setEtiquetas(true)} title="Etiquetas QR" aria-label="Etiquetas QR"><Icon n="qr" /></button>}
-        {puede('crearActivos') && <button className="btn btn-icono" onClick={() => setImportar(true)} title="Importar activos (Excel o .zip con fotos)" aria-label="Importar activos"><Icon n="subir" /></button>}
-        {puede('crearActivos') && <button className="btn btn-primario" onClick={() => setNuevo(true)}><Icon n="mas" /><span className="solo-escritorio">Nuevo activo</span></button>}
-      </Cabecera>
+      <Cabecera titulo="Activos" sub={lista ? plural(filas.length, 'activo', 'activos') : ' '} sinBuscar
+        principal={puede('crearActivos') ? { t: 'Nuevo activo', i: 'mas', onClick: () => setNuevo(true) } : null}
+        mas={[
+          completa && puede('editarActivos') && conFaltas > 0 && { i: 'editar', t: `Completar datos (${conFaltas})`, a: '/activos/completar' },
+          puede('etiquetasActivo') && { i: 'qr', t: 'Etiquetas QR', onClick: () => setEtiquetas(true) },
+          puede('crearActivos') && { i: 'subir', t: 'Importar Excel', onClick: () => setImportar(true) },
+          f.ubicaciones.length > 0 && { i: 'descargar', t: `Descargar PDF de ${deQue}`, onClick: () => abrirDocumento(`/api/ubicaciones/hojas/pdf?ids=${ubsQs}`, { descargar: true }).catch((e) => avisar(e.message, 'error')) },
+          f.ubicaciones.length > 0 && { i: 'tabla', t: `Descargar Excel de ${deQue}`, onClick: hojasExcel },
+        ]} />
       <div className="contenido">
         {/* 13.5 En el celular, la búsqueda y un botón «Filtros» (hoja inferior); los filtros puestos se ven como fichas */}
         <div className="barra-pegada pila-chica">
           <div className="fila envolver">
             <input className="entrada crece" type="search" placeholder="Buscar: tv 1b, aire, serie…" title="Buscar por motel, habitación, nombre, clase, código, marca o serie" value={texto} onChange={(e) => setTexto(e.target.value)} style={{ minWidth: 140 }} aria-label="Buscar activos" />
+            <button className="btn btn-icono" onClick={() => setLector(true)} aria-label="Escanear QR" title="Escanear QR"><Icon n="qr" /></button>
             {escritorio ? <div className="fila envolver">{campos(f, (c) => alLiberar(() => fijar(c)))}</div>
-              : <button className="btn" onClick={() => setVerFiltros(true)}><Icon n="filtro" />Filtros{fichas.length ? ` (${fichas.length})` : ''}</button>}
+              : <button className="btn" onClick={() => setVerFiltros(true)} aria-label="Filtros"><Icon n="filtro" />{fichas.length > 0 && <span>({fichas.length})</span>}</button>}
           </div>
           <ChipsMotel valor={unidadSel} onCambio={setUnidadSel} conteos={lista ? conteos : null} />
           {fichas.length > 0 && (
@@ -119,43 +130,37 @@ export default function Activos() {
           )}
         </div>
         <FranjaMotel valor={unidadSel} onCambio={setUnidadSel} otros={lista && unidadSel ? todas.length - filas.length : 0} cosa={['activo', 'activos']} />
-        {f.ubicaciones.length > 0 && ubs.length > 0 && (
-          <div className="banda info" style={{ flexWrap: 'wrap' }}><Icon n="documento" /><span className="crece">Hoja de vida de {deQue}{f.ubicaciones.length > 1 ? ' (un PDF con índice)' : ''}:</span>
-            <BotonDocumento ruta={`/api/ubicaciones/hojas/pdf?ids=${ubsQs}`} modo="descargar" texto="PDF" className="btn btn-chico" />
-            <button className="btn btn-chico" onClick={hojasExcel}><Icon n="tabla" t={15} />Excel</button></div>
+        {completa && puede('editarActivos') && conFaltas > 0 && !f.q && !f.ubicaciones.length && (
+          <Link to="/activos/completar" className="fila-enlace panel completar-aviso"><span className="punto-falta" /><span className="crece"><strong className="fila-titulo">Completar datos</strong><small>{plural(conFaltas, 'equipo', 'equipos')} sin marca, modelo o serie</small></span><Icon n="der" t={16} /></Link>
         )}
         {!lista ? <Cargando /> : !filas.length ? (
           <div className="panel">{lista.length ? <Vacio icono="activo" titulo="Nada coincide" texto={todas.length ? `Hay ${plural(todas.length, 'activo', 'activos')} en otros moteles.` : 'Pruebe con otra palabra o quite filtros.'} accion={<button className="btn" onClick={() => { setTexto(''); setParams({}, { replace: true }); }}>Limpiar</button>} />
             : <Vacio icono="activo" titulo="Sin activos" texto="Registre aires, colchones, muebles, tanques y extintores (uno por uno o con la plantilla de Excel) para llevar su hoja de vida y pegarles su QR."
               accion={puede('crearActivos') ? <div className="fila envolver" style={{ justifyContent: 'center' }}><button className="btn btn-primario" onClick={() => setNuevo(true)}><Icon n="mas" />Nuevo activo</button><button className="btn" onClick={() => setImportar(true)}><Icon n="subir" />Importar activos</button></div> : null} />}</div>
-        ) : f.ubicaciones.length > 0 ? <GruposUbicacion filas={filas} serie={serie} /> : !escritorio ? (
-          <GruposMotel filas={visibles} agrupar={!unidad} texto={() => null}>
-            {(l) => <section className="panel">{l.map((a) => <FilaActivo key={a.id} a={a} serie={serie} />)}</section>}
-          </GruposMotel>
-        ) : (
+        ) : !escritorio && !f.q && !fichas.length ? <PorLugar filas={filas} unidad={unidad} onUnidad={setUnidadSel} onLugar={(id) => abrirLugar(id)} />
+          : f.ubicaciones.length > 0 || !escritorio ? <GruposUbicacion filas={visibles} serie={serie} />
+          : (
           <section className="panel tabla-envoltura">
             <table className="tabla">
-              <thead><tr>{!unidad && <th>Motel</th>}<th>Lugar</th><th>Nombre</th><th>Clase</th><th>Marca y serie</th><th>Estado</th><th className="der">Daños</th>{completa && <th className="der">Costo</th>}<th /><th>Código</th></tr></thead>
+              <thead><tr>{!unidad && <th>Motel</th>}<th>Lugar</th><th>Equipo</th><th>Serie</th><th>Código</th><th /></tr></thead>
               <tbody>
                 {visibles.map((a) => (
                   <tr key={a.id} className={a.estado === 'dado_de_baja' ? 'inactivo' : ''} onClick={() => abrir(`/activos/${a.id}`, serie)} style={{ cursor: 'pointer' }}>
                     {!unidad && <td><NombreMotel id={a.unidadId} nombre={a.unidad} /></td>}
-                    <td><strong>{lugarActivo(a)}</strong></td>
-                    <td>{a.nombre}</td><td>{a.clase}</td>
-                    <td>{[a.marca, a.serie].filter(Boolean).join(' · ') || '—'}</td>
-                    <td><PillEstadoActivo estado={a.estado} /></td>
-                    <td className="der">{a.fallas}{a.abiertos ? <span className="texto-alta"> ({a.abiertos})</span> : ''}</td>
-                    {completa && <td className="der">{a.costo ? pesos(a.costo) : '—'}</td>}
-                    <td>{a.faltantes?.length > 0 && <span className="pill falta" title={`Falta: ${a.faltantes.join(', ')}`}><Icon n="alerta" t={12} />{a.faltantes.length}</span>}</td>
+                    <td>{lugarActivo(a)}</td>
+                    <td className="ancho"><strong>{a.nombre}</strong><span className="tenue peq" style={{ display: 'block' }}>{[a.marca, a.modelo].filter(Boolean).join(' ') || a.clase}</span></td>
+                    <td>{a.serie || (a.faltantes?.length > 0 ? <span className="fila peq tenue"><Punto a={a} />Faltan datos</span> : '')}</td>
                     <td><Enlace to={`/activos/${a.id}`} serie={serie} className="codigo-activo">{a.codigo}</Enlace></td>
+                    <td><span className="fila envolver">{a.estado !== 'operativo' && <PillEstadoActivo estado={a.estado} />}{a.abiertos > 0 && <span className="peq texto-alta">{plural(a.abiertos, 'daño abierto', 'daños abiertos')}</span>}</span></td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </section>
         )}
-        {!f.ubicaciones.length && filas.length > tope && <button className="btn" onClick={() => setTope(tope + 500)}>Ver más ({filas.length - tope})</button>}
+        {filas.length > tope && (escritorio || f.q || fichas.length > 0) && <button className="btn" onClick={() => setTope(tope + 500)}>Ver más ({filas.length - tope})</button>}
       </div>
+      {lector && <LectorQR onCerrar={() => setLector(false)} onLeer={(t) => { const r = rutaDeQR(t); if (!r) return false; setLector(false); ir(r); return true; }} />}
       {verFiltros && <HojaFiltros f={f} campos={campos} contar={(x) => contar(x).filter((a) => !unidad || a.unidadId === unidad).length} onCerrar={() => setVerFiltros(false)} onAplicar={(x) => { setVerFiltros(false); alLiberar(() => fijar(x)); }} />}
       {nuevo && <FormActivo d0={{ unidadId: unidad || (ubs.length === 1 ? ubs[0].unidadId : ''), ...(ubs.length === 1 ? { ubicacionId: ubs[0].id } : {}) }} onCerrar={() => setNuevo(false)} onListo={(r) => { setNuevo(false); cargar(); alLiberar(() => abrir(`/activos/${r.id}`)); }} />}
       {importar && <ImportarActivos onCerrar={() => setImportar(false)} onListo={() => { setImportar(false); cargar(); }} />}
@@ -175,6 +180,30 @@ function HojaFiltros({ f, campos, contar, onCerrar, onAplicar }) {
   );
 }
 
+const Punto = ({ a }) => (a.faltantes?.length ? <span className="punto-falta" role="img" aria-label={`Faltan datos: ${a.faltantes.join(', ')}`} title={`Falta: ${a.faltantes.join(', ')}`} /> : null);
+
+/** §9.7 En el celular se entra por motel y habitación, no por una lista larga. */
+function PorLugar({ filas, unidad, onUnidad, onLugar }) {
+  const { unidadesActivas } = useApp();
+  if (!unidad) {
+    return <div className="unidades-crono">{unidadesActivas.map((u) => { const l = filas.filter((a) => a.unidadId === u.id); return (
+      <button key={u.id} className="unidad-crono con-motel" style={estiloMotel(u.color)} onClick={() => onUnidad(u.id)}><strong>{u.nombre}</strong><span>{plural(l.length, 'activo', 'activos')} en {plural(new Set(l.map((a) => a.ubicacionId)).size, 'lugar', 'lugares')}</span></button>); })}</div>;
+  }
+  const m = new Map();
+  for (const a of filas) m.set(a.ubicacionId || 0, [...(m.get(a.ubicacionId || 0) || []), a]);
+  const orden = [...m.values()].sort((x, y) => compararLugares({ clase: x[0].ubicacionClase, nombre: x[0].ubicacion }, { clase: y[0].ubicacionClase, nombre: y[0].ubicacion }));
+  return (
+    <div className="panel panel-cuerpo">
+      {orden.filter((l) => l[0].ubicacionId).map((l) => {
+        const malos = l.filter((a) => a.estado !== 'operativo').length;
+        return <FilaEnlace key={l[0].ubicacionId} icono={l[0].ubicacionClase === 'habitacion' ? 'cama' : 'puerta'} titulo={lugarActivo(l[0])} onClick={() => onLugar(l[0].ubicacionId)}
+          nota={<>{plural(l.length, 'activo', 'activos')}{malos > 0 && <span className="texto-alta"> · {malos} sin operar</span>}</>} der={l.some((a) => a.faltantes?.length) ? <span className="punto-falta" role="img" aria-label="Faltan datos" /> : null} />;
+      })}
+      {m.get(0)?.map((a) => <FilaEnlace key={a.id} to={`/activos/${a.id}`} icono="activo" titulo={a.nombre} nota="Sin ubicación fija" />)}
+    </div>
+  );
+}
+
 function FilaActivo({ a, serie, conLugar = true }) {
   return (
     <Enlace to={`/activos/${a.id}`} serie={serie} className="activo-fila">
@@ -182,12 +211,12 @@ function FilaActivo({ a, serie, conLugar = true }) {
       <span style={{ minWidth: 0 }}>
         {conLugar && <strong className="lugar">{lugarActivo(a)}</strong>}
         <strong style={{ display: 'block' }} className="cortar">{a.nombre}</strong>
-        <span className="tenue peq">{a.clase}{!conLugar && a.marca ? ` · ${a.marca}` : ''} · <span className="codigo-activo">{a.codigo}</span></span>
+        <span className="tenue peq">{[a.marca, a.modelo].filter(Boolean).join(' ') || a.clase} · <span className="codigo-activo">{a.codigo}</span></span>
       </span>
       <span className="pills">
-        {(a.estado !== 'operativo' || !conLugar) && <PillEstadoActivo estado={a.estado} />}
+        {a.estado !== 'operativo' && <PillEstadoActivo estado={a.estado} />}
         {a.abiertos > 0 && <span className="pill estado-reabierto">{plural(a.abiertos, 'daño abierto', 'daños abiertos')}</span>}
-        {a.faltantes?.length > 0 && <span className="pill falta" title={`Falta: ${a.faltantes.join(', ')}`}><Icon n="alerta" t={12} />Faltan datos</span>}
+        <Punto a={a} />
       </span>
     </Enlace>
   );
@@ -201,7 +230,7 @@ function GruposUbicacion({ filas, serie }) {
   const orden = [...grupos.values()].sort((x, y) => x[0].unidad.localeCompare(y[0].unidad, 'es') || compararLugares({ clase: x[0].ubicacionClase, nombre: x[0].ubicacion }, { clase: y[0].ubicacionClase, nombre: y[0].ubicacion }));
   return orden.map((l) => (
     <section key={l[0].ubicacionId || 0} className="panel">
-      <div className="panel-cab"><h2 className="fila envolver">{lugarActivo(l[0])}{unidadesActivas.length > 1 && <PillMotel id={l[0].unidadId} />}<span className="pill">{l.length}</span></h2>{l[0].ubicacionId ? <Enlace className="btn btn-chico" to={`/ubicacion/${l[0].ubicacionId}`}>Ficha</Enlace> : null}</div>
+      <div className="panel-cab"><h2 className="fila envolver">{lugarActivo(l[0])}{unidadesActivas.length > 1 && <PillMotel id={l[0].unidadId} />}</h2>{l[0].ubicacionId ? <Enlace className="btn btn-fantasma" to={`/ubicacion/${l[0].ubicacionId}`}>Ver ficha</Enlace> : null}</div>
       {l.map((a) => <FilaActivo key={a.id} a={a} serie={serie} conLugar={false} />)}
     </section>
   ));
