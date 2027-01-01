@@ -11,6 +11,7 @@ Este archivo es el mapa: alcanza para empezar sin leer todo el repositorio.
 - **Verificar todo**: `herramientas/verificar.sh`. Instala lo que falte, enciende PostgreSQL, corre pruebas, lint y compilación y muestra solo el resumen y los errores.
 - Mientras se trabaja: `herramientas/verificar.sh pruebas <archivo>` (ej. `pruebas activos`). Todo completo, una vez, antes de subir.
 - Un pedido grande se convierte primero en lista de tareas, sin saltarse ninguna parte del documento.
+- Sebastián quiere los cambios hechos, no propuestas («no me digas qué cambiarías, solo hazlo») y no edita código a mano. Preguntar solo si algo no se puede deshacer.
 
 ## Mapa
 
@@ -63,3 +64,4 @@ Este archivo es el mapa: alcanza para empezar sin leer todo el repositorio.
 3. Si cambió la estructura (módulo nuevo, regla nueva), actualizar este archivo. Mantenerlo corto: aquí no va el historial.
 4. Commit en español (qué y por qué) y push a `master`.
 5. Entregar un solo comando: `cd ~/logbook && sudo ./logbook.sh actualizar`, y recordar Ctrl+Shift+R.
+6. Cerrar con un mensaje muy corto para Roberto (el cliente), para WhatsApp: ✅ Hecho / ⚠️ Te toca / ❌ No se hizo y por qué. Corto, para que no insista en lo que no conviene.
