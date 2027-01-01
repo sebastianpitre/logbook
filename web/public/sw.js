@@ -1,7 +1,8 @@
 // Service worker de Logbook: abre la app sin señal y muestra los avisos push.
-// La API nunca se guarda en caché (siempre datos frescos); los reportes sin señal los guarda la app en IndexedDB.
+// La API nunca se guarda en caché (siempre datos frescos), menos las fotos pequeñas del Tablero; los reportes sin señal los guarda la app en IndexedDB.
 const CACHE = 'logbook-v3';
-const PROPIAS = [CACHE, 'logbook-ocr', 'logbook-borrador', 'logbook-compartidas'];
+const FOTOS = 'logbook-fotos'; // se borra al salir o si entra otra persona (ui/copia.js)
+const PROPIAS = [CACHE, FOTOS, 'logbook-ocr', 'logbook-borrador', 'logbook-compartidas'];
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => {
@@ -22,6 +23,8 @@ self.addEventListener('fetch', (e) => {
   // §3.11 Una foto compartida desde WhatsApp u otra app abre un reporte con la foto puesta (también sin señal)
   if (req.method === 'POST' && url.origin === location.origin && url.pathname === '/compartir') { e.respondWith(recibirCompartida(req)); return; }
   if (req.method !== 'GET') return;
+  // Las fotos de las tarjetas (20 KB como máximo) no cambian nunca: la que ya se vio sale sin señal
+  if (url.origin === location.origin && /^\/api\/fotos\/\d+$/.test(url.pathname) && url.search === '?m=3') { e.respondWith(fotoTarjeta(req)); return; }
   // La API, el APK y los archivos de verificación de Android van siempre directo a la red
   if (url.origin !== location.origin || /^\/(api|descargas|\.well-known)\//.test(url.pathname)) return;
   // Páginas: primero la red (para tener siempre la última versión); sin señal, la copia guardada
@@ -48,6 +51,20 @@ self.addEventListener('fetch', (e) => {
     return r;
   })());
 });
+
+async function fotoTarjeta(req) {
+  const c = await caches.open(FOTOS);
+  const guardada = await c.match(req.url);
+  if (guardada) return guardada;
+  const r = await fetch(req);
+  if (r.ok && /^image\//.test(r.headers.get('Content-Type') || '')) {
+    await c.put(req.url, r.clone()).catch(() => {});
+    // Quedan las últimas 400 (unos 8 MB)
+    const k = await c.keys();
+    await Promise.all(k.slice(0, Math.max(0, k.length - 400)).map((x) => c.delete(x)));
+  }
+  return r;
+}
 
 async function recibirCompartida(req) {
   try {

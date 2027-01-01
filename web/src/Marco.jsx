@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, startTransition, useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useApp, cuentasDelDispositivo } from './estado.jsx';
 import { api } from './api.js';
@@ -17,7 +17,7 @@ import { plural } from '@logica/texto.js';
 const GRUPOS_MENU = ['Trabajo', 'Inventario', 'Control'];
 const ENLACES = [
   { a: '/', n: 'tablero', t: 'Tablero', fin: true, permiso: 'tablero', g: 'Trabajo' },
-  { a: '/mis-tareas', n: 'tareas', t: 'Mis tareas', permiso: 'misTareas', g: 'Trabajo' },
+  { a: '/mis-tareas', n: 'tareas', t: 'Mis tareas', permiso: (p) => p('misTareas') && !p('tablero'), g: 'Trabajo' }, // solo quien no ve el Tablero (contratista)
   { a: '/reportar', n: 'camara', t: 'Reportar daño', permiso: 'reportar', g: 'Trabajo' },
   { a: '/cronograma', n: 'gantt', t: 'Cronograma', permiso: 'cronograma', g: 'Trabajo' },
   { a: '/chequeo', n: 'lista', t: 'Lista de chequeo', permiso: (p) => p('chequeo') || p('resultadosChequeo'), g: 'Trabajo' },
@@ -47,7 +47,9 @@ function useSalir() {
   const { setUsuario } = useApp();
   const nav = useNavigate();
   const avisar = useAvisos();
-  return async () => { await api.post('/api/auth/logout').catch(() => {}); setUsuario(null); nav('/ingresar'); avisar('Sesión cerrada.'); };
+  // Primero al inicio: así el próximo ingreso abre ahí y no en la última página que vio quien salió. Las dos cosas van juntas
+  // (el enrutador cambia de página en una transición; si no, la sesión se iría antes que la página)
+  return async () => { await api.post('/api/auth/logout').catch(() => {}); nav('/', { replace: true }); startTransition(() => setUsuario(null)); avisar('Sesión cerrada.'); };
 }
 const otraPersona = () => window.dispatchEvent(new CustomEvent('logbook:elegir-persona'));
 
@@ -92,17 +94,18 @@ export function ElegirTema() {
 // 13.3 Barra inferior del celular según el rol. El centro es «Reportar» (si no tiene ese permiso, queda vacío y las otras
 // cuatro se reparten el ancho). Una opción que el usuario no puede usar se cambia por la siguiente que sí.
 function opcionesBarra(rol, puede, usuario) {
+  const taller = ['operador', 'jefe'].includes(rol); // mantenimiento: el Tablero es su inicio y ahí mismo están «Míos» y lo que falta revisar
   const O = {
-    inicio: { a: '/', n: 'tablero', t: 'Inicio', ok: puede('tablero'), activa: (l) => l.pathname === '/' && !/vista=verificar|reportadoPor=/.test(l.search) },
+    inicio: { a: '/', n: 'tablero', t: taller ? 'Tablero' : 'Inicio', ok: puede('tablero'), activa: (l) => l.pathname === '/' && (taller || !/vista=verificar|reportadoPor=/.test(l.search)) },
     bloqueadas: { a: '/fuera-de-servicio', n: 'bloqueo', t: 'Bloqueadas', ok: puede('tablero') },
-    tareas: { a: '/mis-tareas', n: 'tareas', t: 'Mis tareas', ok: puede('misTareas') },
+    tareas: { a: '/mis-tareas', n: 'tareas', t: 'Mis tareas', ok: puede('misTareas') && !puede('tablero') },
     cronograma: { a: '/cronograma', n: 'gantt', t: 'Cronograma', ok: puede('cronograma') },
     misReportes: { a: `/?reportadoPor=${usuario.id}`, n: 'lista', t: 'Mis reportes', ok: puede('tablero'), activa: (l) => l.pathname === '/' && l.search.includes(`reportadoPor=${usuario.id}`) },
     verificar: { a: '/?vista=verificar', n: 'doblecheck', t: 'Por revisar', ok: puede('tablero') && puede('verificar'), activa: (l) => l.pathname === '/' && l.search.includes('vista=verificar') },
     cuenta: { a: '/cuenta', n: 'persona', t: 'Mi cuenta', ok: true },
     ayuda: { a: '/ayuda', n: 'ayuda', t: 'Ayuda', ok: true },
   };
-  const pref = ['operador', 'jefe', 'contratista'].includes(rol) ? ['tareas', 'cronograma'] : rol === 'recepcion' ? ['misReportes', 'verificar'] : ['inicio', 'bloqueadas'];
+  const pref = taller ? ['inicio', 'cronograma'] : rol === 'contratista' ? ['tareas', 'cronograma'] : rol === 'recepcion' ? ['misReportes', 'verificar'] : ['inicio', 'bloqueadas'];
   const elegidas = [...pref, 'inicio', 'tareas', 'bloqueadas', 'cronograma', 'cuenta', 'ayuda'].filter((k, i, arr) => arr.indexOf(k) === i && O[k].ok).slice(0, 2);
   return elegidas.map((k) => O[k]);
 }

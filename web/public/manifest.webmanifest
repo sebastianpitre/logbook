@@ -17,7 +17,7 @@
   ],
   "shortcuts": [
     { "name": "Reportar daño", "short_name": "Reportar", "url": "/reportar", "icons": [{ "src": "/iconos/icono-192-v2.png", "sizes": "192x192" }] },
-    { "name": "Mis tareas", "url": "/mis-tareas", "icons": [{ "src": "/iconos/icono-192-v2.png", "sizes": "192x192" }] },
+    { "name": "Mis pendientes", "short_name": "Míos", "url": "/?ver=mios", "icons": [{ "src": "/iconos/icono-192-v2.png", "sizes": "192x192" }] },
     { "name": "Escanear QR", "short_name": "Escanear", "url": "/escanear", "icons": [{ "src": "/iconos/icono-192-v2.png", "sizes": "192x192" }] }
   ],
   "share_target": {

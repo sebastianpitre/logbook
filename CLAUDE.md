@@ -17,7 +17,7 @@ Este archivo es el mapa: alcanza para empezar sin leer todo el repositorio.
 
 | Tema | Servidor (`server/src/`) | Web (`web/src/`) |
 |---|---|---|
-| Pendientes, flujo de estados, costos | `reportes.js`, `logic/flujo.js`, `logic/tiempos.js` | `paginas/Tablero.jsx`, `Reportar.jsx`, `Detalle.jsx`, `MisTareas.jsx`, `ui/acciones.jsx`, `ui/costos.jsx` |
+| Pendientes, flujo de estados, costos | `reportes.js`, `logic/flujo.js`, `logic/tiempos.js` | `paginas/Tablero.jsx`, `Reportar.jsx`, `Detalle.jsx`, `ui/tareas.jsx` (la tarjeta: foto y botón), `ui/acciones.jsx`, `ui/costos.jsx` |
 | Urgencia: etiqueta, orden, tiempo en palabras | `logic/urgencia.js` | `ui/urgencia.jsx` |
 | Terminar y aprobar («¿Quedó bien?») | `revision.js` | `ui/terminar.jsx` |
 | Fotos al reportar o terminar, borradores | `fotos.js` | `CampoFotos` en `ui/componentes.jsx`, `ui/fotosGuardadas.js`, `ui/borrador.js` |
@@ -37,11 +37,13 @@ Este archivo es el mapa: alcanza para empezar sin leer todo el repositorio.
 | Informes | `informes.js`, `logic/indicadores.js` | `paginas/Informes.jsx` |
 | Avisos: campanita, push, WhatsApp, correo | `notificaciones.js`, `whatsapp.js`, `correo.js`, `tareas.js` (cada minuto) | `pwa.js` |
 | Nombres repetidos (clases, marcas, habitaciones) | `ordenar.js`, `logic/nombres.js` | `paginas/config/ClasesActivo.jsx`, `Ubicaciones.jsx` |
-| Fotos en dos tamaños | `fotos.js`, `miniaturas.js` (`?m=1` lista, `?m=2` ficha) | `urlFoto` en `api.js` |
+| Fotos en tres tamaños | `fotos.js`, `miniaturas.js` (`?m=1` lista, `?m=2` ficha, `?m=3` tarjeta, máximo 20 KB) | `urlFoto` en `api.js` |
 | Auditoría | `auditoria.js`, `logic/auditoria.js` (frases) | `paginas/Auditoria.jsx` |
 | Errores de la app y respaldos | `erroresApp.js`, `logbook.sh` (`probar-respaldo`) | `ui/fallas.jsx`, `paginas/config/Sistema.jsx` |
 | Sin señal y última copia vista | | `ui/cola.js`, `ui/copia.js` |
 | Turnos de Alfil | `alfil.js` | |
+
+El Tablero es el inicio de Jefe de mantenimiento y operarios: «Míos» (`/?ver=mios`) reemplaza a Mis tareas. `MisTareas.jsx` queda solo para quien no ve el Tablero (contratista).
 
 «Avenida» es el Hotel Avenida, otra unidad de Operaciones 4M.
 
@@ -57,7 +59,7 @@ Este archivo es el mapa: alcanza para empezar sin leer todo el repositorio.
 - Una sola acción principal por pantalla: `Cabecera principal={…}` o `BarraAccion` (fija abajo en el celular); lo demás en `mas` (⋯). Chips para filtrar, `Pestanas` para cambiar de sección. Seis tamaños de letra: 12, 14, 16, 20, 24 y 28.
 - Listas largas: por páginas desde el servidor (`CargarAlBajar`) y cambios de varios con `BarraSeleccion` y una ruta `/lote`. Toda acción nueva de auditoría lleva su frase en `logic/auditoria.js`, sin cédulas.
 - La CSP (`app.js`) solo permite recursos propios: nada de CDN ni scripts incrustados.
-- La urgencia va siempre con `EtiquetaUrgencia` (barras y nombre), nunca con un punto de color; en pantalla se dice «urgencia», en el código es `prioridad`. Lo terminado no cuenta como abierto: es «Por revisar».
+- La urgencia va siempre con `EtiquetaUrgencia` (barras y nombre), nunca con un punto de color (en los cuatro cuadros del celular el nombre queda solo para el lector de pantalla); en pantalla se dice «urgencia», en el código es `prioridad`. Lo terminado no cuenta como abierto: es «Por revisar».
 - Nada abre la cámara ni la galería solo: las fotos se piden con `CampoFotos`.
 - Botones: coral (`btn-accion`) solo para reportar; petróleo (`btn-primario`) para la acción principal; rojo solo para dar de baja o anular.
 - Fechas dd/mm/aaaa en pantalla; revisar en 1366 px y en 360 px (que `innerWidth` siga en 360: si algo se sale, el celular encoge la página).

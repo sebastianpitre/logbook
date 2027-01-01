@@ -1,58 +1,83 @@
-// §5 Mis tareas: motel → habitación → sus daños juntos, para resolverlos en una sola visita. Botón pequeño en cada daño.
+// La tarjeta de un pendiente, igual en el Tablero, en «Míos» y en la ficha de la habitación: foto, lugar, motel, daño, tiempo y un
+// solo botón (o el nombre de quien tiene el trabajo). Solicitud «El Tablero como inicio de mantenimiento», 01/01/2027.
+import { useEffect, useState } from 'react';
+import { urlFoto } from '../api.js';
 import { useApp } from '../estado.jsx';
 import Icon from './Icon.jsx';
+import { Visor } from './componentes.jsx';
 import { Enlace } from './ventana.jsx';
 import { Deslizar } from './piezas.jsx';
-import { ICONO_ACCION, nombreBoton } from './acciones.jsx';
-import { estiloMotel, useMotel } from './motel.jsx';
+import { nombreBoton } from './acciones.jsx';
+import { PillMotel, estiloMotel } from './motel.jsx';
 import { EtiquetaUrgencia, PillDevuelto, Tiempo } from './urgencia.jsx';
+import { NOMBRE_ESTADO } from '@logica/constantes.js';
 import { lugarCorto } from '@logica/unidades.js';
-import { MESES, hoyBogota } from '@logica/fechas.js';
 
-const diaMes = (f) => (f ? `${Number(f.slice(8, 10))} ${MESES[Number(f.slice(5, 7)) - 1].slice(0, 3)}` : '');
-/** Conserva el orden en que llegan (lo devuelto, la urgencia y lo que vence antes) y junta lo del mismo lugar. */
-function porLugar(filas) {
-  const m = new Map();
-  for (const r of filas) { const k = r.ubicacionId || r.id; if (!m.has(k)) m.set(k, []); m.get(k).push(r); }
-  return [...m.values()];
-}
-
-/** `accionDe(r)`: la acción del botón (o null). `porEnviar`: cierres que esperan señal (Map por número de pendiente). */
-export function ListaTareas({ filas, conTitulo, accionDe, onAccion, serie, porEnviar = null }) {
-  const { catalogo } = useApp();
-  const ids = [...new Set(filas.map((r) => r.unidadId))].sort((a, b) => catalogo.unidades.findIndex((u) => u.id === a) - catalogo.unidades.findIndex((u) => u.id === b));
-  return ids.map((id) => <GrupoMotel key={id} id={id} filas={filas.filter((r) => r.unidadId === id)} {...{ conTitulo, accionDe, onAccion, serie, porEnviar }} />);
-}
-
-function GrupoMotel({ id, filas, conTitulo, accionDe, onAccion, serie, porEnviar }) {
-  const u = useMotel()(id);
+/** Cuadro con la primera foto del reporte: al tocarla se ve grande, sin abrir el pendiente. Sin foto, el ícono de la categoría. */
+export function FotoTarjeta({ r }) {
+  const [falla, setFalla] = useState(false);
+  const [ver, setVer] = useState(false);
+  // Sin señal solo salen las que ya se habían visto; al volver, se piden las que faltaron
+  useEffect(() => {
+    setFalla(false);
+    const otra = () => setFalla(false);
+    window.addEventListener('logbook:conectado', otra);
+    return () => window.removeEventListener('logbook:conectado', otra);
+  }, [r.fotoId]);
+  if (!r.fotoId || falla) return <span className="foto-tarjeta" title={r.categoria || undefined}><Icon n={r.categoriaIcono || 'herramienta'} t={28} /></span>;
   return (
-    <section className="grupo-motel con-motel" style={estiloMotel(u.color)}>
-      {conTitulo && <h3 className="grupo-texto"><span>{u.nombre}</span><small>{filas.length}</small></h3>}
-      <div className="lista-tarjetas">
-        {porLugar(filas).map((l) => (
-          <article key={l[0].id} className="tarjeta-lugar">
-            <header><strong className="lugar cortar">{lugarCorto(l[0])}</strong>{l.some((r) => r.fueraDeServicio) && <span className="pill fuera"><Icon n="bloqueo" t={12} />Fuera de servicio</span>}</header>
-            {l.map((r) => <Dano key={r.id} r={r} accion={porEnviar?.has(r.id) ? null : accionDe(r)} enviar={porEnviar?.get(r.id)} onAccion={onAccion} serie={serie} />)}
-          </article>
-        ))}
-      </div>
-    </section>
+    <>
+      <button type="button" className="foto-tarjeta" onClick={() => setVer(true)} aria-label={`Ver la foto: ${lugarCorto(r)}, ${r.titulo}`}>
+        <img src={urlFoto(r.fotoId, 3)} alt="" width="72" height="72" loading="lazy" decoding="async" onError={() => setFalla(true)} />
+      </button>
+      {ver && <Visor id={r.fotoId} onCerrar={() => setVer(false)} />}
+    </>
   );
 }
 
-function Dano({ r, accion, enviar, onAccion, serie }) {
-  const cuerpo = (
-    <div className="dano">
-      <Enlace to={`/pendiente/${r.id}`} serie={serie}>
-        <span className="dano-titulo">{r.titulo}</span>
-        {enviar ? <small><span className="pill por-enviar"><Icon n="nube" t={12} />Por enviar</span> {enviar.error || 'Terminado. Se manda solo al volver la señal.'}</small> : <small>{r.estado === 'en_espera'
-          ? <span className={r.esperaCompromiso && r.esperaCompromiso < hoyBogota() ? 'texto-alta' : ''}>Espera {(r.esperaMotivo || '').replace(/^Repuesto: /, '').toLowerCase()}{r.esperaCompromiso ? ` hasta el ${diaMes(r.esperaCompromiso)}` : ''}</span>
-          : <Tiempo r={r} />}{r.estado === 'terminado' && r.revisa && <> · Espera a {r.revisa}</>}</small>}
-        <span className="linea-datos"><EtiquetaUrgencia codigo={r.prioridad} /><PillDevuelto r={r} /></span>
-      </Enlace>
-      {accion && <button className="btn" onClick={() => onAccion(accion, r)}><Icon n={ICONO_ACCION[accion]} t={16} />{nombreBoton(accion, r)}</button>}
-    </div>
+/** A la derecha del tiempo: el botón que sigue o, si el trabajo lo tiene otra persona, su nombre y en qué va. */
+export function BotonONombre({ r, accion = null, onAccion, porEnviar = null, conEstado = false }) {
+  if (porEnviar) return <span className="pill por-enviar" title={porEnviar.error || 'Terminado. Se manda solo al volver la señal.'}><Icon n="nube" t={12} />Por enviar</span>;
+  if (accion) return <button type="button" className="btn btn-tarjeta" onClick={() => onAccion(accion, r)} aria-label={`${nombreBoton(accion, r)}: ${lugarCorto(r)}, ${r.titulo}`}>{nombreBoton(accion, r)}</button>;
+  if (r.estado === 'terminado') return null;
+  // «Asignado» y «En espera» ya los dicen el nombre y el tiempo
+  const estado = conEstado && !['reportado', 'asignado', 'en_espera'].includes(r.estado) && !(r.devuelto && r.estado === 'reabierto');
+  return <span className={`a-cargo ${r.responsable ? '' : 'tenue'}`} title={r.responsable || undefined}>{r.responsable || 'Sin asignar'}{estado && <small>{NOMBRE_ESTADO[r.estado]}</small>}</span>;
+}
+
+/**
+ * `accion`: la del botón (accionTarjeta). `menu`: el «⋯» de quien asigna. `porEnviar`: el cierre que espera señal.
+ * `conUrgencia`: no hace falta donde la lista ya va agrupada por urgencia.
+ */
+export function TarjetaReporte({ r, nueva = false, serie = null, conMotel = true, conUrgencia = true, accion = null, onAccion = null, menu = null, porEnviar = null }) {
+  const { unidad, unidadesActivas } = useApp();
+  const u = unidad(r.unidadId) || {};
+  const abierto = !['verificado', 'anulado'].includes(r.estado);
+  const sigue = porEnviar ? null : accion;
+  const tarjeta = (
+    <article className={`tarjeta con-motel ${nueva ? 'nueva' : ''} ${menu ? 'con-menu' : ''}`} style={estiloMotel(u.color)}>
+      <FotoTarjeta r={r} />
+      <div className="tarjeta-cuerpo">
+        <div className="linea1">
+          <strong className="lugar cortar">{lugarCorto(r)}</strong>
+          {conMotel && unidadesActivas.length > 1 && <PillMotel id={r.unidadId} nombre={u.nombre || r.unidad} className="suave" />}
+        </div>
+        <Enlace to={`/pendiente/${r.id}`} serie={serie} className="titulo" aria-label={`${lugarCorto(r)}: ${r.titulo}`}>{r.titulo}</Enlace>
+        <div className="tarjeta-pie">
+          <div className="crece">
+            <Tiempo r={r} />{r.nComentarios > 0 && <small className="tenue"><Icon n="chat" t={13} /> {r.nComentarios}</small>}
+            <div className="linea-datos">
+              {conUrgencia && <EtiquetaUrgencia codigo={r.prioridad} />}
+              {r.fueraDeServicio && abierto && <span className="pill fuera"><Icon n="bloqueo" t={12} />Fuera de servicio</span>}
+              <PillDevuelto r={r} />
+            </div>
+          </div>
+          <BotonONombre r={r} accion={sigue} onAccion={onAccion} porEnviar={porEnviar} conEstado />
+        </div>
+        {r.estado === 'terminado' && r.revisa && <div className="a-cargo">Espera a {r.revisa}</div>}
+      </div>
+      {menu}
+    </article>
   );
-  return accion ? <Deslizar texto={nombreBoton(accion, r)} onAccion={() => onAccion(accion, r)}>{cuerpo}</Deslizar> : cuerpo;
+  return sigue ? <Deslizar texto={nombreBoton(sigue, r)} onAccion={() => onAccion(sigue, r)}>{tarjeta}</Deslizar> : tarjeta;
 }

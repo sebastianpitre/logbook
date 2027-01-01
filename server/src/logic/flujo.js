@@ -63,6 +63,18 @@ export function accionPrincipal(reporte, acciones) {
   return orden.find((a) => acciones.includes(a)) || null;
 }
 
+/**
+ * El botón de la tarjeta en el Tablero, según el estado: Tomar, Iniciar, Reanudar o Terminar. Si el trabajo lo tiene otra
+ * persona no hay botón (va su nombre). Quien asigna pero no hace el trabajo (Gerencia) ve Asignar en lo que nadie tiene.
+ */
+export function accionTarjeta(reporte, usuario) {
+  if (reporte.responsableId && reporte.responsableId !== usuario?.id) return null;
+  const puedeHacer = accionesDisponibles(reporte, usuario);
+  if (puedeHacer.includes('tomar')) return 'tomar';
+  return accionPrincipal(reporte, puedeHacer.filter((a) => ['iniciar', 'reanudar', 'terminar'].includes(a)))
+    || (!reporte.responsableId && puedeHacer.includes('asignar') ? 'asignar' : null);
+}
+
 export const puede = (accion, reporte, usuario) => motivoNoPuede(accion, reporte, usuario) === null;
 
 /** Acciones disponibles (en orden de importancia para los botones). */

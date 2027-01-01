@@ -10,10 +10,10 @@ export const estiloUrgencia = (codigo) => { const u = urgencia(codigo); return {
 export function EtiquetaUrgencia({ codigo, className = '' }) {
   const { prioridad } = useApp();
   const u = urgencia(codigo);
-  return <span className={`urgencia ${className}`} style={estiloUrgencia(codigo)}><Barras nivel={u.nivel} />{prioridad(codigo)?.nombre || u.nombre}</span>;
+  return <span className={`urgencia ${className}`} style={estiloUrgencia(codigo)}><Barras nivel={u.nivel} /><span className="nombre-urgencia">{prioridad(codigo)?.nombre || u.nombre}</span></span>;
 }
 
-/** «Vence en 22 h», «Venció hace 3 h», «Espera repuesto». Solo se resalta lo que vence en menos de 24 horas o ya venció. */
+/** «Vence en 22 h», «Venció hace 3 h», «Repuesto: venció 28 dic». Solo se resalta lo que vence en menos de 24 horas o ya venció. */
 export function Tiempo({ r, className = '' }) {
   const { ahora } = useApp();
   const t = tiempoEnPalabras(r, ahora);

@@ -27,6 +27,7 @@ export function ChipsMotel({ valor, onCambio, conteos = null, todas = 'Todas', u
   const l = unidades || unidadesActivas;
   if (l.length <= 1) return null;
   const total = conteos && [...conteos.values()].reduce((a, b) => a + b, 0);
+  if (soloCon && conteos && !total && !valor) return null;
   return (
     <div className="chips chips-motel" role="group" aria-label="Motel">
       {todas && <button type="button" className="chip" aria-pressed={!valor} onClick={() => onCambio(null)}>{todas}{conteos && <span className="cuenta">{total}</span>}</button>}

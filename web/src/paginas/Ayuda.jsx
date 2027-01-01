@@ -28,32 +28,32 @@ const SECCIONES = [
   {
     ver: (p) => p('tablero'), t: 'El Tablero y la urgencia',
     c: ({ catalogo }) => <>
-      <p>Tres pestañas: <strong>Por atender</strong>, <strong>Por revisar</strong> (ya terminado, falta decir si quedó bien) y <strong>Cerrados</strong>. Lo más urgente va primero; en cada urgencia, primero lo vencido y al final lo que espera un repuesto.</p>
+      <p>Tres pestañas: <strong>Por atender</strong>, <strong>Por revisar</strong> (ya terminado, falta decir si quedó bien) y <strong>Cerrados</strong>. Lo más urgente va primero; en cada urgencia, primero lo vencido y al final lo que espera un repuesto. Si una habitación tiene varios daños, salen juntos.</p>
       <ul className="lista-urgencias">
         {catalogo.prioridades.map((p) => <li key={p.codigo}><EtiquetaUrgencia codigo={p.codigo} /> {p.uso} Tiempo objetivo: {meta(p.horasObjetivo)}.</li>)}
       </ul>
-      <p>Toque una de las cuatro cajas para ver solo esa urgencia. En «Agrupar» puede cambiar a Motel. Mientras un pendiente está <strong>En espera</strong>, el reloj se pausa.</p>
+      <p>Toque una de las cuatro cajas para ver solo esa urgencia, y la foto para verla grande. Para agrupar por motel: en el celular, dentro de Filtros; en el computador, en «Agrupar». La app lo recuerda. Mientras un pendiente está <strong>En espera</strong>, el reloj se pausa.</p>
     </>,
   },
   {
     ver: (p, t) => t('pendientes.trabajar'), t: 'Atender pendientes',
     c: <>
-      <p>Todo lo suyo está en <strong>Mis tareas</strong>, separado por motel (cada uno con su color).</p>
+      <p>La app abre en el <strong>Tablero</strong>, con tres botones: <strong>Todos</strong>, <strong>Míos</strong> (lo que tiene a su cargo; antes era «Mis tareas») y <strong>Sin tomar</strong>. Cada tarjeta trae la foto y el botón que sigue; si el trabajo lo tiene otra persona, sale su nombre. Lo que ya terminó está en la pestaña Por revisar, con el nombre de quien debe aprobarlo.</p>
       <ol>
-        <li><strong>Tomar</strong>: si hay pendientes sin asignar, tómelos (quedan a su nombre).</li>
+        <li><strong>Tomar</strong>: el pendiente queda a su nombre y pasa a Míos.</li>
         <li><strong>Iniciar</strong>: cuando empiece el trabajo.</li>
         <li><strong>En espera</strong>: si falta un repuesto, un proveedor o una autorización. Si es un repuesto, dígalo ahí: pasa solo a la <strong>Lista de compras</strong> y, cuando llega, el trabajo vuelve a «Para hacer».</li>
         <li><strong>Terminar</strong>: foto del arreglo, una frase de qué hizo, a qué equipo y si usó repuestos. Antes de cerrar ve el antes y el después juntos. Si marcó «Iniciar» hace menos de 5 minutos, le pregunta a qué hora empezó de verdad.</li>
       </ol>
       <p>Después de Tomar, Iniciar, Reanudar o Terminar tiene 10 segundos para <strong>Deshacer</strong>. Si no puede con un trabajo, en «⋯» está <strong>Devolver a disponibles</strong>, con el motivo.</p>
       <p><strong>Sin señal</strong> también puede terminar: queda «Por enviar» y se manda solo cuando vuelve, con la hora real. Si cierra la app a mitad de camino, la foto y el texto siguen ahí.</p>
-      <p>Use los comentarios para registrar avances, con foto si hace falta. Si sigue dañado, vuelve a sus tareas de primero, como «Devuelto», con la foto y el motivo.</p>
+      <p>Use los comentarios para registrar avances, con foto si hace falta. Si sigue dañado, vuelve a Míos de primero, como «Devuelto», con la foto y el motivo.</p>
     </>,
   },
   {
     ver: (p, t) => t('pendientes.asignar') || t('pendientes.prioridad'), t: 'Asignar y cambiar la urgencia',
     c: <ul>
-      <li><strong>Tablero</strong>: lo que no tiene responsable muestra <strong>Asignar</strong> en la misma línea. En Filtros están «Sin asignar» y «Vencidos». Si Alfil está conectado, los técnicos de turno salen primero.</li>
+      <li><strong>Asignar</strong>: está en «⋯» de cada pendiente del Tablero. En el computador también puede marcar varios y asignarlos de una vez. Si Alfil está conectado, los técnicos de turno salen primero.</li>
       <li><strong>Urgencia</strong>: cámbiela si el reporte no la refleja (el tiempo objetivo cambia con ella).</li>
       <li>Un <strong>Muy urgente</strong> que sigue sin responsable después de 1 hora, o cualquier pendiente vencido sin responsable, le llega como aviso cada día hasta que se asigne.</li>
     </ul>,
@@ -71,7 +71,7 @@ const SECCIONES = [
   },
   {
     ver: (p) => p('misTareas'), t: 'Rutinas de hoy',
-    c: <p>En <strong>Mis tareas</strong> salen las rutinas del día (por ejemplo, la piscina). Toque <strong>Hacer</strong>, llene la lista corta (cloro, pH, nivel, limpieza y foto) y listo. Si encuentra un daño, toque <strong>Reportar daño</strong> dentro de la rutina. La que no se hace queda «No realizada» y no se acumula.</p>,
+    c: <p>En el Tablero, arriba de <strong>Míos</strong>, salen las rutinas del día (por ejemplo, la piscina). Toque <strong>Hacer</strong>, llene la lista corta (cloro, pH, nivel, limpieza y foto) y listo. Si encuentra un daño, toque <strong>Reportar daño</strong> dentro de la rutina. La que no se hace queda «No realizada» y no se acumula.</p>,
   },
   { ver: (p, t) => t('pendientes.anular'), t: 'Anular', c: <p>Para duplicados o errores, siempre con motivo. No se borra: queda en el historial.</p> },
   {

@@ -18,4 +18,5 @@ export function guardarCopia(usuarioId, pantalla, k, d) {
 }
 export function borrarCopias() {
   try { for (const k of Object.keys(localStorage)) if (k.startsWith(PREFIJO)) localStorage.removeItem(k); } catch { /* sin almacenamiento */ }
+  try { window.caches?.delete('logbook-fotos').catch(() => {}); } catch { /* sin caché */ }
 }

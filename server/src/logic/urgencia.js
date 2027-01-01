@@ -1,7 +1,7 @@
 // Urgencia de un pendiente: la etiqueta fija (fondo, letra y barras), el orden de las listas y el tiempo en palabras.
-// La usan igual el Tablero, Mis tareas, el pendiente, Reportar, los Avisos, los Informes y el PDF.
+// La usan igual el Tablero, el pendiente, Reportar, los Avisos, los Informes y el PDF.
 import { PENDIENTES } from './constantes.js';
-import { DIA, HORA, ms } from './fechas.js';
+import { DIA, HORA, diaMes, fechaBogota, ms } from './fechas.js';
 import { semaforo } from './tiempos.js';
 
 /**
@@ -17,15 +17,37 @@ export const URGENCIAS = [
 export const urgencia = (codigo) => URGENCIAS.find((u) => u.codigo === codigo) || URGENCIAS[2];
 const ordenDe = (codigo) => { const i = URGENCIAS.findIndex((u) => u.codigo === codigo); return i < 0 ? URGENCIAS.length : i; };
 
-/** Dentro de una misma urgencia: 0 vencido, 1 corriendo, 2 en espera. */
-const tramo = (r, s) => (r.estado === 'en_espera' ? 2 : s?.estado === 'vencido' ? 0 : 1);
+const esperaRepuesto = (r) => /^repuesto/i.test(r.esperaMotivo || '');
+/** Espera algo que ya debía haber llegado. */
+const esperaVencida = (r, ahora) => r.estado === 'en_espera' && !!r.esperaCompromiso && r.esperaCompromiso < fechaBogota(ahora);
 
-/** Primero la urgencia; en cada una, lo vencido, luego lo que vence antes y al final lo que está en espera. */
+/** Dentro de una misma urgencia: 0 vencido, 1 corriendo, 2 el repuesto que ya debía haber llegado, 3 lo demás en espera. */
+const tramo = (r, s, ahora) => (r.estado === 'en_espera' ? (esperaRepuesto(r) && esperaVencida(r, ahora) ? 2 : 3) : s?.estado === 'vencido' ? 0 : 1);
+
+/** Primero la urgencia; en cada una, lo vencido, luego lo que vence antes y al final lo que está en espera, por la fecha prometida. */
 export function compararUrgencia(a, b, ahora = Date.now()) {
   const u = ordenDe(a.prioridad) - ordenDe(b.prioridad);
   if (u) return u;
   const sa = semaforo(a, ahora), sb = semaforo(b, ahora);
-  return tramo(a, sa) - tramo(b, sb) || (sa?.vence ?? Infinity) - (sb?.vence ?? Infinity) || a.id - b.id;
+  const t = tramo(a, sa, ahora), fecha = (r) => r.esperaCompromiso || '9999';
+  const porFecha = t >= 2 && fecha(a) !== fecha(b) ? (fecha(a) < fecha(b) ? -1 : 1) : 0;
+  return t - tramo(b, sb, ahora) || porFecha || (sa?.vence ?? Infinity) - (sb?.vence ?? Infinity) || a.id - b.id;
+}
+
+/** Los daños de una misma habitación van seguidos, en el puesto del más urgente: se resuelven en una sola visita. Las áreas comunes quedan en su orden. */
+export function juntarHabitaciones(lista) {
+  const m = new Map();
+  for (const r of lista) {
+    const k = r.ubicacionClase === 'habitacion' ? r.ubicacionId : `#${r.id}`;
+    if (!m.has(k)) m.set(k, []);
+    m.get(k).push(r);
+  }
+  return [...m.values()].flat();
+}
+/** El orden del Tablero, igual en la pantalla y en el PDF: por urgencia y, en cada una, cada habitación junta. */
+export function ordenarPorUrgencia(lista, ahora = Date.now()) {
+  const l = [...lista].sort((a, b) => compararUrgencia(a, b, ahora));
+  return [...new Set(l.map((r) => r.prioridad))].flatMap((p) => juntarHabitaciones(l.filter((r) => r.prioridad === p)));
 }
 /** Para quien hace el trabajo: lo que le devolvieron va de primero. */
 export const compararTareas = (a, b, ahora = Date.now()) => Number(!!b.devuelto) - Number(!!a.devuelto) || compararUrgencia(a, b, ahora);
@@ -47,7 +69,11 @@ export function tiempoEnPalabras(r, ahora = Date.now()) {
   if (r.estado === 'terminado') return { texto: `Terminado hace ${tiempoCorto(ahora - ms(r.terminadoEn))}`, resaltar: null };
   const s = semaforo(r, ahora);
   if (r.estado === 'verificado') return { texto: s?.estado === 'fuera_de_tiempo' ? 'Resuelto tarde' : 'Resuelto a tiempo', resaltar: null };
-  if (r.estado === 'en_espera') return { texto: /^repuesto/i.test(r.esperaMotivo || '') ? 'Espera repuesto' : 'En espera', resaltar: null };
+  if (r.estado === 'en_espera') {
+    const [solo, conFecha] = esperaRepuesto(r) ? ['Espera repuesto', 'Repuesto'] : ['En espera', 'En espera'];
+    if (!r.esperaCompromiso) return { texto: solo, resaltar: null };
+    return esperaVencida(r, ahora) ? { texto: `${conFecha}: venció ${diaMes(r.esperaCompromiso)}`, resaltar: 'vencido' } : { texto: `${conFecha}, ${diaMes(r.esperaCompromiso)}`, resaltar: null };
+  }
   if (s.restante <= 0) return { texto: `Venció hace ${tiempoCorto(s.restante)}`, resaltar: 'vencido' };
   return { texto: `Vence en ${tiempoCorto(s.restante)}`, resaltar: s.restante < DIA ? 'pronto' : null };
 }

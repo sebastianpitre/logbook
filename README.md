@@ -22,7 +22,7 @@ Después, para actualizar: `cd ~/logbook && sudo ./logbook.sh actualizar`.
 |---|---|
 | **Tablero** | Pestañas Por atender, Por revisar y Cerrados. Cuatro cajas de urgencia que filtran y la lista agrupada por urgencia (o por motel, a gusto de cada persona), con el tiempo en palabras. Arriba, lo muy urgente sin asignar y, para Recepción y el Administrador, lo que espera que digan si quedó bien. Filtros (sin asignar, vencidos, en espera, esperando repuesto, fuera de servicio, categoría, responsable, lugar, fechas), búsqueda, vista de tabla, Excel y PDF. Se actualiza solo (en vivo). |
 | **Reportar daño** | Cinco pasos: motel, lugar, foto, qué se dañó y qué le pasa, y «Revise y envíe» con la urgencia. Nada se abre solo; Anterior no borra; lo que queda a medias se retoma o se descarta con sus fotos; el envío se deshace durante 10 minutos. La foto se reduce a 1600 px y se le quita la ubicación GPS. Avisa si ya hay pendientes abiertos en ese lugar. |
-| **Mis tareas** | Para el operador: lo suyo en orden de urgencia, primero lo «Devuelto», con botones de un toque (Iniciar, En espera, Terminar) y lo disponible para tomar. Terminar funciona sin señal. |
+| **Míos** (en el Tablero) | Para el Jefe de mantenimiento y los operarios, que abren la app en el Tablero: botones **Todos**, **Míos** y **Sin tomar**, cada uno con su cantidad. Cada tarjeta trae la foto, el lugar, el motel, el tiempo y el botón que sigue (Tomar, Iniciar, Reanudar o Terminar) o el nombre de quien lo tiene. En Míos van arriba las rutinas de hoy. Terminar funciona sin señal. |
 | **Detalle** | Fotos de antes y después lado a lado, datos, tiempos, acciones según el rol, línea de tiempo del historial y comentarios con fotos. |
 | **Historial por ubicación** | Todos los daños de una habitación o área y las fallas que se repiten en 90 días. |
 | **Fuera de servicio** | Habitaciones bloqueadas en vivo, con el tiempo que llevan así. |
@@ -51,7 +51,7 @@ Después, para actualizar: `cd ~/logbook && sudo ./logbook.sh actualizar`.
 |---|---|---|
 | Gerencia | Todas las unidades | Todo: unidades, usuarios de cualquier rol, catálogos, tiempos objetivo, anular |
 | Jefe de mantenimiento | Todas o las asignadas | Asignar, cambiar prioridad, poner en espera, terminar, verificar, reabrir, anular, proveedores. Usuarios (operadores, administradores y recepción) solo si gerencia lo habilita |
-| Operador de mantenimiento | Sus unidades | Mis tareas, tomar, iniciar, avances, terminar con foto |
+| Operador de mantenimiento | Sus unidades | Tablero (Todos, Míos y Sin tomar), tomar, iniciar, avances, terminar con foto |
 | Administrador de motel | Su motel | Verificar, reabrir, anular |
 | Recepción | Su unidad | Reportar, ver pendientes, comentar, verificar terminados |
 
@@ -280,6 +280,21 @@ Entregas 1, 2 y 3 (secciones 1 a 7), hechas. Decisiones:
 148. **Auditoría (7)**: lo que hace el sistema sale como «Automático» y los cambios seguidos van en una sola línea, que se abre para verlos.
 149. **Ventana (7)**: la hoja de vida del activo usa el 90 % de la pantalla. Las demás fichas siguen con un tope de ancho, porque su contenido es una columna.
 150. **Datos por completar (7)**: el punto de la habitación mira solo marca, modelo y serie de los equipos importantes; la fecha de compra ya no cuenta.
+
+### El Tablero como inicio de mantenimiento (solicitud del 01/01/2027)
+
+Reemplaza lo dicho antes sobre «Mis tareas» para el Jefe de mantenimiento y los operarios. Recepción, Administrador, Gerencia y Superadministrador siguen abriendo donde abrían.
+
+151. **Inicio (1)**: al abrir la app, al ingresar y al tocar el logo se llega al Tablero, en Por atender y en Todos, sin filtros de motel, urgencia ni responsable. Solo se recuerda cómo agrupa cada persona. Quien abre un enlace sin sesión (un aviso, un QR) sigue llegando a lo que abrió.
+152. **Mis tareas**: la dirección, los avisos y el acceso directo del ícono de antes abren el Tablero en Míos. La página queda solo para el contratista externo, que no tiene permiso de ver el Tablero.
+153. **Las cantidades (2, 5 y 6)**: los botones, los cuadros de urgencia y los moteles cuentan juntos: cada grupo muestra cuántos habría al tocarlo con lo demás ya elegido. Las pestañas cuentan todo lo del motel, no solo lo mío. Un motel sin pendientes no aparece.
+154. **Por revisar**: el segundo botón es «Terminados por mí». La tarjeta dice a quién espera.
+155. **Foto (3)**: miniatura cuadrada de 216 px y 20 KB como máximo, que se carga al llegar a ella. Si no hay foto o no se puede hacer la pequeña, va el ícono de la categoría; nunca se baja la original. Sin señal se ven las ya vistas (hasta 400), que se borran al salir.
+156. **Un botón (4)**: lo que nadie tiene dice Tomar, también para el Jefe; Asignar, Cambiar urgencia, En espera y Devolver quedan en «⋯». Gerencia, que asigna pero no toma, ve Asignar. El estado de lo ajeno va en letra pequeña debajo del nombre.
+157. **Mismo lugar, juntos (8)**: se juntan los daños de una misma habitación dentro de su grupo, en el puesto del más urgente. En las áreas comunes (Recepción, Lavandería) no, como en la muestra: ahí los daños no dependen unos de otros.
+158. **Repuesto vencido**: «Repuesto: venció 28 dic» va en rojo y de primero entre lo que espera, pero después de lo que sí se puede atender ya.
+159. **Espacio en el celular**: la franja roja de lo muy urgente sin asignar se quita cuando ese daño ya es lo primero de la lista; si no, es un renglón que lleva a él. La invitación a activar los avisos está en Míos. Caben tres daños completos en 360 × 740; en celulares más bajos pueden caber dos si son habitaciones fuera de servicio.
+160. **Salir**: al cerrar sesión se vuelve al inicio, para que la siguiente persona no entre a la última página que vio la anterior.
 
 ## Desarrollo
 

@@ -1,32 +1,53 @@
-// §7 Rutinas: tarjeta de «Rutinas de hoy» y la lista corta para cerrarla.
-import { useState } from 'react';
+// §7 Rutinas: «Rutinas de hoy» (arriba en «Míos») y la lista corta para cerrarlas.
+import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
-import { useApp, leerLocal, guardarLocal } from '../estado.jsx';
+import { useApp, useEvento, leerLocal, guardarLocal } from '../estado.jsx';
 import Icon from './Icon.jsx';
 import { CampoFotos, Modal, fotosListas, idsFotos, fechaHora, useAvisos } from './componentes.jsx';
 import { PillMotel, estiloMotel, useMotel } from './motel.jsx';
+import { guardarCopia, leerCopia } from './copia.js';
 import { Enlace } from './ventana.jsx';
 import { NOMBRE_ESTADO_RUTINA, validarCierre } from '@logica/rutinas.js';
 import { lugarCorto } from '@logica/unidades.js';
+import { hoyBogota } from '@logica/fechas.js';
 
 const PILL = { pendiente: 'estado-asignado', hecha: 'estado-terminado', no_realizada: 'estado-reabierto' };
 export const PillRutina = ({ estado }) => <span className={`pill ${PILL[estado] || ''}`}>{NOMBRE_ESTADO_RUTINA[estado] || estado}</span>;
 export const valorPunto = (p) => (p.tipo === 'foto' ? (p.valor ? 'Con foto' : '—') : p.tipo === 'numero' ? (p.valor == null ? '—' : `${String(p.valor).replace('.', ',')}${p.unidad ? ` ${p.unidad}` : ''}`) : p.valor === true ? 'Bien' : p.valor === false ? 'No quedó bien' : '—');
 
-export function TarjetaRutina({ r, onHacer, conMotel = true }) {
+function TarjetaRutina({ r, onHacer }) {
+  const { unidadesActivas } = useApp();
   const u = useMotel()(r.unidadId);
   return (
-    <div className={`tarjeta-caja ${r.puedeHacer ? 'con-boton' : ''}`}>
-      <Enlace to={`/rutina/${r.id}`} className={`tarjeta tarjeta-rutina con-motel ${r.estado === 'hecha' ? 'hecha' : ''}`} style={estiloMotel(u.color)}>
-        <span className="mini-foto"><Icon n={r.estado === 'hecha' ? 'check' : 'repetir'} t={24} /></span>
-        <div className="tarjeta-cuerpo">
-          <div className="linea1"><strong className="lugar cortar">{lugarCorto(r)}</strong>{conMotel && <PillMotel id={r.unidadId} nombre={r.unidad} />}</div>
-          <div className="titulo">{r.titulo}</div>
-          <div className="linea-datos"><span>{r.estado === 'hecha' ? `Hecha ${fechaHora(r.hechaEn).split(' ').slice(-3).join(' ')} · ${r.hechaPor || ''}` : r.responsable || 'Cualquiera del equipo'}</span><span className="codigo">{r.codigo}</span></div>
-        </div>
-      </Enlace>
-      {r.puedeHacer && <button className="btn boton-en-tarjeta" onClick={() => onHacer(r)}><Icon n="check" t={16} />Hacer</button>}
-    </div>
+    <article className={`tarjeta tarjeta-rutina con-motel ${r.estado === 'hecha' ? 'hecha' : ''}`} style={estiloMotel(u.color)}>
+      <span className="foto-tarjeta"><Icon n={r.estado === 'hecha' ? 'check' : 'repetir'} t={24} /></span>
+      <div className="tarjeta-cuerpo">
+        <div className="linea1"><strong className="lugar cortar">{lugarCorto(r)}</strong>{unidadesActivas.length > 1 && <PillMotel id={r.unidadId} nombre={r.unidad} className="suave" />}</div>
+        <Enlace to={`/rutina/${r.id}`} className="titulo" aria-label={`Rutina: ${lugarCorto(r)}, ${r.titulo}`}>{r.titulo}</Enlace>
+        <div className="tarjeta-pie"><span className="crece tenue peq">{r.estado === 'hecha' ? `Hecha ${fechaHora(r.hechaEn).split(' ').slice(-3).join(' ')} · ${r.hechaPor || ''}` : r.responsable || 'Cualquiera del equipo'}</span>
+          {r.puedeHacer && <button type="button" className="btn btn-tarjeta" onClick={() => onHacer(r)}>Hacer</button>}</div>
+      </div>
+    </article>
+  );
+}
+
+/** Las de hoy. No cuentan como daños. `unidadId`: el motel que se está viendo. `oculto`: solo las trae, para tenerlas a la mano sin señal. */
+export function RutinasHoy({ unidadId = null, oculto = false }) {
+  const { usuario } = useApp();
+  const [l, setL] = useState(() => leerCopia(usuario.id, 'rutinas', hoyBogota())?.d || []);
+  const [hacer, setHacer] = useState(null);
+  const cargar = useCallback(() => api.get('/api/rutinas/hoy').then((x) => { setL(x); guardarCopia(usuario.id, 'rutinas', hoyBogota(), x); }).catch(() => {}), [usuario.id]);
+  useEffect(() => { cargar(); }, [cargar]);
+  useEvento((e) => !e || e.tipo === 'rutina', cargar);
+  const deHoy = l.filter((r) => !unidadId || r.unidadId === unidadId);
+  const faltan = deHoy.filter((r) => r.estado === 'pendiente').length;
+  if (oculto || !deHoy.length) return null;
+  return (
+    <section className="pila-chica">
+      <h2 className="seccion-titulo">Rutinas de hoy <span className="cuenta-seccion">{faltan ? `${faltan} por hacer` : 'todas hechas'}</span></h2>
+      <div className="lista-tarjetas">{deHoy.map((r) => <TarjetaRutina key={r.id} r={r} onHacer={setHacer} />)}</div>
+      {hacer && <DialogoRutina r={hacer} onCerrar={() => setHacer(null)} onListo={() => { setHacer(null); cargar(); }} />}
+    </section>
   );
 }
 

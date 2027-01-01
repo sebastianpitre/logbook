@@ -70,6 +70,8 @@ export function formatoHora(v) {
 export const formatoFechaHora = (v) => (v == null ? '' : `${formatoFecha(v)} ${formatoHora(v)}`);
 
 export const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+/** «28 dic»: para las tarjetas. */
+export const diaMes = (f) => (f ? `${Number(f.slice(8, 10))} ${MESES[Number(f.slice(5, 7)) - 1].slice(0, 3)}` : '');
 export const DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
 
 /** Duración legible: «45 min», «3 h 20 min», «2 d 4 h». */

@@ -1,4 +1,4 @@
-// Botones y diálogos del flujo de estados (los mismos en el detalle y en Mis tareas).
+// Botones y diálogos del flujo de estados (los mismos en el detalle y en el Tablero).
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { useApp, leerLocal, guardarLocal } from '../estado.jsx';

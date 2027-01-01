@@ -55,6 +55,8 @@ export function rutasFotos(app, { db, dirFotos }) {
     const f = rows[0];
     if (!f) throw noEncontrado('La foto no existe.');
     if (f.reporte_id == null && f.tarea_activo_id == null && f.rutina_id == null) { if (f.subido_por !== req.usuario.id) throw prohibido(); } else exigirUnidad(req, f.unidad_id);
+    // La de la tarjeta del Tablero sale de la pequeña que ya existe: es más rápido que abrir la original
+    if (req.query.m === '3') return enviarFoto(reply, dirFotos, f.miniatura && fs.existsSync(path.join(dirFotos, f.miniatura)) ? f.miniatura : f.archivo, '3');
     // Las que se subieron sin versión pequeña la reciben la primera vez que se piden en una lista
     if (req.query.m === '2' || (req.query.m === '1' && !f.miniatura)) return enviarFoto(reply, dirFotos, f.archivo, req.query.m);
     const rel = req.query.m === '1' ? f.miniatura : f.archivo;

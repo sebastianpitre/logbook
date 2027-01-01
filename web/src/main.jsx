@@ -13,17 +13,17 @@ import { iniciarDeslizables } from './ui/deslizables.js';
 import { Fallas, vigilarFallas } from './ui/fallas.jsx';
 import { limpiarFotosBorrador } from './ui/fotosGuardadas.js';
 
-// §13 Cada pantalla se descarga aparte. Las del trabajo diario van primero: la que se está abriendo, enseguida; Mis tareas,
+// §13 Cada pantalla se descarga aparte. Las del trabajo diario van primero: la que se está abriendo, enseguida; el Tablero,
 // Reportar y la ficha del pendiente, apenas carga la app (quedan guardadas para usarlas sin señal).
-const DIARIAS = { tablero: () => import('./paginas/Tablero.jsx'), misTareas: () => import('./paginas/MisTareas.jsx'), reportar: () => import('./paginas/Reportar.jsx'), detalle: () => import('./paginas/Detalle.jsx'), ingreso: () => import('./paginas/Ingreso.jsx') };
-const primera = { '/': 'tablero', '/mis-tareas': 'misTareas', '/reportar': 'reportar', '/ingresar': 'ingreso' }[location.pathname] || (location.pathname.startsWith('/pendiente/') ? 'detalle' : null);
+const DIARIAS = { tablero: () => import('./paginas/Tablero.jsx'), reportar: () => import('./paginas/Reportar.jsx'), detalle: () => import('./paginas/Detalle.jsx'), ingreso: () => import('./paginas/Ingreso.jsx') };
+const primera = { '/': 'tablero', '/mis-tareas': 'tablero', '/reportar': 'reportar', '/ingresar': 'ingreso' }[location.pathname] || (location.pathname.startsWith('/pendiente/') ? 'detalle' : null);
 if (primera) DIARIAS[primera]().catch(() => {});
 const Ingreso = lazy(DIARIAS.ingreso);
 const CambiarClave = lazy(() => import('./paginas/CambiarClave.jsx'));
 const Tablero = lazy(DIARIAS.tablero);
 const Reportar = lazy(DIARIAS.reportar);
 const Detalle = lazy(DIARIAS.detalle);
-const MisTareas = lazy(DIARIAS.misTareas);
+const MisTareas = lazy(() => import('./paginas/MisTareas.jsx'));
 
 const Completar = lazy(() => import('./paginas/Completar.jsx'));
 const Escanear = lazy(() => import('./paginas/Escanear.jsx'));
@@ -55,7 +55,7 @@ document.documentElement.dataset.tema = temaInicial();
 protegerSalida();
 vigilarFallas();
 limpiarFotosBorrador();
-registrarServicio(() => Promise.all([DIARIAS.misTareas(), DIARIAS.reportar(), DIARIAS.detalle(), DIARIAS.tablero()]));
+registrarServicio(() => Promise.all([DIARIAS.reportar(), DIARIAS.detalle(), DIARIAS.tablero()]));
 anotarVersionApk();
 
 function Protegida({ children }) {
@@ -73,6 +73,16 @@ function Inicio() {
   const { puede } = useApp();
   if (!puede('tablero')) return <Navigate to={puede('misTareas') ? '/mis-tareas' : '/cuenta'} replace />;
   return <Tablero />;
+}
+
+/** Los enlaces, avisos y accesos de antes a «Mis tareas» abren el Tablero en «Míos». */
+function RutaMisTareas() {
+  const { puede, tiene } = useApp();
+  const loc = useLocation();
+  if (!puede('tablero')) return <MisTareas />;
+  const q = new URLSearchParams(loc.search);
+  if (tiene('pendientes.trabajar')) q.set('ver', 'mios');
+  return <Navigate to={`/${q.toString() ? `?${q}` : ''}`} replace />;
 }
 
 function RedirigirEquipo() {
@@ -122,7 +132,7 @@ function App() {
           <Route path="reportar" element={<Reportar />} />
           <Route path="escanear" element={<Escanear />} />
           <Route path="pendiente/:id" element={<Detalle />} />
-          <Route path="mis-tareas" element={<MisTareas />} />
+          <Route path="mis-tareas" element={<RutaMisTareas />} />
           <Route path="ubicacion/:id" element={<Ubicacion />} />
           <Route path="rutina/:id" element={<Rutina />} />
           <Route path="fuera-de-servicio" element={<FueraServicio />} />

@@ -9,7 +9,7 @@ import { cerrarPedidos, comprasDe, pedirCompra } from './compras.js';
 import { moverInventario, valorarMateriales, liberarReservas } from './inventario.js';
 import { ABIERTOS, PENDIENTES, ESTADOS, codigoReporte, PRIORIDAD_FUERA_DE_SERVICIO } from './logic/constantes.js';
 import { ACCIONES, accionesDisponibles, validarAccion } from './logic/flujo.js';
-import { ACCIONES_DESHACER, MARGEN_DESHACER, MINUTOS_DESHACER_ENVIO, SEGUNDOS_DESHACER, compararTareas, compararUrgencia, cumpleSolo, revisionDesde } from './logic/urgencia.js';
+import { ACCIONES_DESHACER, MARGEN_DESHACER, MINUTOS_DESHACER_ENVIO, SEGUNDOS_DESHACER, compararTareas, cumpleSolo, ordenarPorUrgencia, revisionDesde } from './logic/urgencia.js';
 import { esFechaValida, inicioDia, finDia, hoyBogota, formatoFecha } from './logic/fechas.js';
 import { P, tiene } from './logic/permisos.js';
 import { lugarCorto } from './logic/unidades.js';
@@ -148,6 +148,11 @@ export async function listarReportes(db, u, q) {
   if (q.responsable === 'yo') add('r.responsable_id = ?', u.id);
   else if (q.responsable === 'sin') cond.push('r.responsable_id is null');
   else if (entero(q.responsable)) add('r.responsable_id = ?', entero(q.responsable));
+  // Los botones del Tablero: Míos (lo que tengo a cargo o terminé) y Sin tomar
+  if (q.ver === 'mios') {
+    val.push(u.id);
+    cond.push(`(r.responsable_id = $${val.length} or (r.estado = 'terminado' and r.terminado_por = $${val.length}))`);
+  } else if (q.ver === 'libres') cond.push('r.responsable_id is null');
   if (entero(q.reportadoPor)) add('r.reportado_por = ?', entero(q.reportadoPor));
   if (entero(q.equipo)) add('r.equipo_id = ?', entero(q.equipo));
   if (entero(q.rutina)) add('r.rutina_id = ?', entero(q.rutina));
@@ -172,8 +177,8 @@ export async function listarReportes(db, u, q) {
   const { rows: [t] } = await db.query(`select count(*)::int as n from reportes r join ubicaciones ub on ub.id = r.ubicacion_id join unidades u on u.id = r.unidad_id join categorias c on c.id = r.categoria_id where ${cond.join(' and ')}`, val.slice(0, -1));
   let filas = rows.map(mapReporte);
   if (q.solo) { const ahora = Date.now(); filas = filas.filter((r) => cumpleSolo(r, q.solo, ahora)); t.n = filas.length; }
-  // §5.2 En cada urgencia: lo vencido, lo que vence antes y al final lo que está en espera
-  if (q.orden !== 'recientes') { const ahora = Date.now(); filas.sort((a, b) => compararUrgencia(a, b, ahora)); }
+  // En cada urgencia: lo vencido, lo que vence antes y al final lo que está en espera, con cada habitación junta
+  if (q.orden !== 'recientes') filas = ordenarPorUrgencia(filas);
   return { total: t.n, filas };
 }
 
@@ -191,16 +196,19 @@ export function rutasReportes(app, { db, eventos, notificar, revision }) {
   async function loDeArriba(u) {
     const visible = '($1::boolean or r.unidad_id = any($2))';
     const { rows: sin } = await db.query(`${SQL_REPORTE} where ${visible} and r.prioridad = 'muy_urgente' and r.responsable_id is null and r.estado = any($3) order by r.creado`, [u.todas, u.unidades, PENDIENTES]);
-    const { rows: rev } = ['recepcion', 'admin'].includes(u.rol) ? await db.query(`${SQL_REPORTE} where ${visible} and r.estado = 'terminado' order by coalesce(r.recibido_en, r.terminado_en) limit 200`, [u.todas, u.unidades]) : { rows: [] };
+    // A Recepción y al Administrador les toca lo de su motel; a los demás, solo lo que ellos mismos reportaron
+    const { rows: rev } = await db.query(`${SQL_REPORTE} where ${visible} and r.estado = 'terminado' and ($3 or r.reportado_por = $4) order by coalesce(r.recibido_en, r.terminado_en) limit 200`,
+      [u.todas, u.unidades, ['recepcion', 'admin'].includes(u.rol), u.id]);
     const revisar = rev.map(mapReporte).filter((r) => accionesDisponibles(r, u).includes('verificar'));
     return { sinAsignar: sin.map(mapReporte), revisar: { n: revisar.length, desde: revisar[0] ? new Date(revisionDesde(revisar[0])) : null, filas: revisar.slice(0, 3) } };
   }
 
+  // Solo para quien trabaja sin ver el Tablero (contratista externo); los demás tienen la vista «Míos»
   app.get('/api/mis-tareas', async (req) => {
     const u = req.usuario;
     if (!P.misTareas(u)) return { mias: [], disponibles: [], porVerificar: [] };
     const { rows: mias } = await db.query(`${SQL_REPORTE} where r.responsable_id = $1 and r.estado = any($2) order by ${ORDEN_PRIORIDAD}, r.creado`, [u.id, PENDIENTES]);
-    const { rows: libres } = await db.query(`${SQL_REPORTE} where r.responsable_id is null and r.estado = 'reportado' and ($1::boolean or r.unidad_id = any($2))
+    const { rows: libres } = !tiene(u, 'pendientes.tomar') ? { rows: [] } : await db.query(`${SQL_REPORTE} where r.responsable_id is null and r.estado = 'reportado' and ($1::boolean or r.unidad_id = any($2))
       order by ${ORDEN_PRIORIDAD}, r.creado limit 100`, [u.todas, u.unidades]);
     const { rows: hechas } = await db.query(`${SQL_REPORTE} where r.responsable_id = $1 and r.estado = 'terminado' order by r.terminado_en desc limit 30`, [u.id]);
     // §6.1 Lo terminado por otros que esta persona puede revisar (porque lo reportó o porque le corresponde por su rol)

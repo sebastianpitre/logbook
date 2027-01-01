@@ -22,11 +22,11 @@ export default function Rutina() {
   const cargar = useCallback(() => api.get(`/api/rutinas/${id}`).then((x) => { setR(x); setError(''); }).catch((e) => setError(e.message)), [id]);
   useEffect(() => { setR(null); cargar(); }, [cargar]);
   useEvento((e) => !e || (e.tipo === 'rutina' && e.id === Number(id)) || e.tipo === 'reporte', cargar);
-  if (error) return <><Cabecera titulo="Rutina" volver="/mis-tareas" /><div className="contenido"><div className="panel"><Vacio icono="alerta" titulo="No se pudo abrir" texto={error} accion={<Link className="btn" to="/">Ir al inicio</Link>} /></div></div></>;
-  if (!r) return <><Cabecera titulo="Rutina" volver="/mis-tareas" /><Cargando /></>;
+  if (error) return <><Cabecera titulo="Rutina" volver="/?ver=mios" /><div className="contenido"><div className="panel"><Vacio icono="alerta" titulo="No se pudo abrir" texto={error} accion={<Link className="btn" to="/">Ir al inicio</Link>} /></div></div></>;
+  if (!r) return <><Cabecera titulo="Rutina" volver="/?ver=mios" /><Cargando /></>;
   return (
     <>
-      <Cabecera titulo={r.codigo} sub={<NombreMotel id={r.unidadId} nombre={r.unidad} />} volver="/mis-tareas" />
+      <Cabecera titulo={r.codigo} sub={<NombreMotel id={r.unidadId} nombre={r.unidad} />} volver="/?ver=mios" />
       <div className="contenido estrecho">
         <section className="panel panel-cuerpo pila-chica">
           <Enlace to={`/ubicacion/${r.ubicacionId}`} className="lugar-grande">{lugarCorto(r)}<Icon n="der" t={18} /></Enlace>

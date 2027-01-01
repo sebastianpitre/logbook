@@ -3,17 +3,13 @@ import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import Icon from './Icon.jsx';
 import { abrirCapa, bloquearPagina } from './historia.js';
-import { Enlace } from './ventana.jsx';
-import { PillMotel, estiloMotel } from './motel.jsx';
 import { useApp } from '../estado.jsx';
 import { api, urlFoto, esSinConexion } from '../api.js';
 import { comprimirFoto } from './fotos.js';
 import { descartarFotos, fueDescartada } from './fotosGuardadas.js';
-import { EtiquetaUrgencia, PillDevuelto, Tiempo } from './urgencia.jsx';
 import { NOMBRE_ESTADO } from '@logica/constantes.js';
 import { tiempoEspera } from '@logica/tiempos.js';
 import { duracion, formatoFechaHora, ms } from '@logica/fechas.js';
-import { lugarCorto } from '@logica/unidades.js';
 import { quitarTildes } from '@logica/busqueda.js';
 import { SEGUNDOS_DESHACER } from '@logica/urgencia.js';
 
@@ -158,6 +154,7 @@ export function Visor({ id, onCerrar }) {
     return () => document.removeEventListener('keydown', t);
   }, []);
   const [v, setV] = useState({ e: 1, x: 0, y: 0 });
+  const [chica, setChica] = useState(false); // sin señal: la del cuadro, si ya se había visto
   const g = useRef({ dedos: new Map(), base: null, movio: false, ultimo: 0 });
   const poner = (n) => setV(n.e <= 1.02 ? { e: 1, x: 0, y: 0 } : { ...n, e: Math.min(6, n.e) });
   const medir = () => { const [a, b] = [...g.current.dedos.values()]; return b ? { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } : { d: 0, x: a.x, y: a.y }; };
@@ -184,7 +181,7 @@ export function Visor({ id, onCerrar }) {
   return createPortal(
     <div className="visor" role="dialog" aria-modal="true" aria-label="Foto ampliada" onPointerDown={bajar} onPointerMove={mover} onPointerUp={soltar} onPointerCancel={soltar}
       onWheel={(e) => poner({ ...v, e: v.e * (e.deltaY < 0 ? 1.2 : 1 / 1.2) })}>
-      <img src={urlFoto(id)} alt="Foto ampliada" draggable={false} style={{ transform: `translate(${v.x}px, ${v.y}px) scale(${v.e})` }} />
+      <img src={urlFoto(id, chica ? 3 : false)} onError={() => setChica(true)} alt="Foto ampliada" draggable={false} style={{ transform: `translate(${v.x}px, ${v.y}px) scale(${v.e})` }} />
       <button className="btn btn-icono" onClick={onCerrar} aria-label="Cerrar"><Icon n="cerrar" /></button>
       <span className="visor-zoom"><button className="btn btn-icono" onClick={() => poner({ ...v, e: v.e / 1.6 })} aria-label="Alejar"><Icon n="menos" /></button><button className="btn btn-icono" onClick={() => poner({ ...v, e: v.e * 1.6 })} aria-label="Acercar"><Icon n="mas" /></button></span>
     </div>, document.body);
@@ -302,41 +299,6 @@ export function CampoFotos({ fotos, setFotos, max = 3, min = 1, compacto = false
 }
 export const fotosListas = (fotos) => fotos.length > 0 && fotos.every((f) => f.estado === 'listo');
 export const idsFotos = (fotos) => fotos.filter((f) => f.estado === 'listo').map((f) => f.id);
-
-// ---------- Tarjeta de un pendiente (tablero, mis tareas, historial)
-/** §2 Primero el lugar, luego el daño y el tiempo; el código va al final. La franja y la etiqueta son del motel. `conUrgencia`: no hace falta donde ya se agrupa por urgencia. */
-export function TarjetaReporte({ r, nueva = false, serie = null, conMotel = true, conUrgencia = true, children }) {
-  const { unidad, unidadesActivas } = useApp();
-  const u = unidad(r.unidadId) || {};
-  const abierto = !['verificado', 'anulado'].includes(r.estado);
-  return (
-    <div className="tarjeta-caja">
-      <Enlace to={`/pendiente/${r.id}`} serie={serie} className={`tarjeta con-motel ${nueva ? 'nueva' : ''}`} style={estiloMotel(u.color)}>
-        {r.fotoId ? <Foto id={r.fotoId} mini className="mini-foto" alt="" /> : <div className="mini-foto"><Icon n={r.categoriaIcono || 'herramienta'} t={28} /></div>}
-        <div className="tarjeta-cuerpo">
-          <div className="linea1">
-            <strong className="lugar cortar">{lugarCorto(r)}</strong>
-            {conMotel && unidadesActivas.length > 1 && <PillMotel id={r.unidadId} nombre={u.nombre || r.unidad} className="suave" />}
-          </div>
-          <div className="titulo">{r.titulo}</div>
-          <div className="linea-datos">
-            {conUrgencia && <EtiquetaUrgencia codigo={r.prioridad} />}
-            {r.fueraDeServicio && abierto && <span className="pill fuera"><Icon n="bloqueo" t={12} />Fuera de servicio</span>}
-            {!['reportado', 'asignado', 'en_espera'].includes(r.estado) && !(r.devuelto && r.estado === 'reabierto') && <PillEstado estado={r.estado} />}
-            <PillDevuelto r={r} />
-          </div>
-          <div className="linea4 tenue">
-            <Tiempo r={r} />
-            <span className="cortar">{r.estado === 'terminado' ? (r.revisa ? `Espera a ${r.revisa}` : '') : r.responsable || 'Sin asignar'}</span>
-            {r.nComentarios > 0 && <span><Icon n="chat" t={13} style={{ verticalAlign: '-2px' }} /> {r.nComentarios}</span>}
-            <span className="codigo">{r.codigo}</span>
-          </div>
-        </div>
-      </Enlace>
-      {children}
-    </div>
-  );
-}
 
 export const lugarDe = (r) => (r.ubicacionClase === 'habitacion' ? `Habitación ${r.ubicacion}` : r.ubicacion);
 export const numero = (n, d = 0) => new Intl.NumberFormat('es-CO', { maximumFractionDigits: d }).format(n || 0);

@@ -1,5 +1,6 @@
 // Tablero de pendientes: por atender, por revisar y cerrados. Lo por atender va por urgencia y, en cada una, primero lo vencido
 // (solicitud del 01/01/2027, §5). Abre siempre en «Todos»; el motel y los filtros van en la dirección y no cambian las demás pantallas.
+// Es el inicio de mantenimiento: «Míos» reemplaza a Mis tareas, y en cada tarjeta va la foto y el botón que sigue.
 import { useJalarParaActualizar } from '../ui/jalar.jsx';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -12,17 +13,20 @@ import { TareasProximas } from '../ui/cronograma.jsx';
 import { ChipsMotel, FranjaMotel, PillMotel, TituloMotel } from '../ui/motel.jsx';
 import { SelectorUbicacion, nombreLugar } from '../ui/lugares.jsx';
 import { Enlace, useAbrir } from '../ui/ventana.jsx';
-import { BarraSeleccion, Pestanas } from '../ui/piezas.jsx';
+import { BarraSeleccion, MenuPuntos, Pestanas } from '../ui/piezas.jsx';
+import { BotonONombre, FotoTarjeta, TarjetaReporte } from '../ui/tareas.jsx';
+import { RutinasHoy } from '../ui/rutinas.jsx';
 import { EtiquetaUrgencia, PillDevuelto, Tiempo, estiloUrgencia } from '../ui/urgencia.jsx';
-import { useAcciones } from '../ui/acciones.jsx';
+import { opcionesAccion, useAcciones } from '../ui/acciones.jsx';
+import { useCierresPorEnviar } from '../ui/cola.js';
 import { guardarCopia, leerCopia } from '../ui/copia.js';
 import { alLiberar } from '../ui/historia.js';
-import { Cargando, Modal, PillEstado, TarjetaReporte, Vacio, fechaHora, pesos, useAvisos, useEscritorio } from '../ui/componentes.jsx';
+import { Cargando, Modal, PillEstado, Vacio, fechaHora, pesos, useAvisos, useEscritorio } from '../ui/componentes.jsx';
 import { estadoPush, activarPush } from '../pwa.js';
 import { NOMBRE_ESTADO, PENDIENTES } from '@logica/constantes.js';
 import { semaforo } from '@logica/tiempos.js';
-import { accionesDisponibles } from '@logica/flujo.js';
-import { SOLO, URGENCIAS, compararUrgencia, cumpleSolo, tiempoCorto } from '@logica/urgencia.js';
+import { accionTarjeta, accionesDisponibles, esSuTrabajo } from '@logica/flujo.js';
+import { SOLO, URGENCIAS, compararUrgencia, cumpleSolo, juntarHabitaciones, tiempoCorto } from '@logica/urgencia.js';
 import { lugarCorto } from '@logica/unidades.js';
 import { compararNombres } from '@logica/orden.js';
 import { formatoFecha } from '@logica/fechas.js';
@@ -37,13 +41,24 @@ const VISTAS = [
 ];
 const CAMPOS = ['estado', 'prioridad', 'categoria', 'ubicacion', 'responsable', 'reportadoPor', 'desde', 'hasta', 'solo'];
 const DE_AQUI = ['prioridad', 'solo']; // en lo abierto no van al servidor: se filtran aquí, para poder decir cuántos hay en cada urgencia
+// Los botones de arriba de la lista, para quien hace el trabajo: [clave en la dirección (`ver`), nombre, cuáles]
+const VER = {
+  abiertos: [['', 'Todos', () => true], ['mios', 'Míos', (r, u) => r.responsableId === u.id], ['libres', 'Sin tomar', (r) => !r.responsableId]],
+  verificar: [['', 'Todos', () => true], ['mios', 'Terminados por mí', (r, u) => esSuTrabajo(r, u)]],
+};
+/** Los enlaces y vistas guardadas de antes («responsable=yo», «solo=sin») pasan a ser el botón que les corresponde. */
+function leerVer(vista, ver, f) {
+  const solo = f.solo.split(',').filter(Boolean);
+  const v = ver || (f.responsable === 'yo' ? 'mios' : f.responsable === 'sin' || solo.includes('sin') ? 'libres' : '');
+  return [VER[vista].some(([k]) => k === v) ? v : '', { ...f, responsable: ['yo', 'sin'].includes(f.responsable) ? '' : f.responsable, solo: solo.filter((k) => k !== 'sin').join(',') }];
+}
 const VISTAS_FIJAS = [
-  { n: 'Míos', i: 'persona', p: 'responsable=yo' }, { n: 'Sin asignar', i: 'mano', p: 'solo=sin' }, { n: 'Vencidos', i: 'reloj', p: 'solo=vencidos' },
+  { n: 'Míos', i: 'persona', p: 'responsable=yo', boton: true }, { n: 'Sin asignar', i: 'mano', p: 'solo=sin', boton: true }, { n: 'Vencidos', i: 'reloj', p: 'solo=vencidos' },
   { n: 'Muy urgentes', i: 'alerta', p: 'prioridad=muy_urgente' }, { n: 'Esperando repuesto', i: 'caja', p: 'solo=repuesto' }, { n: 'Fuera de servicio', i: 'bloqueo', p: 'solo=fuera' },
 ];
 
 export default function Tablero() {
-  const { catalogo, ahora, puede, tiene, usuario, unidad, prioridad, categoria, ubicacion } = useApp();
+  const { catalogo, ahora, enLinea, puede, tiene, rol, usuario, unidad, prioridad, categoria, ubicacion } = useApp();
   const [unidadId, setUnidadId] = useUnidadPantalla();
   const escritorio = useEscritorio();
   // 7.7 Tabla para el computador: se ordena por cualquier columna. Se elige en «⋯»
@@ -58,9 +73,15 @@ export default function Tablero() {
   const [params, setParams] = useSearchParams();
   const vista = VISTAS.find((v) => v.k === params.get('vista')) || VISTAS[0];
   // Las direcciones de antes («?vista=vencidos») siguen sirviendo: ahora son un filtro
-  const filtros = Object.fromEntries(CAMPOS.map((c) => [c, params.get(c) || (c === 'solo' && SOLO[params.get('vista')] ? params.get('vista') : '')]));
+  const puestos = Object.fromEntries(CAMPOS.map((c) => [c, params.get(c) || (c === 'solo' && SOLO[params.get('vista')] ? params.get('vista') : '')]));
+  // Lo abierto se trae de todos los moteles (así se sabe cuántos hay en cada uno); cambiar de motel, de botón o de estado no consulta de nuevo
+  const local = !!vista.filtro && !puestos.estado;
+  const conVer = tiene('pendientes.trabajar');
+  const [ver, filtros] = conVer && local ? leerVer(vista.k, params.get('ver') || '', puestos) : ['', puestos];
+  const porEnviar = useCierresPorEnviar();
   const q = params.get('q') || '';
   const [texto, setTexto] = useState(q);
+  const [buscando, setBuscando] = useState(!!q); // en el celular el campo sale al tocar la lupa
   const [datos, setDatos] = useState(null);
   const [error, setError] = useState('');
   const [verFiltros, setVerFiltros] = useState(false);
@@ -75,13 +96,13 @@ export default function Tablero() {
   const anteriores = useRef(null);
   const pedido = useRef(null);
 
-  // Lo abierto se trae de todos los moteles (así se sabe cuántos hay en cada uno); cambiar de motel o de estado no consulta de nuevo
-  const local = !!vista.filtro && !filtros.estado;
   const conUnidad = local ? null : unidadId;
   const kFiltros = qs(local ? { ...filtros, ...Object.fromEntries(DE_AQUI.map((k) => [k, ''])) } : filtros);
   const consulta = useMemo(() => qs({ ...(local ? { estado: 'abiertos' } : vista.q), ...Object.fromEntries(new URLSearchParams(kFiltros)), unidad: conUnidad, q, limite: local ? 1000 : null }),
     [local, vista, kFiltros, conUnidad, q]);
-  const documento = qs({ ...vista.q, ...Object.fromEntries(Object.entries(filtros).filter(([, v]) => v)), unidad: unidadId, q });
+  const documento = qs({ ...vista.q, ...Object.fromEntries(Object.entries(filtros).filter(([, v]) => v)), unidad: unidadId, q, ver });
+  // Lo de todos los días queda aparte, para que sin señal siga a la mano aunque después se haya mirado otra cosa
+  const copia = local && !kFiltros && !q ? 'tablero' : 'tablero-consulta';
 
   const cargar = useCallback(async () => {
     pedido.current?.abort();
@@ -97,11 +118,11 @@ export default function Tablero() {
       }
       anteriores.current = new Set(r.filas.map((x) => `${x.id}|${x.actualizado}`));
       setDatos(r); setError('');
-      guardarCopia(usuario.id, 'tablero', consulta, r);
+      guardarCopia(usuario.id, copia, consulta, r);
     } catch (e) { if (!esCancelada(e)) setError(e.message); }
-  }, [consulta, usuario.id]);
+  }, [consulta, copia, usuario.id]);
   // §13 Primero lo último que se vio; lo de ahora llega por detrás
-  useEffect(() => { anteriores.current = null; setDatos(leerCopia(usuario.id, 'tablero', consulta)?.d || null); setSel((s) => (s ? new Set() : s)); cargar(); return () => pedido.current?.abort(); }, [cargar]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { anteriores.current = null; setDatos(leerCopia(usuario.id, copia, consulta)?.d || null); setSel((s) => (s ? new Set() : s)); cargar(); return () => pedido.current?.abort(); }, [cargar]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { api.get('/api/responsables').then(setResponsables).catch(() => {}); }, []);
   const indicadorJalar = useJalarParaActualizar(cargar);
   const espera = useRef(null);
@@ -122,22 +143,32 @@ export default function Tablero() {
   const delMotel = useCallback((r) => !unidadId || r.unidadId === unidadId, [unidadId]);
   const deUrgencia = useCallback((r) => !local || !filtros.prioridad || filtros.prioridad.split(',').includes(r.prioridad), [local, filtros.prioridad]);
   const deEstaVista = useMemo(() => (datos?.filas || []).filter((r) => !local || (vista.filtro(r) && cumpleSolo(r, filtros.solo, ahora))), [datos, vista, ahora, local, filtros.solo]);
-  const todas = useMemo(() => deEstaVista.filter(deUrgencia), [deEstaVista, deUrgencia]);
+  const cumpleVer = useCallback((r, k = ver) => !k || VER[vista.k].find((x) => x[0] === k)[2](r, usuario), [ver, vista, usuario]);
+  const todas = useMemo(() => deEstaVista.filter((r) => deUrgencia(r) && cumpleVer(r)), [deEstaVista, deUrgencia, cumpleVer]);
   const filas = useMemo(() => todas.filter(delMotel), [todas, delMotel]);
   const porMotel = useMemo(() => { if (!local || !datos) return null; const m = new Map(); for (const r of todas) m.set(r.unidadId, (m.get(r.unidadId) || 0) + 1); return m; }, [todas, local, datos]);
-  const porUrgencia = useMemo(() => { const m = {}; for (const r of deEstaVista) if (delMotel(r)) m[r.prioridad] = (m[r.prioridad] || 0) + 1; return m; }, [deEstaVista, delMotel]);
+  const porUrgencia = useMemo(() => { const m = {}; for (const r of deEstaVista) if (delMotel(r) && cumpleVer(r)) m[r.prioridad] = (m[r.prioridad] || 0) + 1; return m; }, [deEstaVista, delMotel, cumpleVer]);
+  const porVer = (k) => deEstaVista.filter((r) => delMotel(r) && deUrgencia(r) && cumpleVer(r, k)).length;
   const cuantos = (v) => (local && datos && v.filtro ? datos.filas.filter((r) => delMotel(r) && v.filtro(r)).length : 0);
   const recientes = vista.q.orden === 'recientes';
+  // { k, tipo, filas }: por urgencia o por motel y, dentro de cada grupo, lo de una misma habitación seguido. Antes de todo va lo
+  // que no puede esperar turno: en «Míos», lo devuelto; en Por revisar, lo que esta persona reportó y debe decir si quedó bien
   const grupos = useMemo(() => {
-    if (recientes) return [[null, filas]];
+    if (recientes) return [{ k: '', tipo: '', filas }];
     const l = [...filas].sort((a, b) => compararUrgencia(a, b, ahora));
-    const de = (campo, ids) => ids.map((id) => [id, l.filter((r) => r[campo] === id)]).filter(([, x]) => x.length);
-    if (agrupar === 'motel') return unidadId ? [[unidadId, l]] : de('unidadId', catalogo.unidades.map((u) => u.id));
-    return de('prioridad', URGENCIAS.map((u) => u.codigo));
-  }, [filas, recientes, agrupar, unidadId, catalogo.unidades, ahora]);
-  const ordenadas = grupos.flatMap(([, l]) => l);
+    const meToca = (r) => !['recepcion', 'admin'].includes(rol) && r.reportadoPorId === usuario.id && accionesDisponibles(r, usuario).includes('verificar');
+    const aparte = vista.k === 'verificar' ? meToca : ver === 'mios' ? (r) => r.devuelto : () => false;
+    const primero = l.filter(aparte), resto = l.filter((r) => !aparte(r));
+    const de = (tipo, campo, ids) => ids.map((id) => ({ k: id, tipo, filas: juntarHabitaciones(resto.filter((r) => r[campo] === id)) }));
+    return [{ k: vista.k === 'verificar' ? '¿Quedó bien? Le toca a usted' : 'Devuelto: sigue dañado', tipo: 'aparte', filas: primero },
+      ...(agrupar === 'motel' ? de('motel', 'unidadId', catalogo.unidades.map((u) => u.id)) : de('urgencia', 'prioridad', URGENCIAS.map((u) => u.codigo)))].filter((g) => g.filas.length);
+  }, [filas, recientes, agrupar, catalogo.unidades, ahora, vista, ver, rol, usuario]);
+  const ordenadas = grupos.flatMap((g) => g.filas);
   const serie = ordenadas.map((r) => `/pendiente/${r.id}`);
   const otros = local && unidadId ? todas.length - filas.length : 0;
+  // En el celular, si lo muy urgente sin asignar ya es lo primero de la lista, la franja lo repetiría y quitaría espacio
+  const sinAsignar = datos?.arriba?.sinAsignar || [];
+  const yaArriba = !escritorio && sinAsignar.every((x) => ordenadas.slice(0, 3).some((r) => r.id === x.id));
 
   const ub = filtros.ubicacion && ubicacion(Number(filtros.ubicacion));
   const fichas = [
@@ -154,12 +185,26 @@ export default function Tablero() {
   ].filter(Boolean);
 
   const [ejecutar, dialogo] = useAcciones(() => cargar(), (x) => setDatos((d) => d && ({ ...d, filas: d.filas.map((y) => (y.id === x.id ? { ...y, ...x } : y)) })));
+  const deTarjeta = (r) => {
+    const accion = accionTarjeta(r, usuario);
+    // Asignar y lo demás de quien reparte el trabajo, en «⋯»
+    const otras = puedeAsignar && PENDIENTES.includes(r.estado) ? accionesDisponibles(r, usuario).filter((a) => ['asignar', 'prioridad', 'esperar', 'devolver'].includes(a)) : [];
+    const opciones = opcionesAccion(r, otras, accion, ejecutar);
+    return { accion, onAccion: ejecutar, porEnviar: porEnviar.get(r.id), menu: opciones.length > 0 && <MenuPuntos titulo={`Más opciones: ${lugarCorto(r)}, ${r.titulo}`} className="btn btn-icono btn-fantasma menu-tarjeta" opciones={opciones} /> };
+  };
+  const libres = ver === 'mios' && vista.k === 'abiertos' ? porVer('libres') : 0;
   const filtrado = fichas.length > 0 || !!q || !!filtros.prioridad;
   const elegir = (id) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const exportar = async () => {
     const { exportarLista } = await import('../ui/exportar.js');
     exportarLista(filas, catalogo).catch((e) => avisar(e.message, 'error'));
   };
+
+  const selector = conVer && local && (
+    <div className="selector-ver" role="group" aria-label="Cuáles pendientes">
+      {VER[vista.k].map(([k, t]) => <button key={k || 'todos'} type="button" aria-pressed={ver === k} onClick={() => fijar({ ver: k, responsable: filtros.responsable, solo: filtros.solo })}>{t} <b>{datos ? porVer(k) : ''}</b></button>)}
+    </div>
+  );
 
   return (
     <>
@@ -173,26 +218,31 @@ export default function Tablero() {
           { i: 'tabla', t: 'Descargar Excel', onClick: exportar, off: filas.length ? null : 'No hay pendientes en la lista' },
           { i: 'descargar', t: 'Descargar PDF', onClick: () => abrirDocumento(`/api/reportes/pdf?${documento}`, { descargar: true }).catch((e) => avisar(e.message, 'error')), off: filas.length ? null : 'No hay pendientes en la lista' },
           { i: 'imprimir', t: 'Imprimir', onClick: () => abrirDocumento(`/api/reportes/pdf?${documento}`).catch((e) => avisar(e.message, 'error')), off: filas.length ? null : 'No hay pendientes en la lista' },
-        ]} />
-      <div className="contenido">
-        <LoDeArriba d={datos?.arriba} sinRevisar={vista.k === 'verificar'} onVer={() => fijar(Object.fromEntries([...CAMPOS, 'vista', 'q'].map((k) => [k, k === 'vista' ? 'verificar' : ''])))} onAsignar={ejecutar} />
-        <BannerAvisos />
-        <Pestanas nombre="Pendientes" className="pestanas-tablero" valor={filtros.estado ? '' : vista.k} onCambio={(k) => fijar({ vista: k === 'abiertos' ? '' : k, estado: '', solo: '' })}
+        ]}>
+        {!escritorio && <>
+          <button type="button" className="btn btn-icono btn-fantasma" aria-expanded={buscando} aria-label={buscando ? 'Cerrar la búsqueda' : 'Buscar pendientes'} onClick={() => { if (buscando) setTexto(''); setBuscando(!buscando); }}><Icon n={buscando ? 'cerrar' : 'buscar'} /></button>
+          <button type="button" className="btn btn-icono btn-fantasma con-punto" aria-label={fichas.length ? `Filtros: ${fichas.length} puestos` : 'Filtros'} onClick={() => setVerFiltros(true)}><Icon n="filtro" />{fichas.length > 0 && <span className="punto-rojo">{fichas.length}</span>}</button>
+        </>}
+      </Cabecera>
+      <div className="contenido tablero">
+        <LoDeArriba d={datos?.arriba} sinFranja={yaArriba} onUrgentes={escritorio ? null : () => fijar({ ...Object.fromEntries(CAMPOS.map((k) => [k, ''])), vista: '', q: '', ver: conVer ? 'libres' : '', solo: conVer ? '' : 'sin', prioridad: 'muy_urgente' })} sinRevisar={vista.k === 'verificar' || !(['recepcion', 'admin'].includes(rol) || ver === 'mios')} onVer={() => fijar(Object.fromEntries([...CAMPOS, 'vista', 'q'].map((k) => [k, k === 'vista' ? 'verificar' : ''])))} onAsignar={ejecutar} />
+        {(escritorio || !conVer || ver === 'mios') && <BannerAvisos />}
+        <Pestanas nombre="Pendientes" className="pestanas-tablero" valor={filtros.estado ? '' : vista.k} onCambio={(k) => fijar({ vista: k === 'abiertos' ? '' : k, estado: '', solo: '', ver: VER[k]?.some((x) => x[0] === ver) ? ver : '', responsable: filtros.responsable })}
           opciones={VISTAS.filter((v) => !v.oculta).map((v) => [v.k, v.t, cuantos(v)])} />
+        {!escritorio && selector}
         {local && <CajasUrgencia cuenta={porUrgencia} valor={filtros.prioridad} onCambio={(p) => fijar({ prioridad: p })} />}
         <div className="barra-pegada pila-chica">
-          <div className="fila barra-tablero">
+          {(escritorio || buscando) && <div className="fila barra-tablero">
+            {escritorio && selector}
             <label className="crece buscar-tablero">
               <span className="oculto-visual">Buscar</span>
               <Icon n="buscar" t={18} />
-              <input className="entrada" type="search" placeholder="Buscar: hab 29, ducha, recepción…" title="Buscar por motel, habitación, daño, persona o número" value={texto} onChange={(e) => setTexto(e.target.value)} />
+              <input className="entrada" type="search" placeholder="Buscar: hab 29, ducha, recepción…" title="Buscar por motel, habitación, daño, persona o número" value={texto} autoFocus={!escritorio && !q} onChange={(e) => setTexto(e.target.value)} />
             </label>
-            {catalogo.unidades.length > 1 && !enTabla && !recientes && <label className="agrupar"><span className="solo-escritorio">Agrupar:</span>
+            {escritorio && catalogo.unidades.length > 1 && !enTabla && !recientes && <label className="agrupar"><span>Agrupar:</span>
               <select value={agrupar} onChange={(e) => setAgrupar(e.target.value)} aria-label="Agrupar por"><option value="urgencia">Urgencia</option><option value="motel">Motel</option></select><Icon n="abajo" t={16} /></label>}
-            <button className="btn" onClick={() => setVerFiltros(true)} aria-label="Filtros">
-              <Icon n="filtro" /><span className="solo-escritorio">Filtros</span>{fichas.length > 0 && <span>({fichas.length})</span>}
-            </button>
-          </div>
+            {escritorio && <button className="btn" onClick={() => setVerFiltros(true)}><Icon n="filtro" />Filtros{fichas.length > 0 && <span>({fichas.length})</span>}</button>}
+          </div>}
           <ChipsMotel valor={unidadId} onCambio={setUnidadId} conteos={porMotel} todas="Todos" soloCon />
           {fichas.length > 0 && (
             <div className="chips" aria-label="Filtros puestos">
@@ -202,20 +252,22 @@ export default function Tablero() {
           )}
         </div>
         <FranjaMotel valor={unidadId} onCambio={setUnidadId} otros={otros} />
-        {error && <div className="banda peligro"><Icon n="alerta" />{error}</div>}
+        {conVer && <RutinasHoy unidadId={unidadId} oculto={!(ver === 'mios' && vista.k === 'abiertos' && !filtrado)} />}
+        {error && !(datos && !enLinea) && <div className="banda peligro"><Icon n="alerta" />{error}</div>}
         {!datos && !error ? <Cargando /> : filas.length === 0 ? (
-          <div className="panel"><Vacio titulo={filtrado ? 'Nada coincide con la búsqueda' : vista.k === 'abiertos' ? 'Todo al día' : 'No hay pendientes aquí'}
-            texto={otros > 0 ? `Hay ${plural(otros, 'pendiente', 'pendientes')} en otros moteles.` : vista.k === 'abiertos' && !filtrado ? 'No hay daños pendientes. Cuando alguien reporte uno, aparecerá aquí al instante.' : null}
+          <div className="panel"><Vacio titulo={filtrado ? 'Nada coincide con la búsqueda' : ver === 'mios' ? (vista.k === 'abiertos' ? 'No tiene daños a su cargo' : 'No tiene arreglos por revisar') : ver === 'libres' ? 'Todo tiene quién lo atienda' : vista.k === 'abiertos' ? 'Todo al día' : 'No hay pendientes aquí'}
+            texto={otros > 0 ? `Hay ${plural(otros, 'pendiente', 'pendientes')} en otros moteles.` : ver === 'mios' && !filtrado ? (vista.k === 'abiertos' ? 'Tome uno de los que nadie tiene, o espere a que le asignen.' : null) : vista.k === 'abiertos' && !filtrado && !ver ? 'No hay daños pendientes. Cuando alguien reporte uno, aparecerá aquí al instante.' : null}
             accion={filtrado ? <button className="btn" onClick={() => { setTexto(''); fijar({ q: '', ...Object.fromEntries(CAMPOS.map((c) => [c, ''])) }); }}>Limpiar</button>
-              : vista.k === 'abiertos' ? <Link to="/reportar" className="btn btn-accion"><Icon n="camara" />Reportar daño</Link> : null} /></div>
+              : libres > 0 ? <button className="btn btn-primario" onClick={() => fijar({ ver: 'libres', responsable: '', solo: '' })}>Ver {libres} sin tomar</button>
+              : vista.k === 'abiertos' && !ver ? <Link to="/reportar" className="btn btn-accion"><Icon n="camara" />Reportar daño</Link> : null} /></div>
         ) : enTabla ? <TablaPendientes filas={filas} nuevos={nuevos} agrupar={!unidadId && catalogo.unidades.length > 1} sel={conLote ? sel || new Set() : null} onElegir={elegir} onVarios={(ids, si) => setSel((s) => { const n = new Set(s); for (const id of ids) if (si) n.add(id); else n.delete(id); return n.size ? n : null; })} /> : (
-          grupos.map(([k, l]) => (
-            <section key={k || 'todo'} className={`grupo-lista ${k && agrupar === 'urgencia' ? 'grupo-urgencia' : ''}`} style={k && agrupar === 'urgencia' ? estiloUrgencia(k) : null}>
-              {k && !(agrupar === 'motel' && unidadId) && (agrupar === 'motel' ? <TituloMotel id={k} nota={plural(l.length, 'pendiente', 'pendientes')} />
-                : <h2 className="titulo-urgencia"><EtiquetaUrgencia codigo={k} /><small><b>{l.length}</b><span className="solo-escritorio"> {l.length === 1 ? 'pendiente' : 'pendientes'}</span></small></h2>)}
-              {escritorio ? <div className="filas-pendientes">{l.map((r) => <FilaPendiente key={r.id} r={r} nueva={nuevos.has(r.id)} serie={serie} conUrgencia={!k || agrupar === 'motel'} conMotel={!unidadId && agrupar !== 'motel'} sel={sel} onElegir={elegir} onAsignar={puedeAsignar ? ejecutar : null} />)}</div>
-                : <div className="lista-tarjetas">{l.map((r) => (sel ? <label key={r.id} className={`tarjeta-elegir ${sel.has(r.id) ? 'elegida' : ''}`}><input type="checkbox" checked={sel.has(r.id)} onChange={() => elegir(r.id)} aria-label={`Elegir ${r.codigo}`} /><span className="crece" inert=""><TarjetaReporte r={r} conMotel={agrupar !== 'motel'} conUrgencia={!k || agrupar === 'motel'} /></span></label>
-                  : <TarjetaReporte key={r.id} r={r} conMotel={agrupar !== 'motel'} conUrgencia={!k || agrupar === 'motel'} nueva={nuevos.has(r.id)} serie={serie} />))}</div>}
+          grupos.map(({ k, tipo, filas: l }) => (
+            <section key={k || 'todo'} className={`grupo-lista ${tipo === 'urgencia' ? 'grupo-urgencia' : ''}`} style={tipo === 'urgencia' ? estiloUrgencia(k) : null}>
+              {tipo === 'motel' ? !unidadId && <TituloMotel id={k} nota={plural(l.length, 'pendiente', 'pendientes')} />
+                : tipo && (<h2 className={`titulo-urgencia ${tipo === 'aparte' ? 'aparte' : ''}`}>{tipo === 'aparte' ? <span className="nombre-aparte"><Icon n={vista.k === 'verificar' ? 'doblecheck' : 'deshacer'} t={18} />{k}</span> : <EtiquetaUrgencia codigo={k} />}<small><b>{l.length}</b><span className="solo-escritorio"> {l.length === 1 ? 'pendiente' : 'pendientes'}</span></small></h2>)}
+              {escritorio ? <div className="filas-pendientes">{l.map((r) => <FilaPendiente key={r.id} r={r} nueva={nuevos.has(r.id)} serie={serie} conUrgencia={tipo !== 'urgencia'} conMotel={!unidadId && tipo !== 'motel'} sel={sel} onElegir={elegir} {...deTarjeta(r)} />)}</div>
+                : <div className="lista-tarjetas">{l.map((r) => (sel ? <label key={r.id} className={`tarjeta-elegir ${sel.has(r.id) ? 'elegida' : ''}`}><input type="checkbox" checked={sel.has(r.id)} onChange={() => elegir(r.id)} aria-label={`Elegir ${r.codigo}`} /><span className="crece" inert=""><TarjetaReporte r={r} conUrgencia={tipo !== 'urgencia'} /></span></label>
+                  : <TarjetaReporte key={r.id} r={r} conUrgencia={tipo !== 'urgencia'} nueva={nuevos.has(r.id)} serie={serie} {...deTarjeta(r)} />))}</div>}
             </section>
           ))
         )}
@@ -226,8 +278,8 @@ export default function Tablero() {
       </div>
       {dialogo}
       {lote && <DialogoLote accion={lote} filas={filas.filter((r) => sel?.has(r.id))} onCerrar={() => setLote('')} onListo={() => { setLote(''); setSel(null); cargar(); }} />}
-      {verFiltros && <Filtros filtros={filtros} unidadId={unidadId} vista={vista} q={q} responsables={responsables} filas={datos?.filas || []} onCerrar={() => setVerFiltros(false)} onAplicar={(f) => { setVerFiltros(false); alLiberar(() => fijar(f)); }} />}
-      {verVistas && <Vistas actual={params} onCerrar={() => setVerVistas(false)} onElegir={(p) => { setVerVistas(false); alLiberar(() => { const n = new URLSearchParams(p); setTexto(n.get('q') || ''); setParams(n, { replace: true }); }); }} />}
+      {verFiltros && <Filtros filtros={filtros} ver={ver} conVer={conVer && local} agrupar={!escritorio && catalogo.unidades.length > 1 && !recientes ? agrupar : null} unidadId={unidadId} vista={vista} q={q} responsables={responsables} filas={datos?.filas || []} onCerrar={() => setVerFiltros(false)} onAplicar={(f, a) => { setVerFiltros(false); if (a) setAgrupar(a); alLiberar(() => fijar({ ...f, ver: f.responsable ? '' : ver })); }} />}
+      {verVistas && <Vistas actual={params} conVer={conVer} onCerrar={() => setVerVistas(false)} onElegir={(p) => { setVerVistas(false); alLiberar(() => { const n = new URLSearchParams(p); setTexto(n.get('q') || ''); setParams(n, { replace: true }); }); }} />}
     </>
   );
 }
@@ -268,9 +320,10 @@ function DialogoLote({ accion, filas, onCerrar, onListo }) {
 }
 
 /** §8.5 Hoja de filtros: dice cuántos va a mostrar antes de cerrarla. */
-function Filtros({ filtros, unidadId, vista, q, responsables, filas, onCerrar, onAplicar }) {
+function Filtros({ filtros, ver, conVer, agrupar, unidadId, vista, q, responsables, filas, onCerrar, onAplicar }) {
   const { catalogo } = useApp();
   const [f, setF] = useState(filtros);
+  const [porGrupo, setPorGrupo] = useState(agrupar);
   const solo = f.solo ? f.solo.split(',') : [];
   const alternar = (k) => setF({ ...f, solo: (solo.includes(k) ? solo.filter((x) => x !== k) : [...solo, k]).join(',') });
   const [n, setN] = useState(null);
@@ -278,7 +331,7 @@ function Filtros({ filtros, unidadId, vista, q, responsables, filas, onCerrar, o
     const c = new AbortController();
     const t = setTimeout(() => {
       const puestos = Object.fromEntries(Object.entries(f).filter(([, v]) => v));
-      api.get(`/api/reportes?${qs({ ...vista.q, ...puestos, unidad: unidadId, q, limite: f.solo ? 1000 : 1 })}`, { signal: c.signal }).then((r) => setN(r.total)).catch(() => {});
+      api.get(`/api/reportes?${qs({ ...vista.q, ...puestos, unidad: unidadId, q, ver: f.responsable ? '' : ver, limite: f.solo ? 1000 : 1 })}`, { signal: c.signal }).then((r) => setN(r.total)).catch(() => {});
     }, 200);
     return () => { clearTimeout(t); c.abort(); };
   }, [f]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -292,13 +345,15 @@ function Filtros({ filtros, unidadId, vista, q, responsables, filas, onCerrar, o
   return (
     <Modal titulo="Filtros" onCerrar={onCerrar} sinPreguntar
       pie={<><button className="btn" onClick={() => setF(Object.fromEntries(CAMPOS.map((k) => [k, ''])))}>Limpiar</button>
-        <button className="btn btn-primario" onClick={() => onAplicar(f)}>{n == null ? 'Ver pendientes' : `Ver ${plural(n, 'pendiente', 'pendientes')}`}</button></>}>
+        <button className="btn btn-primario" onClick={() => onAplicar(f, porGrupo)}>{n == null ? 'Ver pendientes' : `Ver ${plural(n, 'pendiente', 'pendientes')}`}</button></>}>
+      {agrupar && <div className="campo"><span>Agrupar por</span><div className="chips" role="group" aria-label="Agrupar por">
+        {[['urgencia', 'Urgencia'], ['motel', 'Motel']].map(([k, t]) => <button key={k} type="button" className="chip" aria-pressed={porGrupo === k} onClick={() => setPorGrupo(k)}>{t}</button>)}</div></div>}
       {vista.filtro && <div className="campo"><span>Mostrar solo</span><div className="chips chips-envueltos">
-        {Object.entries(SOLO).filter(([k]) => vista.k === 'abiertos' || k === 'fuera').map(([k, x]) => <button key={k} type="button" className="chip" aria-pressed={solo.includes(k)} onClick={() => alternar(k)}>{x.t}</button>)}</div></div>}
+        {Object.entries(SOLO).filter(([k]) => (vista.k === 'abiertos' || k === 'fuera') && !(conVer && k === 'sin')).map(([k, x]) => <button key={k} type="button" className="chip" aria-pressed={solo.includes(k)} onClick={() => alternar(k)}>{x.t}</button>)}</div></div>}
       <div className="rejilla-campos">
         <label className="campo"><span>Urgencia</span>{sel('prioridad', catalogo.prioridades.map((p) => [p.codigo, p.nombre]), 'Todas')}</label>
         <label className="campo"><span>Categoría</span>{sel('categoria', catalogo.categorias.map((c) => [c.id, c.nombre]), 'Todas')}</label>
-        <label className="campo"><span>Responsable</span>{sel('responsable', [['yo', 'Yo'], ['sin', 'Sin asignar'], ...responsables.map((p) => [p.id, p.nombre])])}</label>
+        <label className="campo"><span>Responsable</span>{sel('responsable', [...(conVer ? [] : [['yo', 'Yo'], ['sin', 'Sin asignar']]), ...responsables.map((p) => [p.id, p.nombre])])}</label>
         <div className="campo"><span>Habitación o área</span><SelectorUbicacion unidadId={unidadId} valor={Number(f.ubicacion) || null} libre vacio="Todas" onCambio={(id) => setF({ ...f, ubicacion: id ? String(id) : '' })} /></div>
         <label className="campo"><span>Desde</span><input className="entrada" type="date" value={f.desde} onChange={(e) => setF({ ...f, desde: e.target.value })} /></label>
         <label className="campo"><span>Hasta</span><input className="entrada" type="date" value={f.hasta} onChange={(e) => setF({ ...f, hasta: e.target.value })} /></label>
@@ -309,7 +364,7 @@ function Filtros({ filtros, unidadId, vista, q, responsables, filas, onCerrar, o
 }
 
 /** §8.6 Vistas guardadas: las de siempre y las que cada persona guarda en este equipo. */
-function Vistas({ actual, onCerrar, onElegir }) {
+function Vistas({ actual, conVer, onCerrar, onElegir }) {
   const { usuario } = useApp();
   const clave = `logbook:vistas:${usuario.id}`;
   const [mias, setMias] = useState(() => leerLocal(clave, []) || []);
@@ -319,7 +374,7 @@ function Vistas({ actual, onCerrar, onElegir }) {
   return (
     <Modal titulo="Vistas" descripcion="Un toque y queda el tablero filtrado." onCerrar={onCerrar} sinPreguntar>
       <div className="pila-chica">
-        {VISTAS_FIJAS.map((v) => <button key={v.n} className="btn btn-bloque btn-izq" onClick={() => onElegir(v.p)}><Icon n={v.i} />{v.n}</button>)}
+        {VISTAS_FIJAS.filter((v) => !(conVer && v.boton)).map((v) => <button key={v.n} className="btn btn-bloque btn-izq" onClick={() => onElegir(v.p)}><Icon n={v.i} />{v.n}</button>)}
         {mias.map((v) => (
           <div key={v.n} className="fila">
             <button className="btn crece btn-izq" onClick={() => onElegir(v.p)}><Icon n="etiqueta" />{v.n}</button>
@@ -359,14 +414,15 @@ function BannerAvisos() {
 }
 
 /** §5.2 Siempre arriba: lo muy urgente que nadie ha tomado (hasta que alguien lo tome) y, para Recepción y Administrador, lo que espera su visto bueno. */
-function LoDeArriba({ d, sinRevisar, onVer, onAsignar }) {
+function LoDeArriba({ d, sinFranja, onUrgentes, sinRevisar, onVer, onAsignar }) {
   const { ahora, usuario } = useApp();
   if (!d) return null;
   const { sinAsignar: s, revisar: v } = d;
   const acciones = s.length ? accionesDisponibles(s[0], usuario) : [];
   const serie = v.filas.map((r) => `/pendiente/${r.id}`);
   return (<>
-    {s.length > 0 && (
+    {s.length > 0 && !sinFranja && onUrgentes && <button type="button" className="aviso-urgente una-linea" onClick={onUrgentes}><Icon n="alerta" t={20} /><strong className="crece">{s.length} muy urgente{s.length > 1 ? 's' : ''} sin asignar</strong><Icon n="der" t={18} /></button>}
+    {s.length > 0 && !sinFranja && !onUrgentes && (
       <section className="aviso-urgente" role="status">
         <Icon n="alerta" t={22} />
         <div className="crece"><strong>{s.length} muy urgente{s.length > 1 ? 's' : ''} sin asignar</strong>{s.slice(0, 3).map((r) => <Enlace key={r.id} to={`/pendiente/${r.id}`} serie={s.map((x) => `/pendiente/${x.id}`)}>{r.unidad}, {lugarCorto(r)}: {r.titulo}</Enlace>)}</div>
@@ -391,27 +447,26 @@ function CajasUrgencia({ cuenta, valor, onCambio }) {
     <div className="cajas-urgencia" role="group" aria-label="Filtrar por urgencia">
       {URGENCIAS.map((u) => {
         const n = cuenta[u.codigo] || 0;
-        return <button key={u.codigo} type="button" className={n ? '' : 'en-cero'} style={estiloUrgencia(u.codigo)} aria-pressed={valor === u.codigo} onClick={() => onCambio(valor === u.codigo ? '' : u.codigo)}><EtiquetaUrgencia codigo={u.codigo} /><b>{n}</b></button>;
+        return <button key={u.codigo} type="button" title={u.nombre} className={n ? '' : 'en-cero'} style={estiloUrgencia(u.codigo)} aria-pressed={valor === u.codigo} onClick={() => onCambio(valor === u.codigo ? '' : u.codigo)}><EtiquetaUrgencia codigo={u.codigo} /><b>{n}</b></button>;
       })}
     </div>
   );
 }
 
-/** Una línea por pendiente en el computador: motel, lugar, daño, tiempo, responsable y número. */
-function FilaPendiente({ r, nueva, serie, conUrgencia, conMotel, sel, onElegir, onAsignar }) {
-  const { usuario } = useApp();
+/** Una línea por pendiente en el computador: foto, motel, lugar, daño, tiempo, el botón que sigue (o quién lo tiene) y número. */
+function FilaPendiente({ r, nueva, serie, conUrgencia, conMotel, sel, onElegir, accion, onAccion, porEnviar, menu }) {
   const cerrado = ['verificado', 'anulado'].includes(r.estado);
-  const asignar = !r.responsableId && onAsignar && accionesDisponibles(r, usuario).includes('asignar');
   return (
     <div className={`fila-pendiente ${nueva ? 'nueva' : ''} ${sel?.has(r.id) ? 'elegida' : ''} ${conUrgencia ? 'con-urgencia' : ''} ${conMotel ? '' : 'sin-motel'}`}>
       {sel && <label className="celda-elegir"><input type="checkbox" checked={sel.has(r.id)} onChange={() => onElegir(r.id)} aria-label={`Elegir ${r.codigo}`} /></label>}
+      <FotoTarjeta r={r} />
       {conUrgencia && <span><EtiquetaUrgencia codigo={r.prioridad} /></span>}
       {conMotel && <span><PillMotel id={r.unidadId} nombre={r.unidad} className="suave" /></span>}
       <strong className="lugar-fila">{lugarCorto(r)}{r.fueraDeServicio && !cerrado && <span className="pill fuera" title="Fuera de servicio"><Icon n="bloqueo" t={12} />F. S.</span>}</strong>
       <Enlace to={`/pendiente/${r.id}`} serie={serie} className="dano-fila" title={r.titulo}><span className="cortar">{r.titulo}</span><PillDevuelto r={r} /></Enlace>
       <Tiempo r={r} />
-      {r.estado === 'terminado' ? <span className="cortar tenue" title={r.revisa ? `Espera a ${r.revisa}` : ''}>{r.revisa ? `Espera a ${r.revisa}` : ''}</span>
-        : asignar ? <span><button type="button" className="enlace" onClick={() => onAsignar('asignar', r)}>Asignar</button></span> : <span className="cortar" title={r.responsable || ''}>{r.responsable || <span className="tenue">Sin asignar</span>}</span>}
+      <span className="accion-fila">{r.estado === 'terminado' ? <span className="cortar tenue" title={r.revisa ? `Espera a ${r.revisa}` : ''}>{r.revisa ? `Espera a ${r.revisa}` : ''}</span>
+        : <BotonONombre r={r} accion={accion} onAccion={onAccion} porEnviar={porEnviar} />}{menu}</span>
       <span className="codigo">{r.codigo}</span>
     </div>
   );

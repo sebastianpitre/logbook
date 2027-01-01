@@ -1,4 +1,4 @@
-// 13.5 Deslizar hacia abajo desde el tope de la página para actualizar (Tablero, Avisos y Mis tareas).
+// 13.5 Deslizar hacia abajo desde el tope de la página para actualizar (Tablero y Avisos).
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Icon from './Icon.jsx';

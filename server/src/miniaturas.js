@@ -6,8 +6,9 @@ import path from 'node:path';
 import { noEncontrado } from './errores.js';
 
 export const DIR_MINIATURAS = 'miniaturas';
-// m=1: listas y rejillas. m=2: la foto dentro de una ficha. Sin `m`, la original (solo al ampliarla)
-const TAMANOS = { 1: { lado: 480, sub: '', calidad: 72 }, 2: { lado: 1000, sub: 'media', calidad: 74 } };
+// m=1: listas y rejillas. m=2: la foto dentro de una ficha. m=3: el cuadro de la tarjeta del Tablero, de 20 KB como máximo.
+// Sin `m`, la original (solo al ampliarla)
+const TAMANOS = { 1: { lado: 480, sub: '', calidad: 72 }, 2: { lado: 1000, sub: 'media', calidad: 74 }, 3: { lado: 216, sub: 'tarjeta', calidad: 68, cuadro: true, tope: 20 * 1024 } };
 let sharp; // undefined: sin cargar; null: este servidor no la puede usar (se entrega la original)
 async function cargarSharp() {
   if (sharp === undefined) {
@@ -17,19 +18,22 @@ async function cargarSharp() {
 }
 const enCurso = new Map(); // dos pedidos de la misma foto a la vez hacen una sola
 
-async function crear(origen, destino, { lado, calidad }) {
+async function crear(origen, destino, { lado, calidad, cuadro = false, tope = Infinity }) {
   const s = await cargarSharp();
   if (!s) return false;
   const temporal = `${destino}.${process.pid}.tmp`;
   try {
     await fsp.mkdir(path.dirname(destino), { recursive: true });
-    await s(origen, { failOn: 'none' }).rotate().resize(lado, lado, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: calidad, mozjpeg: true }).toFile(temporal);
+    const img = s(origen, { failOn: 'none' }).rotate().resize(lado, lado, cuadro ? { fit: 'cover' } : { fit: 'inside', withoutEnlargement: true });
+    let q = calidad, foto = await img.clone().jpeg({ quality: q, mozjpeg: true }).toBuffer();
+    while (foto.length > tope && q > 20) { q -= 12; foto = await img.clone().jpeg({ quality: q, mozjpeg: true }).toBuffer(); }
+    await fsp.writeFile(temporal, foto);
     await fsp.rename(temporal, destino);
     return true;
   } catch { await fsp.rm(temporal, { force: true }).catch(() => {}); return false; }
 }
 
-/** Envía la versión pequeña de una imagen guardada en `dirFotos`; si no se puede hacer, la original. */
+/** Envía la versión pequeña de una imagen guardada en `dirFotos`; si no se puede hacer, la original (nunca en las tarjetas: ahí va el ícono). */
 export async function enviarFoto(reply, dirFotos, rel, m = '1') {
   const tam = TAMANOS[m] || TAMANOS[1];
   const raiz = path.resolve(dirFotos);
@@ -43,5 +47,6 @@ export async function enviarFoto(reply, dirFotos, rel, m = '1') {
     hay = await enCurso.get(mini);
   }
   if (hay) return reply.header('Cache-Control', 'private, max-age=2592000, immutable').type('image/jpeg').send(fs.createReadStream(mini));
+  if (tam.tope) throw noEncontrado('La foto pequeña no se pudo hacer.');
   return reply.header('Cache-Control', 'private, max-age=3600').type(/\.png$/i.test(abs) ? 'image/png' : 'image/jpeg').send(fs.createReadStream(abs));
 }
