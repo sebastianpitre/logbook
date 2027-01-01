@@ -98,7 +98,7 @@ function opcionesBarra(rol, puede, usuario) {
     tareas: { a: '/mis-tareas', n: 'tareas', t: 'Mis tareas', ok: puede('misTareas') },
     cronograma: { a: '/cronograma', n: 'gantt', t: 'Cronograma', ok: puede('cronograma') },
     misReportes: { a: `/?reportadoPor=${usuario.id}`, n: 'lista', t: 'Mis reportes', ok: puede('tablero'), activa: (l) => l.pathname === '/' && l.search.includes(`reportadoPor=${usuario.id}`) },
-    verificar: { a: '/?vista=verificar', n: 'doblecheck', t: 'Por verificar', ok: puede('tablero') && puede('verificar'), activa: (l) => l.pathname === '/' && l.search.includes('vista=verificar') },
+    verificar: { a: '/?vista=verificar', n: 'doblecheck', t: 'Por revisar', ok: puede('tablero') && puede('verificar'), activa: (l) => l.pathname === '/' && l.search.includes('vista=verificar') },
     cuenta: { a: '/cuenta', n: 'persona', t: 'Mi cuenta', ok: true },
     ayuda: { a: '/ayuda', n: 'ayuda', t: 'Ayuda', ok: true },
   };
@@ -327,7 +327,7 @@ function ColaSinSenal() {
   const [enviando, setEnviando] = useState(false);
   useEffect(() => {
     const leer = () => listarCola().then(setCola);
-    const enviado = (e) => { avisar(e.detail.cronograma || e.detail.chequeo ? `Se envió lo guardado sin señal: ${e.detail.codigo}.` : `Se envió el reporte guardado sin señal: ${e.detail.codigo}.`); leer(); };
+    const enviado = (e) => { avisar(e.detail.cierre ? `Se envió el trabajo terminado sin señal: ${e.detail.codigo}.` : e.detail.cronograma || e.detail.chequeo ? `Se envió lo guardado sin señal: ${e.detail.codigo}.` : `Se envió el reporte guardado sin señal: ${e.detail.codigo}.`); leer(); };
     leer();
     window.addEventListener('logbook:cola', leer);
     window.addEventListener('logbook:cola-enviado', enviado);

@@ -185,7 +185,7 @@ function FormUnidad({ u, onCerrar, onGuardar }) {
               onClick={() => setD({ ...d, color: c.color })}>{d.color === c.color && <Icon n="check" t={18} />}<small>{usados.has(c.color) ? usados.get(c.color) : c.nombre}</small></button>
           ))}
         </div>
-        <small>No hay rojo, naranja, amarillo ni verde: esos significan prioridad o estado.</small></div>
+        <small>No hay rojo, naranja, amarillo ni verde: esos significan urgencia o estado.</small></div>
       {u.id && <label className="casilla-check"><input type="checkbox" checked={d.activa} onChange={(e) => setD({ ...d, activa: e.target.checked })} />Activa (desactivarla la oculta de los formularios; el historial se conserva)</label>}
     </Modal>
   );
@@ -300,7 +300,7 @@ function ItemsChequeo() {
   };
   return (
     <section className="panel">
-      <div className="panel-cab"><div><h2>Lista de chequeo</h2><p>Lo que se revisa en cada habitación. Cada ítem malo crea un pendiente con esta categoría y prioridad.</p></div>
+      <div className="panel-cab"><div><h2>Lista de chequeo</h2><p>Lo que se revisa en cada habitación. Cada ítem malo crea un pendiente con esta categoría y urgencia.</p></div>
         <button className="btn btn-primario" onClick={() => setEditar({ nombre: '', categoriaId: catalogo.categorias[0]?.id, prioridad: 'normal', clase: 'habitacion', activo: true })}><Icon n="mas" />Nuevo ítem</button></div>
       {!items ? <Cargando /> : (
         <ul className="lista-simple panel-cuerpo">
@@ -317,7 +317,7 @@ function ItemsChequeo() {
           <label className="campo"><span>Qué se revisa</span><input className="entrada" value={editar.nombre} onChange={(e) => setEditar({ ...editar, nombre: e.target.value })} maxLength={80} /></label>
           <div className="rejilla-campos">
             <label className="campo"><span>Categoría</span><select className="entrada" value={editar.categoriaId} onChange={(e) => setEditar({ ...editar, categoriaId: e.target.value })}>{catalogo.categorias.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}</select></label>
-            <label className="campo"><span>Prioridad si está malo</span><select className="entrada" value={editar.prioridad} onChange={(e) => setEditar({ ...editar, prioridad: e.target.value })}>{catalogo.prioridades.map((p) => <option key={p.codigo} value={p.codigo}>{p.nombre}</option>)}</select></label>
+            <label className="campo"><span>Urgencia si está malo</span><select className="entrada" value={editar.prioridad} onChange={(e) => setEditar({ ...editar, prioridad: e.target.value })}>{catalogo.prioridades.map((p) => <option key={p.codigo} value={p.codigo}>{p.nombre}</option>)}</select></label>
             <label className="campo"><span>Aplica a</span><select className="entrada" value={editar.clase} onChange={(e) => setEditar({ ...editar, clase: e.target.value })}><option value="habitacion">Habitaciones</option><option value="area">Áreas</option><option value="ambas">Ambas</option></select></label>
           </div>
           {editar.id && <label className="casilla-check"><input type="checkbox" checked={editar.activo} onChange={(e) => setEditar({ ...editar, activo: e.target.checked })} />Activo</label>}

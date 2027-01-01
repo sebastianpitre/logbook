@@ -12,7 +12,7 @@ import { LectorQR, rutaDeQR } from '../ui/lectorQR.jsx';
 import { alLiberar } from '../ui/historia.js';
 import Icon from '../ui/Icon.jsx';
 import { BotonDocumento } from '../ui/documentos.jsx';
-import { Materiales, materialesValidos } from '../ui/acciones.jsx';
+import { Materiales, materialesValidos } from '../ui/costos.jsx';
 import { CampoFotos, Cargando, Galeria, Modal, Vacio, fechaHora, idsFotos, normalizar, pesos, useAvisos } from '../ui/componentes.jsx';
 import { Avance, PillTarea, cuandoTexto } from '../ui/cronograma.jsx';
 import { lugarActivo } from '../ui/activos.jsx';
@@ -244,8 +244,8 @@ function RegistroActivo({ t, a, onCerrar, onListo, usuario }) {
           )}
           {plan.fotos !== 'no' && (
             <div className="rejilla-campos">
-              <div className="campo"><span>Foto antes{plan.fotos === 'obligatorias' ? ' *' : ''}</span>{r0?.fotosAntes?.length > 0 && <Galeria ids={r0.fotosAntes} />}{editable && <CampoFotos fotos={fotosAntes} setFotos={setFotosAntes} max={2} min={0} etiqueta="Foto antes" />}</div>
-              <div className="campo"><span>Foto después{plan.fotos === 'obligatorias' ? ' *' : ''}</span>{r0?.fotosDespues?.length > 0 && <Galeria ids={r0.fotosDespues} />}{editable && <CampoFotos fotos={fotosDespues} setFotos={setFotosDespues} max={2} min={0} etiqueta="Foto después" />}</div>
+              <div className="campo"><span>Foto antes{plan.fotos === 'obligatorias' ? ' *' : ''}</span>{r0?.fotosAntes?.length > 0 && <Galeria ids={r0.fotosAntes} />}{editable && <CampoFotos compacto fotos={fotosAntes} setFotos={setFotosAntes} max={2} min={0} etiqueta="Foto antes" />}</div>
+              <div className="campo"><span>Foto después{plan.fotos === 'obligatorias' ? ' *' : ''}</span>{r0?.fotosDespues?.length > 0 && <Galeria ids={r0.fotosDespues} />}{editable && <CampoFotos compacto fotos={fotosDespues} setFotos={setFotosDespues} max={2} min={0} etiqueta="Foto después" />}</div>
             </div>
           )}
           <div className="campo"><span>Materiales usados</span>
@@ -284,11 +284,11 @@ function CrearPendiente({ t, a, onCerrar, onListo, categorias }) {
   return (
     <Modal titulo="Crear pendiente" descripcion={`${a.codigo} · ${lugarActivo(a)} · queda ligado al activo y a la tarea`} onCerrar={onCerrar}
       pie={<><button className="btn" onClick={onCerrar}>Cancelar</button><button className="btn btn-primario" disabled={enviando || d.titulo.trim().length < 3 || !d.categoriaId || !fotos.length || fotos.some((f) => f.estado !== 'listo')} onClick={enviar}>Crear</button></>}>
-      <CampoFotos fotos={fotos} setFotos={setFotos} max={3} min={1} />
+      <CampoFotos compacto fotos={fotos} setFotos={setFotos} max={3} min={1} />
       <label className="campo"><span>Título</span><input className="entrada" value={d.titulo} onChange={(e) => setD({ ...d, titulo: e.target.value })} maxLength={80} /></label>
       <div className="rejilla-campos">
         <label className="campo"><span>Categoría</span><select className="entrada" value={d.categoriaId} onChange={(e) => setD({ ...d, categoriaId: e.target.value })}><option value="">Elegir…</option>{categorias.filter((c) => c.activa).map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}</select></label>
-        <label className="campo"><span>Prioridad</span><select className="entrada" value={d.prioridad} onChange={(e) => setD({ ...d, prioridad: e.target.value })}>{catalogo.prioridades.map((p) => <option key={p.codigo} value={p.codigo}>{p.nombre}</option>)}</select></label>
+        <label className="campo"><span>Urgencia</span><select className="entrada" value={d.prioridad} onChange={(e) => setD({ ...d, prioridad: e.target.value })}>{catalogo.prioridades.map((p) => <option key={p.codigo} value={p.codigo}>{p.nombre}</option>)}</select></label>
       </div>
       {a.ubicacionClase === 'habitacion' && <label className="casilla-check"><input type="checkbox" checked={d.fuera} onChange={(e) => setD({ ...d, fuera: e.target.checked })} />La habitación queda fuera de servicio (pasa a «Muy urgente»)</label>}
       <label className="campo"><span>Detalle (opcional)</span><textarea className="entrada" rows={2} value={d.descripcion} onChange={(e) => setD({ ...d, descripcion: e.target.value })} maxLength={1000} /></label>

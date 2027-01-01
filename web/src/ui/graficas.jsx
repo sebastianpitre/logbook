@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { numero } from './componentes.jsx';
+import { EtiquetaUrgencia } from './urgencia.jsx';
 
 function Globo({ g }) {
   if (!g) return null;
@@ -83,6 +84,7 @@ export function Leyenda({ series }) {
 }
 
 /** Barras horizontales en HTML. datos: [{ clave, nombre, n, color?, detalle? }]. §10 `onAbrir(d)`: la barra abre su lista. */
+/** `urgencia` en un dato: su nombre va con la etiqueta fija de esa urgencia. */
 export function BarrasLista({ datos, formato = (v) => numero(v), max, vacio = 'Sin datos en el periodo.', onAbrir = null }) {
   if (!datos.length) return <p className="tenue peq">{vacio}</p>;
   const tope = max ?? Math.max(1, ...datos.map((d) => d.n));
@@ -93,7 +95,7 @@ export function BarrasLista({ datos, formato = (v) => numero(v), max, vacio = 'S
         const T = toca ? 'button' : 'div';
         return (
           <T key={d.clave} className="item" {...(toca ? { type: 'button', onClick: () => onAbrir(d) } : {})} title={d.detalle || `${d.nombre}: ${formato(d.n)}`}>
-            <span className="nombre">{d.nombre}</span>
+            <span className="nombre">{d.urgencia ? <EtiquetaUrgencia codigo={d.urgencia} /> : d.nombre}</span>
             {/* §11.3 Una barra en 0 no dibuja nada */}
             <span className="barra-fondo">{d.n > 0 && <span style={{ width: `${Math.max(2, (100 * d.n) / tope)}%`, '--c': d.color || 'var(--serie-1)' }} />}</span>
             <span className="valor">{formato(d.n)}</span>

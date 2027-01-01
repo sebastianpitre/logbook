@@ -3,6 +3,7 @@
 import { useApp } from '../estado.jsx';
 import { Cabecera } from '../Marco.jsx';
 import { BotonApk, GuiaIphone } from '../ui/apk.jsx';
+import { EtiquetaUrgencia } from '../ui/urgencia.jsx';
 
 const SECCIONES = [
   {
@@ -11,25 +12,27 @@ const SECCIONES = [
       <ol>
         <li>Toque el botón coral <strong>Reportar</strong>, o escanee el QR de la puerta: el lugar ya queda puesto.</li>
         <li>Elija el motel y la habitación o el área. Arriba salen los últimos que usó.</li>
-        <li>Tome la foto. Se reduce sola y se le quita la ubicación.</li>
-        <li>Toque qué se dañó. Si el equipo está registrado, elíjalo ahí mismo.</li>
-        <li>Toque una frase o dicte el detalle y pulse <strong>Enviar reporte</strong>. Recibe un número, por ejemplo ALD-0012.</li>
+        <li><strong>Foto</strong>: toque «Tomar foto» o «Elegir de la galería». La ve en grande y puede cambiarla, quitarla o agregar hasta 3. Siga con <strong>Siguiente</strong>.</li>
+        <li>Toque qué se dañó y, ahí mismo, una frase de qué le pasa (o dícteela).</li>
+        <li><strong>Revise y envíe</strong>: con «Cambiar» corrige cualquier dato y vuelve al resumen. Diga qué tan urgente es y pulse <strong>Enviar reporte</strong>. Recibe un número, por ejemplo ALD-0012.</li>
       </ol>
-      <p>Si ese daño ya está reportado, se lo muestra antes de enviar. Si sale a mitad de camino, el borrador queda guardado.</p>
+      <p><strong>Anterior</strong> nunca borra lo llenado. Con la X puede guardar el reporte para después o descartarlo con sus fotos. Si lo deja a medias, al volver le pregunta si sigue o empieza uno nuevo.</p>
+      <p>¿Se equivocó? Durante 10 minutos, mientras nadie lo haya tomado, puede <strong>Deshacer envío</strong>, corregirlo y enviarlo otra vez.</p>
       <p>En Android también puede compartir una foto desde WhatsApp y elegir Logbook.</p>
     </>,
   },
   {
     ver: (p) => p('fueraServicio'), t: 'Habitación fuera de servicio',
-    c: <p>Si la habitación no se puede vender, active <strong>Fuera de servicio</strong> al reportar. Queda bloqueada hasta que se verifique el arreglo y el reporte queda «Muy urgente», salvo que escriba por qué debe tener otra prioridad.</p>,
+    c: <p>Si la habitación no se puede vender, active <strong>Fuera de servicio</strong> al reportar. Queda bloqueada hasta que se verifique el arreglo y el reporte queda «Muy urgente», salvo que escriba por qué debe tener otra urgencia.</p>,
   },
   {
-    ver: (p) => p('tablero'), t: 'Prioridades y semáforo',
+    ver: (p) => p('tablero'), t: 'El Tablero y la urgencia',
     c: ({ catalogo }) => <>
-      <ul>
-        {catalogo.prioridades.map((p) => <li key={p.codigo}><strong>{p.nombre}</strong> ({meta(p.horasObjetivo)}){p.uso ? `: ${p.uso.charAt(0).toLowerCase()}${p.uso.slice(1)}` : ''}</li>)}
+      <p>Tres pestañas: <strong>Por atender</strong>, <strong>Por revisar</strong> (ya terminado, falta decir si quedó bien) y <strong>Cerrados</strong>. Lo más urgente va primero; en cada urgencia, primero lo vencido y al final lo que espera un repuesto.</p>
+      <ul className="lista-urgencias">
+        {catalogo.prioridades.map((p) => <li key={p.codigo}><EtiquetaUrgencia codigo={p.codigo} /> {p.uso} Tiempo objetivo: {meta(p.horasObjetivo)}.</li>)}
       </ul>
-      <p>El punto de color dice cómo va el tiempo: <span className="semaforo a_tiempo">verde a tiempo</span>, <span className="semaforo por_vencer">amarillo por vencer</span> (más del 75 % usado) y <span className="semaforo vencido">rojo vencido</span>. Mientras un pendiente está <strong>En espera</strong> el reloj se pausa.</p>
+      <p>Toque una de las cuatro cajas para ver solo esa urgencia. En «Agrupar» puede cambiar a Motel. Mientras un pendiente está <strong>En espera</strong>, el reloj se pausa.</p>
     </>,
   },
   {
@@ -40,16 +43,18 @@ const SECCIONES = [
         <li><strong>Tomar</strong>: si hay pendientes sin asignar, tómelos (quedan a su nombre).</li>
         <li><strong>Iniciar</strong>: cuando empiece el trabajo.</li>
         <li><strong>En espera</strong>: si falta un repuesto, un proveedor o una autorización. Si es un repuesto, dígalo ahí: pasa solo a la <strong>Lista de compras</strong> y, cuando llega, el trabajo vuelve a «Para hacer».</li>
-        <li><strong>Terminar</strong>: foto del arreglo, una frase de qué hizo y si usó repuestos. Si marcó «Iniciar» hace menos de 5 minutos, le pregunta a qué hora empezó de verdad. Agregue materiales (del inventario si existen), mano de obra o contratista con su valor.</li>
+        <li><strong>Terminar</strong>: foto del arreglo, una frase de qué hizo, a qué equipo y si usó repuestos. Antes de cerrar ve el antes y el después juntos. Si marcó «Iniciar» hace menos de 5 minutos, le pregunta a qué hora empezó de verdad.</li>
       </ol>
-      <p>Use los comentarios para registrar avances, con foto si hace falta. Si lo reabren, vuelve a sus tareas con el comentario de por qué.</p>
+      <p>Después de Tomar, Iniciar, Reanudar o Terminar tiene 10 segundos para <strong>Deshacer</strong>. Si no puede con un trabajo, en «⋯» está <strong>Devolver a disponibles</strong>, con el motivo.</p>
+      <p><strong>Sin señal</strong> también puede terminar: queda «Por enviar» y se manda solo cuando vuelve, con la hora real. Si cierra la app a mitad de camino, la foto y el texto siguen ahí.</p>
+      <p>Use los comentarios para registrar avances, con foto si hace falta. Si sigue dañado, vuelve a sus tareas de primero, como «Devuelto», con la foto y el motivo.</p>
     </>,
   },
   {
-    ver: (p, t) => t('pendientes.asignar') || t('pendientes.prioridad'), t: 'Asignar y priorizar',
+    ver: (p, t) => t('pendientes.asignar') || t('pendientes.prioridad'), t: 'Asignar y cambiar la urgencia',
     c: <ul>
-      <li><strong>Tablero</strong>: use «Sin asignar» y «Vencidos». Abra un pendiente y toque <strong>Asignar</strong>. Si Alfil está conectado, los técnicos de turno salen primero.</li>
-      <li><strong>Prioridad</strong>: cámbiela si el reporte no la refleja (el tiempo objetivo cambia con ella).</li>
+      <li><strong>Tablero</strong>: lo que no tiene responsable muestra <strong>Asignar</strong> en la misma línea. En Filtros están «Sin asignar» y «Vencidos». Si Alfil está conectado, los técnicos de turno salen primero.</li>
+      <li><strong>Urgencia</strong>: cámbiela si el reporte no la refleja (el tiempo objetivo cambia con ella).</li>
       <li>Un <strong>Muy urgente</strong> que sigue sin responsable después de 1 hora, o cualquier pendiente vencido sin responsable, le llega como aviso cada día hasta que se asigne.</li>
     </ul>,
   },
@@ -59,9 +64,9 @@ const SECCIONES = [
       <ol>
         <li>Cuando mantenimiento termina, le llega un aviso para que diga si quedó bien.</li>
         <li>Abra el pendiente, mire la foto de <strong>Después</strong> junto a la de <strong>Antes</strong> y revise la habitación.</li>
-        <li>Toque <strong>Quedó bien</strong> o <strong>Sigue dañado</strong> (con una foto): en ese caso vuelve al mismo técnico.</li>
+        <li>Toque <strong>Quedó bien</strong> o <strong>Sigue dañado</strong> (con una foto y el motivo): en ese caso vuelve al mismo técnico.</li>
       </ol>
-      <p>Nadie revisa su propio trabajo: lo hace quien reportó, Recepción o el Administrador. Si nadie responde en {catalogo.ajustes.horasVerificacionAuto || 48} horas, se cierra solo y queda como «Cierre automático».</p>
+      <p>Primero se le pregunta a quien reportó. Si en 4 horas no responde, a Recepción de turno y al Administrador del motel, con recordatorios a las 12 y a las 24 horas. Nadie revisa su propio trabajo. Si nadie responde en {catalogo.ajustes.horasVerificacionAuto || 48} horas, se cierra solo y queda como «Cierre automático».</p>
     </>,
   },
   {
@@ -98,7 +103,7 @@ const SECCIONES = [
   { ver: (p) => p('crearActivos') || p('bajaActivos'), t: 'Crear, trasladar y dar de baja activos', c: <p>En <strong>Activos</strong> cree uno a uno o importe desde Excel. Dar de baja pide motivo y una foto; el historial se conserva.</p> },
   { ver: (p) => p('formatosPdf'), t: 'Formatos para entes de control', c: <p>Desde una tarea terminada: <strong>Formatos PDF</strong> (consolidado con una firma, o uno por activo con fotos). Cada PDF trae un QR que cualquiera puede escanear para comprobar que es auténtico.</p> },
   { ver: (p) => p('plantillas'), t: 'Editar formatos', c: <p>En <strong>Formatos</strong> defina actividades, mediciones, fotos y certificado. Si cambia el contenido, suba la versión: lo ya ejecutado conserva la suya.</p> },
-  { ver: (p) => p('informes'), t: 'Informes', c: <p>Abiertos, vencidos, cerrados, tiempos, cumplimiento, retrabajo, habitaciones bloqueadas y comparación entre moteles. Toque un número o una barra para ver sus pendientes. Se exportan a Excel y PDF si tiene ese permiso.</p> },
+  { ver: (p) => p('informes'), t: 'Informes', c: <p>Abiertos, por revisar, vencidos, cerrados, tiempos, cumplimiento, retrabajo, habitaciones bloqueadas y comparación entre moteles. Toque un número o una barra para ver sus pendientes. Se exportan a Excel y PDF si tiene ese permiso.</p> },
   { ver: (p) => p('costos'), t: 'Costos y venta perdida', c: <p>Costos de daños y del cronograma por mes, motel, habitación y activo. La venta perdida es horas fuera de servicio × la tarifa por hora.</p> },
   { ver: (p) => p('verProveedores') || p('proveedores'), t: 'Proveedores', c: <p>Directorio con especialidad, contacto y certificación. 30 días antes de que se venza una certificación llega un aviso.</p> },
   { ver: (p) => p('materiales'), t: 'Repuestos en un arreglo o en el cronograma', c: <p>Al terminar un pendiente o al marcar un activo en una tarea, toque <strong>Agregar repuesto</strong>, búsquelo (ve cuántos hay en su motel) y escriba la cantidad: se descuenta de la bodega, su costo se suma al trabajo y queda en la hoja de vida del activo. Si lo compró por fuera, use <strong>Material comprado aparte</strong> con su valor. Si un pendiente en espera necesita un repuesto que ya está en bodega, resérvelo desde el pendiente.</p> },

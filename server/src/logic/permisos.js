@@ -13,7 +13,7 @@ export const PERMISOS = [
   { clave: 'pendientes.fueraServicio', modulo: 'Pendientes', nombre: 'Marcar habitación fuera de servicio' },
   { clave: 'pendientes.asignar', modulo: 'Pendientes', nombre: 'Asignar responsable' },
   { clave: 'pendientes.tomar', modulo: 'Pendientes', nombre: 'Tomar un pendiente sin asignar' },
-  { clave: 'pendientes.prioridad', modulo: 'Pendientes', nombre: 'Cambiar prioridad' },
+  { clave: 'pendientes.prioridad', modulo: 'Pendientes', nombre: 'Cambiar urgencia' },
   { clave: 'pendientes.trabajar', modulo: 'Pendientes', nombre: 'Iniciar, poner en espera y terminar' },
   { clave: 'pendientes.costos', modulo: 'Pendientes', nombre: 'Registrar materiales y costos' },
   { clave: 'pendientes.verificar', modulo: 'Pendientes', nombre: 'Verificar' },

@@ -7,9 +7,30 @@ import Icon from '../ui/Icon.jsx';
 import { Cargando, fechaHora } from '../ui/componentes.jsx';
 import { Link } from 'react-router-dom';
 import { NombreMotel } from '../ui/motel.jsx';
+import { plural } from '@logica/texto.js';
 
 const LIMPIO = { desde: '', hasta: '', usuario: '', unidad: '', que: '', pagina: 1 };
 const GRAVES = ['ingreso_fallido', 'usuario_bloqueado'];
+
+/** Un registro. Lo automático y seguido viene en una sola línea, con cada cambio adentro. */
+function Fila({ x }) {
+  const varios = x.cambios?.length > 1 ? x.cambios : null;
+  const acciones = varios && [...new Set(varios.map((c) => c.nombreAccion))];
+  return (
+    <tr>
+      <td className="aud-fecha num">{fechaHora(x.creado)}</td>
+      <td className="aud-quien">{x.usuarioId ? <Link to={`/configuracion/usuarios?id=${x.usuarioId}`}>{x.usuario}</Link> : x.usuario || (x.automatico ? 'Automático' : 'Sin identificar')}</td>
+      <td className="aud-que">{varios ? (
+        <details className="aud-varios">
+          <summary><strong>{plural(varios.length, 'cambio automático', 'cambios automáticos')}</strong> <span className="peq suave">{acciones.slice(0, 2).join(' · ')}{acciones.length > 2 ? ' y otros' : ''}</span></summary>
+          <ul>{varios.map((c) => <li key={c.id} className="peq"><strong>{c.nombreAccion}</strong>{c.detalle && <span className="suave"> · {c.detalle}</span>}</li>)}</ul>
+        </details>
+      ) : <><strong className={GRAVES.includes(x.accion) ? 'texto-alta' : ''}>{x.nombreAccion}</strong>{x.detalle && <span className="peq suave">{x.detalle}</span>}</>}</td>
+      <td className="aud-motel">{x.unidadId ? <NombreMotel id={x.unidadId} /> : <span className="tenue">General</span>}</td>
+      <td className="aud-donde mini tenue">{x.automatico ? 'Automático' : x.dispositivo || (x.ip ? 'Equipo sin identificar' : 'Desde el servidor')}{x.ip ? <span> · IP {x.ip}</span> : null}</td>
+    </tr>
+  );
+}
 
 export default function Auditoria() {
   const { catalogo } = useApp();
@@ -34,7 +55,7 @@ export default function Auditoria() {
         <div className="filtros-auditoria">
           <label className="campo"><span>Persona</span>
             <select className="entrada" value={f.usuario} onChange={(e) => poner({ usuario: e.target.value })}>
-              <option value="">Todas</option>{(d?.personas || []).map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
+              <option value="">Todas</option><option value="auto">Automático (el sistema)</option>{(d?.personas || []).map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
             </select></label>
           <label className="campo"><span>Motel</span>
             <select className="entrada" value={f.unidad} onChange={(e) => poner({ unidad: e.target.value })}>
@@ -57,15 +78,7 @@ export default function Auditoria() {
             <table className="tabla tabla-auditoria">
               <thead><tr><th>Fecha</th><th>Quién</th><th>Qué hizo</th><th>Motel</th><th>Desde dónde</th></tr></thead>
               <tbody>
-                {d.filas.map((x) => (
-                  <tr key={x.id}>
-                    <td className="aud-fecha num">{fechaHora(x.creado)}</td>
-                    <td className="aud-quien">{x.usuarioId ? <Link to={`/configuracion/usuarios?id=${x.usuarioId}`}>{x.usuario}</Link> : x.usuario || 'Sin identificar'}</td>
-                    <td className="aud-que"><strong className={GRAVES.includes(x.accion) ? 'texto-alta' : ''}>{x.nombreAccion}</strong>{x.detalle && <span className="peq suave">{x.detalle}</span>}</td>
-                    <td className="aud-motel">{x.unidadId ? <NombreMotel id={x.unidadId} /> : <span className="tenue">General</span>}</td>
-                    <td className="aud-donde mini tenue">{x.dispositivo || 'Equipo sin identificar'}{x.ip ? <span> · IP {x.ip}</span> : null}</td>
-                  </tr>
-                ))}
+                {d.filas.map((x) => <Fila key={x.id} x={x} />)}
                 {!d.filas.length && <tr><td colSpan={5} className="tenue">{filtrado ? 'Nada coincide con estos filtros.' : 'Todavía no hay registros.'}</td></tr>}
               </tbody>
             </table>

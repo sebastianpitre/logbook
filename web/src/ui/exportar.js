@@ -2,7 +2,8 @@
 import { crearXlsx, descargar, logoExcel } from './xlsx.js';
 import { contextoExcel } from './contextoExcel.js';
 import { NOMBRE_ESTADO } from '@logica/constantes.js';
-import { semaforo, NOMBRE_SEMAFORO, tiempoEspera } from '@logica/tiempos.js';
+import { tiempoEspera } from '@logica/tiempos.js';
+import { tiempoEnPalabras } from '@logica/urgencia.js';
 import { formatoFecha, formatoFechaHora, hoyBogota, ms, HORA } from '@logica/fechas.js';
 
 
@@ -25,13 +26,12 @@ const r1 = (x) => (x == null ? '' : Math.round(x * 10) / 10);
 export async function exportarLista(filas, catalogo) {
   const pri = Object.fromEntries(catalogo.prioridades.map((p) => [p.codigo, p.nombre]));
   const ahora = Date.now();
-  const datos = [['Número', 'Unidad', 'Ubicación', 'Categoría', 'Título', 'Prioridad', 'Estado', 'Semáforo', 'Responsable', 'Reportado por', 'Fecha del reporte',
+  const datos = [['Número', 'Unidad', 'Ubicación', 'Categoría', 'Título', 'Urgencia', 'Estado', 'Tiempo', 'Responsable', 'Reportado por', 'Fecha del reporte',
     'Inicio', 'Terminado', 'Verificado', 'Horas transcurridas', 'Horas objetivo', 'Horas en espera', 'Fuera de servicio', 'Reaperturas', 'Costo']];
   for (const r of filas) {
-    const s = semaforo(r, ahora);
     const fin = r.terminadoEn ? ms(r.terminadoEn) : r.anuladoEn ? ms(r.anuladoEn) : ahora;
     datos.push([r.codigo, r.unidad, r.ubicacionClase === 'habitacion' ? `Hab. ${r.ubicacion}` : r.ubicacion, r.categoria, r.titulo, pri[r.prioridad] || r.prioridad,
-      NOMBRE_ESTADO[r.estado], s ? NOMBRE_SEMAFORO[s.estado] : '', r.responsable || '', r.reportadoPor || '', fh(r.creado), fh(r.iniciadoEn), fh(r.terminadoEn), fh(r.verificadoEn),
+      NOMBRE_ESTADO[r.estado], tiempoEnPalabras(r, ahora)?.texto || '', r.responsable || '', r.reportadoPor || '', fh(r.creado), fh(r.iniciadoEn), fh(r.terminadoEn), fh(r.verificadoEn),
       r1((fin - ms(r.creado)) / HORA), r.horasObjetivo, r1(tiempoEspera(r, ahora) / HORA), r.fueraDeServicio ? 'Sí' : 'No', r.vecesReabierto, r.costo || 0]);
   }
   const unidades = [...new Set(filas.map((r) => r.unidad))];
@@ -47,7 +47,7 @@ export async function exportarInforme(i, etiquetaFiltros = '') {
       ['Periodo', `${formatoFecha(i.rango.desde)} a ${formatoFecha(i.rango.hasta)}`],
       ['Filtros', etiquetaFiltros || 'Ninguno'],
       ['Pendientes abiertos (hoy)', i.resumen.abiertos],
-      ['Terminados por verificar (hoy)', i.resumen.porVerificar],
+      ['Por revisar: terminados (hoy)', i.resumen.porVerificar],
       ['Vencidos (hoy)', i.resumen.vencidos],
       ['Cerrados este mes', i.resumen.cerradosMes],
       ['Reportados en el periodo', i.resumen.reportados],
@@ -61,12 +61,12 @@ export async function exportarInforme(i, etiquetaFiltros = '') {
       ['Costo total (materiales y contratistas)', i.costos.total],
     ] },
     { nombre: 'Abiertos', filas: [['Agrupado por', 'Valor', 'Cantidad'],
-      ...['estado', 'prioridad', 'unidad', 'categoria'].flatMap((k) => i.abiertosPor[k].map((x) => [k === 'categoria' ? 'Categoría' : k[0].toUpperCase() + k.slice(1), x.nombre, x.n]))] },
+      ...['estado', 'prioridad', 'unidad', 'categoria'].flatMap((k) => i.abiertosPor[k].map((x) => [k === 'categoria' ? 'Categoría' : k === 'prioridad' ? 'Urgencia' : k[0].toUpperCase() + k.slice(1), x.nombre, x.n]))] },
     { nombre: 'Reportados vs cerrados', filas: [['Periodo', 'Reportados', 'Cerrados'], ...i.serie.map((p) => [p.etiqueta, p.reportados, p.cerrados])] },
     { nombre: 'Tiempos', filas: [['Tiempo', 'Cantidad', 'Promedio (h)', 'Mediana (h)', 'Promedio (días)', 'Mediana (días)'],
       ...[['Respuesta (reporte → inicio)', i.tiempos.respuesta], ['Solución (reporte → terminado)', i.tiempos.solucion], ['Total (reporte → verificado)', i.tiempos.total]]
         .map(([t, e]) => [t, e.n, e.promedio ?? '', e.mediana ?? '', e.promedio == null ? '' : r1(e.promedio / 24), e.mediana == null ? '' : r1(e.mediana / 24)])] },
-    { nombre: 'Cumplimiento', filas: [['Prioridad', 'Resueltos', 'Dentro del tiempo', '% cumplimiento'], ...i.cumplimiento.porPrioridad.map((p) => [p.nombre, p.n, p.cumplidos, pct(p.pct)]),
+    { nombre: 'Cumplimiento', filas: [['Urgencia', 'Resueltos', 'Dentro del tiempo', '% cumplimiento'], ...i.cumplimiento.porPrioridad.map((p) => [p.nombre, p.n, p.cumplidos, pct(p.pct)]),
       ['Total', i.cumplimiento.n, i.cumplimiento.cumplidos, pct(i.cumplimiento.pct)]] },
     { nombre: 'Vencidos', filas: [['Número', 'Título', 'Ubicación', 'Unidad', 'Responsable', 'Horas vencido'], ...i.vencidos.map((v) => [v.codigo, v.titulo, v.ubicacion, v.unidad, v.responsable || 'Sin asignar', v.horasVencido])] },
     { nombre: 'Antigüedad', filas: [['Antigüedad de lo pendiente', 'Cantidad'], ...i.antiguedad.map((a) => [a.nombre, a.n])] },

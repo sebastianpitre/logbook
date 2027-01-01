@@ -5,23 +5,27 @@ import { api } from '../api.js';
 import { useApp, useEvento, leerLocal, guardarLocal } from '../estado.jsx';
 import { Cabecera } from '../Marco.jsx';
 import Icon from '../ui/Icon.jsx';
-import { CampoFotos, Cargando, Espera, Galeria, Modal, PillEstado, PillPrioridad, Semaforo, Vacio, fechaHora, idsFotos, fotosListas, pesos, numero, useAvisos } from '../ui/componentes.jsx';
+import { CampoFotos, Cargando, Espera, Galeria, Modal, PillEstado, Vacio, useConfirmar, fechaHora, idsFotos, fotosListas, pesos, numero, useAvisos } from '../ui/componentes.jsx';
 import { PillMotel } from '../ui/motel.jsx';
+import { EtiquetaUrgencia, FranjaUrgencia, PillDevuelto, Tiempo } from '../ui/urgencia.jsx';
+import { useCierresPorEnviar } from '../ui/cola.js';
+import { dejarBorrador } from '../ui/borrador.js';
 import { Enlace } from '../ui/ventana.jsx';
 import { lugarCorto } from '@logica/unidades.js';
-import { CamposCostos, ICONO_ACCION, cuerpoCostos, nombreBoton, nombrePrincipal, opcionesAccion, useAcciones } from '../ui/acciones.jsx';
+import { ICONO_ACCION, nombreBoton, nombrePrincipal, opcionesAccion, useAcciones } from '../ui/acciones.jsx';
+import { CamposCostos, cuerpoCostos } from '../ui/costos.jsx';
 import { BarraAccion, BotonDictar, Contacto, FilaEnlace, MenuPuntos } from '../ui/piezas.jsx';
 import { iconoClase } from '../ui/iconoClase.js';
 import { alLiberar, cerrarCapas } from '../ui/historia.js';
 import { accionPrincipal } from '@logica/flujo.js';
 import { NOMBRE_ESTADO } from '@logica/constantes.js';
 import { plural } from '@logica/texto.js';
-import { duracion, ms, hoyBogota, formatoFecha } from '@logica/fechas.js';
+import { duracion, ms, hoyBogota, formatoFecha, formatoHora } from '@logica/fechas.js';
 import { tiempoPropio, tiempoEspera } from '@logica/tiempos.js';
 
 const TEXTO_ACCION = {
   reportar: 'Reportó el daño', asignar: 'Asignó', tomar: 'Tomó el trabajo', iniciar: 'Inició el trabajo', esperar: 'Puso en espera', reanudar: 'Reanudó el trabajo',
-  llego_repuesto: 'Llegó el repuesto', activo: 'Cambió el activo', terminar: 'Terminó el trabajo', verificar: 'Revisó y quedó bien', reabrir: 'Reabrió', anular: 'Anuló', prioridad: 'Cambió la prioridad', costos: 'Actualizó materiales y costos',
+  llego_repuesto: 'Llegó el repuesto', activo: 'Cambió el activo', terminar: 'Terminó el trabajo', verificar: 'Revisó y quedó bien', reabrir: 'Reabrió', anular: 'Anuló', prioridad: 'Cambió la urgencia', devolver: 'Lo devolvió a disponibles', costos: 'Actualizó materiales y costos',
 };
 
 export default function Detalle() {
@@ -43,6 +47,8 @@ export default function Detalle() {
   const [elegirActivo, setElegirActivo] = useState(false);
   const [reservar, setReservar] = useState(false);
   const [ver, setVer] = useState('');
+  const [confirmar, dialogoConfirmar] = useConfirmar();
+  const porEnviar = useCierresPorEnviar().get(Number(id));
   const nav = useNavigate();
 
   const eventos = useMemo(() => {
@@ -77,11 +83,24 @@ export default function Detalle() {
 
   const cerrado = ['verificado', 'anulado'].includes(r.estado);
   const revisar = r.estado === 'terminado' && r.acciones.includes('verificar');
-  const principal = accionPrincipal(r, r.acciones);
+  const principal = porEnviar ? null : accionPrincipal(r, r.acciones);
+  const puedeDeshacerEnvio = r.deshacerEnvioHasta && ahora < ms(r.deshacerEnvioHasta);
+  const conFranja = !cerrado;
   const repetir = `/reportar?ubicacion=${r.ubicacionId}&repite=${r.id}&categoria=${r.categoriaId}${r.equipoId ? `&activo=${r.equipoId}` : ''}&titulo=${encodeURIComponent(r.titulo)}`;
   const irReportar = () => { cerrarCapas(); alLiberar(() => nav(repetir)); };
+  // §2 El envío se deshace y lo llenado vuelve a Reportar, para corregirlo o descartarlo
+  const deshacerEnvio = async () => {
+    if (!await confirmar('¿Deshacer el envío?', 'El reporte se retira. Lo que llenó queda guardado en Reportar daño, para corregirlo o descartarlo.', 'Deshacer envío')) return;
+    try {
+      const { fotos } = await api.post(`/api/reportes/${r.id}/deshacer-envio`);
+      const quedo = dejarBorrador(usuario.id, 'reporte', { t: Date.now(), paso: 'revise', unidadId: r.unidadId, ubicacionId: r.ubicacionId, categoriaId: r.categoriaId, equipoId: r.equipoId, titulo: r.titulo, descripcion: r.descripcion || '',
+        prio: r.prioridad, fuera: r.fueraDeServicio, motivoPrioridad: r.motivoPrioridad || '', fotoDe: r.ubicacionId, rutina: r.rutinaId, repite: r.repiteId, otroDano: true, fotos: fotos.map((x) => ({ clave: `s${x}`, id: x })) });
+      avisar(quedo ? 'Envío deshecho.' : 'Envío deshecho. Ya tenía otro reporte sin enviar: ese sigue guardado.');
+      if (quedo) { cerrarCapas(); alLiberar(() => nav('/reportar')); } else cargar();
+    } catch (e) { avisar(e.message, 'error'); cargar(); }
+  };
   const mas = [
-    ...opcionesAccion(r, r.acciones, principal, ejecutar).filter((o) => !(revisar && o.t === 'Sigue dañado')),
+    ...(porEnviar ? [] : opcionesAccion(r, r.acciones, principal, ejecutar)).filter((o) => !(revisar && o.t === 'Sigue dañado')),
     !cerrado && (puede('materiales') || puede('movimientosRepuestos')) && { i: 'caja', t: 'Reservar repuesto', onClick: () => setReservar(true) },
     r.puedeCostos && { i: 'dinero', t: 'Materiales y costos', onClick: () => setEditarCostos(true) },
     r.puedeRepetir && !(cerrado && !principal) && { i: 'repetir', t: 'Volvió a fallar', onClick: irReportar },
@@ -97,6 +116,7 @@ export default function Detalle() {
   return (
     <>
       <Cabecera titulo={r.codigo} marca={<PillMotel id={r.unidadId} nombre={r.unidad} />} volver="/" sinBuscar />
+      {conFranja && <FranjaUrgencia r={r} />}
       {/* §11.2 En el computador: a la izquierda los datos y qué hacer; a la derecha, fotos e historial. En el celular, todo seguido. */}
       <div className="contenido detalle">
         <div className="detalle-lado">
@@ -105,19 +125,24 @@ export default function Detalle() {
           <Enlace to={`/ubicacion/${r.ubicacionId}`} className="lugar-grande">{lugarCorto(r)}{r.ubicacionTipo && <small className="tenue">{r.ubicacionTipo}</small>}<Icon n="der" t={18} /></Enlace>
           <h2>{r.titulo}</h2>
           <div className="fila envolver" style={{ gap: '.3rem .9rem' }}>
-            <PillPrioridad codigo={r.prioridad} />
-            <PillEstado estado={r.estado} />
-            <Semaforo r={r} />
+            {!conFranja && <EtiquetaUrgencia codigo={r.prioridad} />}
+            {!(r.devuelto && r.estado === 'reabierto') && <PillEstado estado={r.estado} />}
+            <PillDevuelto r={r} />
+            {porEnviar && <span className="pill por-enviar"><Icon n="nube" t={12} />Por enviar</span>}
+            {!conFranja && <Tiempo r={r} />}
             <Espera r={r} />
             {r.fueraDeServicio && <span className={`pill ${cerrado ? '' : 'fuera'}`}><Icon n="bloqueo" t={12} />{cerrado ? 'Estuvo fuera de servicio' : 'Fuera de servicio'}</span>}
-            {r.vecesReabierto > 0 && <span className="pill"><Icon n="deshacer" t={12} />Reabierto {plural(r.vecesReabierto, 'vez', 'veces')}</span>}
+            {r.vecesReabierto > (r.devuelto ? 1 : 0) && <span className="pill"><Icon n="deshacer" t={12} />Reabierto {plural(r.vecesReabierto, 'vez', 'veces')}</span>}
           </div>
           {r.descripcion && <p className="suave" style={{ whiteSpace: 'pre-wrap' }}>{r.descripcion}</p>}
           {r.repiteA && <div className="banda alerta"><Icon n="repetir" /><span>Volvió a fallar: antes fue <Enlace to={`/pendiente/${r.repiteA.id}`}>{r.repiteA.codigo}</Enlace>, del {formatoFecha(r.repiteA.creado)}.</span></div>}
-          {r.motivoPrioridad && <div className="banda info"><Icon n="bandera" />Fuera de servicio con prioridad {prioridad(r.prioridad)?.nombre?.toLowerCase()}: {r.motivoPrioridad}</div>}
+          {r.motivoPrioridad && <div className="banda info"><Icon n="bandera" />Fuera de servicio con urgencia {prioridad(r.prioridad)?.nombre?.toLowerCase()}: {r.motivoPrioridad}</div>}
           {r.bloqueadaPor?.length > 0 && (
             <div className="banda info"><Icon n="bloqueo" /><span>Habitación bloqueada por {r.bloqueadaPor.map((b, i) => <span key={b.id}>{i ? ', ' : ''}<Enlace to={`/pendiente/${b.id}`}>{b.codigo}</Enlace></span>)}</span></div>
           )}
+          {['terminado', 'verificado'].includes(r.estado) && r.notaCierre && <p style={{ whiteSpace: 'pre-wrap' }}><strong>Se hizo:</strong> {r.notaCierre}</p>}
+          {porEnviar && <div className="banda alerta"><Icon n="nube" /><span>{porEnviar.error ? `No se pudo enviar el cierre: ${porEnviar.error}` : `Terminado el ${fechaHora(porEnviar.datos.terminadoEn)} Se manda solo al volver la señal.`}</span></div>}
+          {puedeDeshacerEnvio && <div className="banda info"><Icon n="deshacer" /><span className="crece">¿Algo quedó mal? Hasta las {formatoHora(r.deshacerEnvioHasta)} puede corregirlo.</span><button className="btn" onClick={deshacerEnvio}>Deshacer envío</button></div>}
           {r.estado === 'anulado' && <div className="banda"><Icon n="anular" />Anulado: {r.motivoAnulacion}</div>}
         </section>
 
@@ -130,7 +155,7 @@ export default function Detalle() {
             </div>
           </section>
         )}
-        {r.estado === 'terminado' && !revisar && <div className="banda info"><Icon n="reloj" /><span>Esperando que quien reportó, Recepción o el Administrador diga si quedó bien. Nadie revisa su propio trabajo.</span></div>}
+        {r.estado === 'terminado' && !revisar && <div className="banda info"><Icon n="reloj" /><span>{r.revisa ? <>Falta que <strong>{r.revisa}</strong> diga si quedó bien.</> : 'Falta que alguien diga si quedó bien.'} Nadie revisa su propio trabajo.</span></div>}
 
         </div>
         <div className="detalle-parte p3">
@@ -186,7 +211,7 @@ export default function Detalle() {
           <BarraAccion nota={revisar ? '¿Quedó bien arreglado?' : null}>
             {revisar && r.acciones.includes('reabrir') && <button className="btn" onClick={() => ejecutar('reabrir', r)}><Icon n="deshacer" />Sigue dañado</button>}
             {principal && !(cerrado && r.puedeRepetir) ? <button className="btn btn-primario" onClick={() => ejecutar(principal, r)}><Icon n={ICONO_ACCION[principal]} />{nombrePrincipal(principal, r)}</button>
-              : r.puedeRepetir ? <button className="btn" onClick={irReportar}><Icon n="repetir" />Volvió a fallar</button> : <button className="btn" onClick={compartir}><Icon n="compartir" />Compartir</button>}
+              : cerrado && r.puedeRepetir ? <button className="btn" onClick={irReportar}><Icon n="repetir" />Volvió a fallar</button> : <button className="btn" onClick={compartir}><Icon n="compartir" />Compartir</button>}
             <MenuPuntos opciones={cerrado && r.puedeRepetir && principal ? [{ i: ICONO_ACCION[principal], t: nombreBoton(principal, r), onClick: () => ejecutar(principal, r) }, ...mas.filter((o) => o && o.t !== 'Volvió a fallar')] : mas} />
           </BarraAccion>
         )}
@@ -208,7 +233,7 @@ export default function Detalle() {
               {eventos.map((e) => (e.clase === 'h' ? (
                 <li key={`h${e.id}`} className={e.accion === 'reabrir' || e.accion === 'anular' ? 'malo' : e.accion === 'verificar' || e.accion === 'terminar' ? 'bueno' : ''}>
                   <span className="icono-evento"><Icon n={ICONO_ACCION[e.accion] || (e.accion === 'reportar' ? 'camara' : 'editar')} t={14} /></span>
-                  <div className="que">{e.accion === 'verificar' && e.datos?.automatico ? 'Cierre automático: nadie lo revisó a tiempo' : e.accion === 'reabrir' && e.de === 'terminado' ? 'Sigue dañado' : TEXTO_ACCION[e.accion] || e.accion}{e.accion === 'asignar' && e.datos?.responsable ? ` a ${e.datos.responsable}` : ''}
+                  <div className="que">{e.accion === 'verificar' && e.datos?.automatico ? 'Cierre automático: nadie lo revisó a tiempo' : e.accion === 'deshacer' ? `Deshizo: ${(TEXTO_ACCION[e.datos?.accion] || '').toLowerCase()}` : e.accion === 'anular' && e.datos?.deshizoEnvio ? 'Deshizo el envío' : e.accion === 'reabrir' && e.de === 'terminado' ? 'Sigue dañado' : TEXTO_ACCION[e.accion] || e.accion}{e.accion === 'asignar' && e.datos?.responsable ? ` a ${e.datos.responsable}` : ''}
                     {e.accion === 'prioridad' && e.datos?.a ? `: ${prioridad(e.datos.de)?.nombre} → ${prioridad(e.datos.a)?.nombre}` : ''}
                     {e.de && e.a && e.de !== e.a && <span className="tenue peq"> · {NOMBRE_ESTADO[e.de]} → {NOMBRE_ESTADO[e.a]}</span>}</div>
                   <div className="cuando">{fechaHora(e.creado)} · {e.usuario || (e.datos?.automatico ? 'Sistema' : 'Sistema')}</div>
@@ -227,7 +252,7 @@ export default function Detalle() {
             {tiene('pendientes.comentar') && <div className="pila-chica" style={{ borderTop: '1px solid var(--linea)', paddingTop: '.8rem' }}>
               {usuario.compartido && <input className="entrada" placeholder="Su nombre" value={nombre} onChange={(e) => setNombre(e.target.value)} maxLength={80} aria-label="Su nombre" />}
               <textarea className="entrada" rows={2} placeholder={tiene('pendientes.trabajar') ? 'Registrar un avance o comentario…' : 'Escribir un comentario…'} value={comentario} onChange={(e) => setComentario(e.target.value)} maxLength={1000} aria-label="Comentario" />
-              {verFotosCom && <CampoFotos fotos={fotosCom} setFotos={setFotosCom} max={3} min={0} etiqueta="Agregar foto" />}
+              {verFotosCom && <CampoFotos compacto fotos={fotosCom} setFotos={setFotosCom} max={3} min={0} />}
               <div className="fila-entre envolver">
                 {!verFotosCom ? <span className="fila"><button className="btn btn-fantasma" onClick={() => setVerFotosCom(true)}><Icon n="camara" />Foto</button><BotonDictar onTexto={(t) => setComentario((x) => (x.trim() ? `${x.trim()} ${t}` : t))} /></span> : <span />}
                 <button className="btn" disabled={enviando || (!comentario.trim() && !fotosCom.length) || (fotosCom.length > 0 && !fotosListas(fotosCom))} onClick={comentar}>
@@ -240,7 +265,7 @@ export default function Detalle() {
         </div>
         </div>
       </div>
-      {dialogo}
+      {dialogo}{dialogoConfirmar}
       {elegirActivo && <ElegirActivo r={r} onCerrar={() => setElegirActivo(false)} onListo={() => { setElegirActivo(false); cargar(); }} />}
       {editarCostos && <EditarCostos r={r} onCerrar={() => setEditarCostos(false)} onListo={() => { setEditarCostos(false); cargar(); }} />}
     </>

@@ -2,13 +2,12 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api } from '../api.js';
-import { useApp } from '../estado.jsx';
 import { NOMBRE_ESTADO } from '@logica/constantes.js';
-import { NOMBRE_SEMAFORO, semaforo } from '@logica/tiempos.js';
+import { EtiquetaUrgencia } from '../ui/urgencia.jsx';
+import { tiempoEnPalabras } from '@logica/urgencia.js';
 import { duracion, formatoFechaHora, ms } from '@logica/fechas.js';
 
 export default function ImprimirLista() {
-  const { prioridad } = useApp();
   const [p] = useSearchParams();
   const [d, setD] = useState(null);
   const [error, setError] = useState('');
@@ -31,25 +30,21 @@ export default function ImprimirLista() {
         <div style={{ textAlign: 'right' }}><strong>Logbook · Ocloudev</strong><div style={{ color: '#666' }}>{formatoFechaHora(ahora)}</div></div>
       </div>
       <table>
-        <thead><tr><th>Número</th><th>Ubicación</th><th>Daño</th><th>Prioridad</th><th>Estado</th><th>Responsable</th><th>Reportado</th><th>Tiempo</th><th>Semáforo</th></tr></thead>
+        <thead><tr><th>Número</th><th>Ubicación</th><th>Daño</th><th>Urgencia</th><th>Estado</th><th>Responsable</th><th>Reportado</th><th>Abierto</th><th>Tiempo</th></tr></thead>
         <tbody>
-          {d.filas.map((r) => {
-            const s = semaforo(r, ahora);
-            const pr = prioridad(r.prioridad);
-            return (
+          {d.filas.map((r) => (
               <tr key={r.id}>
                 <td><strong>{r.codigo}</strong></td>
                 <td>{r.ubicacionClase === 'habitacion' ? `Hab. ${r.ubicacion}` : r.ubicacion}{r.fueraDeServicio && !['verificado', 'anulado'].includes(r.estado) ? ' (F. S.)' : ''}</td>
                 <td>{r.titulo}<div style={{ color: '#666' }}>{r.categoria}</div></td>
-                <td><span style={{ display: 'inline-block', width: 9, height: 9, borderRadius: 5, background: pr?.color, marginRight: 4, printColorAdjust: 'exact', WebkitPrintColorAdjust: 'exact' }} />{pr?.nombre}</td>
+                <td><EtiquetaUrgencia codigo={r.prioridad} /></td>
                 <td>{NOMBRE_ESTADO[r.estado]}</td>
                 <td>{r.responsable || '—'}</td>
                 <td>{formatoFechaHora(r.creado)}</td>
                 <td>{duracion((r.terminadoEn ? ms(r.terminadoEn) : ahora) - ms(r.creado))}</td>
-                <td>{s ? NOMBRE_SEMAFORO[s.estado] : ''}</td>
+                <td>{tiempoEnPalabras(r, ahora)?.texto}</td>
               </tr>
-            );
-          })}
+          ))}
         </tbody>
       </table>
     </div>

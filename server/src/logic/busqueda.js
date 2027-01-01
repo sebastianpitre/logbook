@@ -38,6 +38,15 @@ export function condiciones(consulta) {
   return out;
 }
 
+/**
+ * ¿Lo escrito nombra esta clase? «television» y «tv 1b» nombran la clase TV, no «Mueble para TV»: sirve para mostrar
+ * primero los televisores y después lo demás que también dice «TV».
+ */
+export function nombraClase(consulta) {
+  const exp = condiciones(consulta).filter((c) => !/\d/.test(c.replace(/a-z0-9/g, '').replace(/0\*/g, ''))).map((c) => new RegExp(c));
+  return (clase) => { const t = quitarTildes(clase); return !!t && exp.some((e) => e.exec(t)?.index === 0); };
+}
+
 /** Texto donde se busca: partes sin tildes separadas por « | ». Las habitaciones van como «habitacion 29». */
 export const textoBusqueda = (...partes) => partes.flat().filter((x) => x != null && x !== '').map(quitarTildes).join(' | ');
 export const textoLugar = (clase, nombre) => (clase === 'habitacion' ? `habitacion ${nombre}` : nombre);

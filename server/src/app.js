@@ -15,6 +15,7 @@ import { rutasFotos } from './fotos.js';
 import { crearEventos } from './eventos.js';
 import { crearNotificador, prepararVapid, resolverAvisos, rutasNotificaciones } from './notificaciones.js';
 import { crearTareas } from './tareas.js';
+import { crearRevision } from './revision.js';
 import { rutasRutinas, vencerRutinas } from './rutinas.js';
 import { rutasInformes } from './informes.js';
 import { rutasExtras, generarPreventivos, sembrarChequeo } from './extras.js';
@@ -134,7 +135,8 @@ export async function crearApp({
   rutasAuditoria(app, { db });
   rutasCatalogo(app, { db, eventos, alfil });
   rutasFotos(app, { db, dirFotos });
-  rutasReportes(app, { db, eventos, notificar });
+  const revision = crearRevision({ db, notificar, alfil, leer: leerReporte });
+  rutasReportes(app, { db, eventos, notificar, revision });
   rutasNotificaciones(app, { db, vapid: claves });
   rutasInformes(app, { db });
   rutasExtras(app, { db, eventos, notificar });
@@ -157,7 +159,7 @@ export async function crearApp({
     eventos.abrir(req, reply, (e) => (e.tipo === 'notificacion' ? e.usuarioId === u.id : e.unidadId == null || veUnidad(u, e.unidadId)));
   });
 
-  const programadas = crearTareas({ db, eventos, notificar, log: app.log, dirFotos,
+  const programadas = crearTareas({ db, eventos, notificar, revision, log: app.log, dirFotos,
     extras: [
       async () => ({ rutinasNoRealizadas: await vencerRutinas(db, eventos) }),
       async () => ({ preventivos: (await generarPreventivos(db, { eventos })).length }),

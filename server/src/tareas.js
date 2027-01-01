@@ -9,15 +9,15 @@ import { leerReporte } from './reportes.js';
 import { resolverAvisos } from './notificaciones.js';
 import { quienConsigue } from './compras.js';
 
-export function crearTareas({ db, eventos, notificar, log, dirFotos, extras = [] }) {
+export function crearTareas({ db, eventos, notificar, revision, log, dirFotos, extras = [] }) {
   let corriendo = false;
   let temporizador = null;
   let ultimaLimpieza = 0;
 
-  /** Terminados sin verificar después de N horas (48 por defecto) se verifican solos. */
+  /** Terminados sin verificar después de N horas (48 por defecto) se verifican solos. Lo que se terminó sin señal cuenta desde que llegó. */
   async function verificarAutomaticos() {
     const { horasVerificacionAuto } = await leerAjustes(db);
-    const { rows } = await db.query(`select id from reportes where estado = 'terminado' and terminado_en < now() - make_interval(secs => $1)`, [Math.round(horasVerificacionAuto * 3600)]);
+    const { rows } = await db.query(`select id from reportes where estado = 'terminado' and coalesce(recibido_en, terminado_en) < now() - make_interval(secs => $1)`, [Math.round(horasVerificacionAuto * 3600)]);
     for (const { id } of rows) {
       const ok = await tx(db, async (c) => {
         const r = await c.query(`update reportes set estado = 'verificado', verificado_en = now(), verificacion_auto = true, actualizado = now()
@@ -106,6 +106,7 @@ export function crearTareas({ db, eventos, notificar, log, dirFotos, extras = []
     const r = {};
     try {
       r.verificados = await verificarAutomaticos();
+      r.revisiones = await revision.recordar();
       r.vencidos = await avisarVencidos();
       r.compromisos = await avisarCompromisos();
       r.escalados = await escalarSinAsignar();

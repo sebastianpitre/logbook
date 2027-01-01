@@ -4,7 +4,8 @@ import { api } from '../api.js';
 import { useApp, useEvento, useUnidadPantalla } from '../estado.jsx';
 import { Cabecera } from '../Marco.jsx';
 import Icon from '../ui/Icon.jsx';
-import { Cargando, PillEstado, PillPrioridad, Vacio, fechaHora } from '../ui/componentes.jsx';
+import { Cargando, PillEstado, Vacio, fechaHora } from '../ui/componentes.jsx';
+import { EtiquetaUrgencia } from '../ui/urgencia.jsx';
 import { ChipsMotel, FranjaMotel, PillMotel, estiloMotel } from '../ui/motel.jsx';
 import { Enlace } from '../ui/ventana.jsx';
 import { plural } from '@logica/texto.js';
@@ -50,7 +51,7 @@ export default function FueraServicio() {
                 {x.reportes.map((r) => (
                   <Enlace key={r.id} to={`/pendiente/${r.id}`} className="fila envolver fila-fuera" style={{ textDecoration: 'none', color: 'inherit', borderTop: '1px solid var(--linea)', paddingTop: '.45rem' }}>
                     <span className="crece negrita">{r.titulo}</span>
-                    <PillPrioridad codigo={r.prioridad} /><PillEstado estado={r.estado} />
+                    <EtiquetaUrgencia codigo={r.prioridad} /><PillEstado estado={r.estado} />
                     <span className="tenue peq"><Icon n="persona" t={13} /> {r.responsable || 'Sin asignar'}</span><span className="codigo">{r.codigo}</span>
                   </Enlace>
                 ))}

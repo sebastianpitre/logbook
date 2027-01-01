@@ -2,7 +2,7 @@
 // Cada ficha conserva su propia dirección: compartida o leída de un QR se abre como página completa.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { alLiberar, cerrarCapas, hayCapa } from './historia.js';
+import { alLiberar, bloquearPagina, cerrarCapas, hayCapa } from './historia.js';
 
 const Ctx = createContext(null);
 export const useVentana = () => useContext(Ctx);
@@ -54,15 +54,14 @@ export function Ventana({ children }) {
   if (prof === 1) actual.current.ruta = loc.pathname;
   actual.current.prof = prof;
   useEffect(() => {
-    const previo = document.body.style.overflow;
     const foco = document.activeElement;
     const datos = actual.current;
-    document.body.style.overflow = 'hidden';
+    const soltar = bloquearPagina();
     const tecla = (e) => { if (e.key === 'Escape' && !hayCapa() && !document.querySelector('.visor')) { e.stopPropagation(); cerrar(); } };
     window.addEventListener('keydown', tecla, true);
     return () => {
       window.removeEventListener('keydown', tecla, true);
-      document.body.style.overflow = previo;
+      soltar();
       foco?.focus?.({ preventScroll: true });
       setTimeout(() => senalar(datos.ruta), 30);
     };
@@ -74,7 +73,7 @@ export function Ventana({ children }) {
     anterior: i > 0 ? () => ir(-1) : null, siguiente: i >= 0 && i < serie.length - 1 ? () => ir(1) : null }), [cerrar, prof, nav, i, serie, ir]);
   return (
     <div className="velo-ventana" onMouseDown={(e) => { if (e.target === e.currentTarget) cerrar(); }}>
-      <div className="ventana" role="dialog" aria-modal="true" aria-label="Ficha" ref={ref} tabIndex={-1}>
+      <div className={`ventana ${/^\/activos\//.test(loc.pathname) ? 'amplia' : ''}`} role="dialog" aria-modal="true" aria-label="Ficha" ref={ref} tabIndex={-1}>
         <Ctx.Provider value={valor}>{children}</Ctx.Provider>
       </div>
     </div>

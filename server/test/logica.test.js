@@ -76,7 +76,8 @@ describe('flujo de estados', () => {
     expect(validarAccion('esperar', { estado: 'en_proceso', responsableId: 5 }, op, {}).error).toMatch(/motivo/);
     expect(validarAccion('reabrir', { estado: 'verificado' }, adm, { comentario: '  ' }).error).toMatch(/por qué/);
     expect(validarAccion('reabrir', { estado: 'terminado' }, adm, { comentario: 'Sigue goteando' }).error).toMatch(/foto/);
-    expect(validarAccion('reabrir', { estado: 'terminado', responsableId: 5 }, adm, { fotos: [1] })).toEqual({ estado: 'reabierto', responsableId: 5 });
+    expect(validarAccion('reabrir', { estado: 'terminado', responsableId: 5 }, adm, { fotos: [1] }).error).toMatch(/sigue dañado/);
+    expect(validarAccion('reabrir', { estado: 'terminado', responsableId: 5 }, adm, { fotos: [1], comentario: 'Sigue goteando' })).toEqual({ estado: 'reabierto', responsableId: 5 });
     expect(validarAccion('anular', { estado: 'reportado' }, adm, {}).error).toMatch(/motivo/);
   });
 
@@ -225,7 +226,8 @@ describe('indicadores de gestión', () => {
     expect(i.vencidos[0].id).toBe(3);
     expect(i.vencidos[0].horasVencido).toBe(44);
     expect(i.topUbicaciones[0]).toMatchObject({ clave: 10, n: 4 });
-    expect(i.abiertosPor.estado.map((e) => e.clave).sort()).toEqual(['en_proceso', 'reportado', 'terminado']);
+    expect(i.abiertosPor.estado.map((e) => e.clave).sort()).toEqual(['en_proceso', 'reportado']); // lo terminado va aparte, como «Por revisar»
+    expect(i.resumen.abiertos).toBe(i.abiertosPor.estado.reduce((s, e) => s + e.n, 0));
   });
   it('operadores y costos', () => {
     expect(i.operadores[0]).toMatchObject({ responsableId: 7, cerrados: 2, promedioSolucion: 7, reabiertos: 1, pctReapertura: 50 });

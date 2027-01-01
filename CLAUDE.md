@@ -8,7 +8,7 @@ Este archivo es el mapa: alcanza para empezar sin leer todo el repositorio.
 
 - **No lea el README completo (53 KB)**: es el historial de lo entregado. Busque con `grep -n "tema" README.md` y lea solo ese tramo.
 - En archivos de más de 400 líneas, primero `grep -n`, después lea el tramo.
-- **Verificar todo**: `herramientas/verificar.sh`. Instala lo que falte, enciende PostgreSQL, corre pruebas, lint y compilación y muestra solo el resumen y los errores.
+- **Verificar todo**: `herramientas/verificar.sh`. Instala lo que falte, enciende PostgreSQL, corre pruebas (en cuatro grupos a la vez), lint y compilación y muestra solo el resumen y los errores.
 - Mientras se trabaja: `herramientas/verificar.sh pruebas <archivo>` (ej. `pruebas activos`). Todo completo, una vez, antes de subir.
 - Un pedido grande se convierte primero en lista de tareas, sin saltarse ninguna parte del documento.
 - Sebastián quiere los cambios hechos, no propuestas («no me digas qué cambiarías, solo hazlo») y no edita código a mano. Preguntar solo si algo no se puede deshacer.
@@ -17,7 +17,10 @@ Este archivo es el mapa: alcanza para empezar sin leer todo el repositorio.
 
 | Tema | Servidor (`server/src/`) | Web (`web/src/`) |
 |---|---|---|
-| Pendientes, flujo de estados, costos | `reportes.js`, `logic/flujo.js`, `logic/tiempos.js` | `paginas/Tablero.jsx`, `Reportar.jsx`, `Detalle.jsx`, `MisTareas.jsx` |
+| Pendientes, flujo de estados, costos | `reportes.js`, `logic/flujo.js`, `logic/tiempos.js` | `paginas/Tablero.jsx`, `Reportar.jsx`, `Detalle.jsx`, `MisTareas.jsx`, `ui/acciones.jsx`, `ui/costos.jsx` |
+| Urgencia: etiqueta, orden, tiempo en palabras | `logic/urgencia.js` | `ui/urgencia.jsx` |
+| Terminar y aprobar («¿Quedó bien?») | `revision.js` | `ui/terminar.jsx` |
+| Fotos al reportar o terminar, borradores | `fotos.js` | `CampoFotos` en `ui/componentes.jsx`, `ui/fotosGuardadas.js`, `ui/borrador.js` |
 | Activos, clases, QR, importación | `activos.js`, `logic/activos.js`, `logic/importar.js` | `paginas/Activos.jsx`, `Activo.jsx`, `ui/activos.jsx` |
 | Cronograma y ejecución por activo | `cronograma.js`, `logic/cronograma.js` | `paginas/Cronograma.jsx`, `Tarea.jsx`, `ui/cronograma.jsx` |
 | Rutinas (lo que se repite) y lista de chequeo | `rutinas.js`, `logic/rutinas.js`, `extras.js` | `paginas/Preventivo.jsx`, `Rutina.jsx`, `Chequeo.jsx`, `ui/rutinas.jsx` |
@@ -54,6 +57,8 @@ Este archivo es el mapa: alcanza para empezar sin leer todo el repositorio.
 - Una sola acción principal por pantalla: `Cabecera principal={…}` o `BarraAccion` (fija abajo en el celular); lo demás en `mas` (⋯). Chips para filtrar, `Pestanas` para cambiar de sección. Seis tamaños de letra: 12, 14, 16, 20, 24 y 28.
 - Listas largas: por páginas desde el servidor (`CargarAlBajar`) y cambios de varios con `BarraSeleccion` y una ruta `/lote`. Toda acción nueva de auditoría lleva su frase en `logic/auditoria.js`, sin cédulas.
 - La CSP (`app.js`) solo permite recursos propios: nada de CDN ni scripts incrustados.
+- La urgencia va siempre con `EtiquetaUrgencia` (barras y nombre), nunca con un punto de color; en pantalla se dice «urgencia», en el código es `prioridad`. Lo terminado no cuenta como abierto: es «Por revisar».
+- Nada abre la cámara ni la galería solo: las fotos se piden con `CampoFotos`.
 - Botones: coral (`btn-accion`) solo para reportar; petróleo (`btn-primario`) para la acción principal; rojo solo para dar de baja o anular.
 - Fechas dd/mm/aaaa en pantalla; revisar en 1366 px y en 360 px (que `innerWidth` siga en 360: si algo se sale, el celular encoge la página).
 

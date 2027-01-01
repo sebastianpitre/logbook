@@ -8,12 +8,13 @@ import { Cabecera } from '../Marco.jsx';
 import Icon from '../ui/Icon.jsx';
 import { Cargando, Vacio, useAvisos } from '../ui/componentes.jsx';
 import { NombreMotel, estiloMotel } from '../ui/motel.jsx';
+import { EtiquetaUrgencia } from '../ui/urgencia.jsx';
 import { useAbrir } from '../ui/ventana.jsx';
 import { Elegir, PasosAvisos, Pestanas } from '../ui/piezas.jsx';
 import { fechaBogota, hace, hoyBogota, sumarDias } from '@logica/fechas.js';
 import { estadoPush, activarPush } from '../pwa.js';
 
-const ICONO = { muy_urgente: 'alerta', asignado: 'persona', terminado: 'check', vencido: 'reloj', reabierto: 'deshacer', sin_asignar: 'personas', compromiso: 'pausa',
+const ICONO = { muy_urgente: 'alerta', asignado: 'persona', terminado: 'check', vencido: 'reloj', reabierto: 'deshacer', devuelto: 'deshacer', sin_asignar: 'personas', compromiso: 'pausa',
   tarea_proxima: 'calendario', tarea_vencida: 'calendario', tarea_terminada: 'check', repuesto_bajo: 'caja', herramienta_sin_devolver: 'martillo', calibracion: 'medidor', usuario_bloqueado: 'candado', error_app: 'alerta', respaldo: 'nube' };
 const GRUPOS = [['', 'Todos'], ['pendientes', 'Pendientes'], ['cronograma', 'Cronograma'], ['inventario', 'Repuestos y herramientas']];
 
@@ -86,7 +87,7 @@ export default function Notificaciones() {
           {soloNoLeidas && <button className="btn btn-fantasma" onClick={() => setSoloNoLeidas(false)}><Icon n="cerrar" t={14} />Solo sin leer</button>}
         </div>
         {!d ? <Cargando /> : !d.filas.length ? <div className="panel"><Vacio icono="campana" titulo={vista === 'historial' ? 'El historial está vacío' : soloNoLeidas ? 'Nada sin leer' : 'Todo al día'}
-          texto={vista === 'historial' ? 'Aquí queda cada aviso cuando su pendiente se resuelve.' : 'Aquí verá lo muy urgente, lo que le asignen, lo terminado por verificar y lo vencido.'} /></div> : porDia(d.filas).map(([dia, filas]) => (
+          texto={vista === 'historial' ? 'Aquí queda cada aviso cuando su pendiente se resuelve.' : 'Aquí verá lo muy urgente, lo que le asignen, lo terminado por revisar y lo vencido.'} /></div> : porDia(d.filas).map(([dia, filas]) => (
           <section key={dia} className="pila-chica">
           <h2 className="dia-avisos">{dia}</h2>
           <div className="panel notis">
@@ -94,7 +95,7 @@ export default function Notificaciones() {
               <div key={n.id} className={`noti ${n.leida ? '' : 'no-leida'} ${n.resuelta ? 'resuelta' : ''} ${n.tipo} ${n.color ? 'con-motel' : ''}`} style={n.color ? estiloMotel(n.color) : undefined} data-ir={n.reporteId ? `/pendiente/${n.reporteId}` : undefined}>
                 <button className="noti-abrir" onClick={() => abrir(n)}>
                   <span className="icono-noti"><Icon n={ICONO[n.tipo] || 'campana'} t={18} /></span>
-                  <span className="crece">{n.unidad && <NombreMotel id={n.unidadId} nombre={n.unidad} color={n.color} />}<strong style={{ display: 'block' }}>{sinMotel(n)}</strong><span className="peq suave">{n.texto}</span>
+                  <span className="crece">{n.unidad && <NombreMotel id={n.unidadId} nombre={n.unidad} color={n.color} />}<strong style={{ display: 'block' }}>{sinMotel(n)}</strong><span className="peq suave">{n.texto}</span>{n.prioridad && <span className="noti-urgencia"><EtiquetaUrgencia codigo={n.prioridad} /></span>}
                     <span className="mini tenue" style={{ display: 'block' }}>
                       {n.veces > 1 ? `Actualizado ${hace(n.actualizado, ahora)}` : hace(n.creado, ahora)}
                     </span></span>

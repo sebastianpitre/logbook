@@ -9,12 +9,14 @@ import { Cargando, Vacio } from '../ui/componentes.jsx';
 import { ListaTareas } from '../ui/tareas.jsx';
 import { guardarCopia, leerCopia } from '../ui/copia.js';
 import { useAcciones } from '../ui/acciones.jsx';
+import { useCierresPorEnviar } from '../ui/cola.js';
 import { ChipsMotel, FranjaMotel, GruposMotel } from '../ui/motel.jsx';
 import { DialogoRutina, TarjetaRutina } from '../ui/rutinas.jsx';
 import { accionPrincipal, accionesDisponibles } from '@logica/flujo.js';
 import { plural } from '@logica/texto.js';
 
 const TRABAJO = ['tomar', 'iniciar', 'esperar', 'reanudar', 'terminar'];
+const aMano = (r) => !['en_proceso', 'en_espera'].includes(r.estado);
 const VACIO = { mias: [], disponibles: [], porVerificar: [], porRevisar: [] };
 
 export default function MisTareas() {
@@ -23,6 +25,7 @@ export default function MisTareas() {
   const [d, setD] = useState(() => { const c = leerCopia(usuario.id, 'mis-tareas', ''); return c ? { ...VACIO, ...c.d } : null; });
   const [rutinas, setRutinas] = useState([]);
   const [hacer, setHacer] = useState(null);
+  const porEnviar = useCierresPorEnviar();
   const [error, setError] = useState('');
   const cargar = useCallback(() => Promise.all([
     api.get('/api/mis-tareas').then((x) => { setD({ ...VACIO, ...x }); setError(''); guardarCopia(usuario.id, 'mis-tareas', '', x); }).catch((e) => setError(e.message)),
@@ -49,7 +52,7 @@ export default function MisTareas() {
 
   const mias = d ? solo(d.mias) : [];
   const grupos = d ? [
-    ['Para hacer hoy', mias.filter((r) => !['en_proceso', 'en_espera'].includes(r.estado)), sigue],
+    ['Para hacer hoy', mias.filter(aMano), sigue],
     ['En proceso', mias.filter((r) => r.estado === 'en_proceso'), sigue],
     ['En espera', mias.filter((r) => r.estado === 'en_espera'), sigue],
     ['Para revisar: ¿quedó bien?', solo(d.porRevisar), null],
@@ -80,7 +83,7 @@ export default function MisTareas() {
             {grupos.map(([t, l, accion]) => l.length > 0 && (
               <section key={t} className="pila-chica">
                 <h2 className="seccion-titulo">{t} <span className="cuenta-seccion">{l.length}</span></h2>
-                <ListaTareas filas={l} conTitulo={!unidadId && unidadesActivas.length > 1} accionDe={accion || (() => null)} onAccion={ejecutar} serie={serie} />
+                <ListaTareas filas={l} conTitulo={!unidadId && unidadesActivas.length > 1} accionDe={accion || (() => null)} onAccion={ejecutar} serie={serie} porEnviar={porEnviar} />
               </section>
             ))}
             {!mias.length && !solo(d.disponibles).length && <Vacio titulo="No tiene tareas por hacer" texto={otros ? `Tiene ${plural(otros, 'tarea', 'tareas')} en otros moteles.` : 'Cuando le asignen un daño aparecerá aquí al instante.'}

@@ -123,7 +123,7 @@ export default function Chequeo() {
                   {r.estado === 'malo' && (
                     <div className="pila-chica" style={{ marginTop: '.6rem' }}>
                       <input className="entrada" placeholder="¿Qué tiene? (opcional)" value={r.nota} onChange={(e) => marcar(i.id, { nota: e.target.value })} maxLength={60} />
-                      <CampoFotos fotos={r.fotos} setFotos={(f) => setRes((x) => ({ ...x, [i.id]: { ...x[i.id], fotos: typeof f === 'function' ? f(x[i.id].fotos) : f } }))} max={2} min={0} etiqueta="Foto (opcional)" />
+                      <CampoFotos compacto fotos={r.fotos} setFotos={(f) => setRes((x) => ({ ...x, [i.id]: { ...x[i.id], fotos: typeof f === 'function' ? f(x[i.id].fotos) : f } }))} max={2} min={0} etiqueta="Foto (opcional)" />
                     </div>
                   )}
                 </section>

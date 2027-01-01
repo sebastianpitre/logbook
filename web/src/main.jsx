@@ -11,6 +11,7 @@ import { registrarServicio } from './pwa.js';
 import { anotarVersionApk } from './ui/apk.jsx';
 import { iniciarDeslizables } from './ui/deslizables.js';
 import { Fallas, vigilarFallas } from './ui/fallas.jsx';
+import { limpiarFotosBorrador } from './ui/fotosGuardadas.js';
 
 // §13 Cada pantalla se descarga aparte. Las del trabajo diario van primero: la que se está abriendo, enseguida; Mis tareas,
 // Reportar y la ficha del pendiente, apenas carga la app (quedan guardadas para usarlas sin señal).
@@ -53,6 +54,7 @@ const Herramienta = lazy(() => import('./paginas/Herramientas.jsx').then((m) => 
 document.documentElement.dataset.tema = temaInicial();
 protegerSalida();
 vigilarFallas();
+limpiarFotosBorrador();
 registrarServicio(() => Promise.all([DIARIAS.misTareas(), DIARIAS.reportar(), DIARIAS.detalle(), DIARIAS.tablero()]));
 anotarVersionApk();
 

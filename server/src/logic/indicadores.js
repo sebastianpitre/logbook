@@ -103,7 +103,8 @@ export function calcularIndicadores({ reportes, bloqueos = [], prioridades = [],
     const d = Math.floor((ahora - ms(r.creado)) / DIA);
     antiguedad.find((g) => d <= g.hasta).n += 1;
   }
-  const abiertos = [...pendientes, ...porVerificar];
+  // §7 La misma cuenta del Tablero: «abiertos» es lo que falta atender; lo terminado va aparte, como «Por revisar»
+  const abiertos = pendientes;
   const abiertosPor = {
     estado: contar(abiertos, (r) => r.estado, (r) => NOMBRE_ESTADO[r.estado]),
     prioridad: contar(abiertos, (r) => r.prioridad, (r) => nombrePrioridad[r.prioridad] || r.prioridad)
@@ -245,7 +246,7 @@ export function calcularIndicadores({ reportes, bloqueos = [], prioridades = [],
     const fs = detalleFS.filter((x) => x.unidadId === u.id);
     return {
       unidadId: u.id, unidad: u.nombre,
-      reportados: de(creadosRango).length, cerrados: de(cerradosRango).length, abiertos: de(pendientes).length, vencidos: de(vencidos).length,
+      reportados: de(creadosRango).length, cerrados: de(cerradosRango).length, abiertos: de(pendientes).length, porVerificar: de(porVerificar).length, vencidos: de(vencidos).length,
       cumplimiento: pct(ok, res.length), promedioSolucion: redondear(promedio(sol)), reabiertos: de(algunaVezTerminados).filter((r) => Number(r.vecesReabierto) > 0).length,
       horasFueraServicio: redondear(fs.reduce((s, x) => s + x.horas, 0)), ventaPerdida: conTarifas ? fs.reduce((s, x) => s + x.ventaPerdida, 0) : null,
       costo: total(lineas.filter((r) => r.unidadId === u.id)),
@@ -288,7 +289,7 @@ export function calcularIndicadores({ reportes, bloqueos = [], prioridades = [],
  * cantidad de la lista es la que se ve en la pantalla. `clave` es el valor de la barra (estado, categoría, día…).
  */
 export const GRUPOS_INFORME = {
-  abiertos: 'Abiertos', porVerificar: 'Por verificar', vencidos: 'Vencidos', cerradosMes: 'Cerrados este mes', reportados: 'Reportados', cerrados: 'Cerrados', solucion: 'Con solución',
+  abiertos: 'Abiertos', porVerificar: 'Por revisar', vencidos: 'Vencidos', cerradosMes: 'Cerrados este mes', reportados: 'Reportados', cerrados: 'Cerrados', solucion: 'Con solución',
   cumplidos: 'Dentro de la meta', incumplidos: 'Fuera de la meta', reabiertos: 'Reabiertos', autoCerrados: 'Se cerraron solos', sinRepuestos: 'Sin registrar si hubo repuestos',
   conRepuestos: 'Con repuestos', noRepuestos: 'Sin repuestos', operador: 'Terminados por', estado: 'Abiertos', prioridad: 'Abiertos', unidad: 'Abiertos', categoria: 'Abiertos', antiguedad: 'Abiertos hace',
   ubicacion: 'Reportados en', categoriaReportados: 'Reportados', serieReportados: 'Reportados', serieCerrados: 'Cerrados', costo: 'Con costo', costoMes: 'Con costo', costoUnidad: 'Con costo', costoCategoria: 'Con costo',
@@ -298,7 +299,6 @@ export function pendientesDe({ reportes, desde, hasta, ahora = Date.now(), grupo
   const enRango = (v) => v != null && ms(v) >= D && ms(v) < H;
   const es = (v) => String(v) === String(clave);
   const pend = (r) => PENDIENTES.includes(r.estado);
-  const abierto = (r) => pend(r) || r.estado === 'terminado';
   const creado = (r) => enRango(r.creado), cerrado = (r) => r.estado === 'verificado' && enRango(r.verificadoEn);
   const resuelto = (r) => creado(r) && r.terminadoEn != null;
   const deClave = (r) => clave == null || es(r.prioridad);
@@ -317,7 +317,7 @@ export function pendientesDe({ reportes, desde, hasta, ahora = Date.now(), grupo
     conRepuestos: (r) => enRango(r.terminadoEn) && (r.usoRepuestos === true || conPlata(r)),
     noRepuestos: (r) => enRango(r.terminadoEn) && r.usoRepuestos === false && !conPlata(r),
     operador: (r) => r.responsableId && es(r.responsableId) && enRango(r.terminadoEn),
-    estado: (r) => abierto(r) && es(r.estado), prioridad: (r) => abierto(r) && es(r.prioridad), unidad: (r) => abierto(r) && es(r.unidadId), categoria: (r) => abierto(r) && es(r.categoriaId),
+    estado: (r) => pend(r) && es(r.estado), prioridad: (r) => pend(r) && es(r.prioridad), unidad: (r) => pend(r) && es(r.unidadId), categoria: (r) => pend(r) && es(r.categoriaId),
     antiguedad: (r) => pend(r) && RANGOS_ANTIGUEDAD.find((g) => Math.floor((ahora - ms(r.creado)) / DIA) <= g.hasta).clave === clave,
     ubicacion: (r) => creado(r) && es(r.ubicacionId), categoriaReportados: (r) => creado(r) && es(r.categoriaId),
     serieReportados: (r) => creado(r) && claveDe(fechaBogota(r.creado), ag) === clave, serieCerrados: (r) => cerrado(r) && claveDe(fechaBogota(r.verificadoEn), ag) === clave,

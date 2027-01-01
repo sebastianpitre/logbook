@@ -21,8 +21,8 @@ export function NombreMotel({ id, nombre }) {
   return <span className="nombre-motel con-motel" style={estiloMotel(u.color)}>{u.nombre || nombre}</span>;
 }
 
-/** Botones de un toque: Todas 7 · HOLLYWOOD 6 · ALADDIN 1. `conteos`: Map de id → número. */
-export function ChipsMotel({ valor, onCambio, conteos = null, todas = 'Todas', unidades = null }) {
+/** Botones de un toque: Todas 7 · HOLLYWOOD 6 · ALADDIN 1. `conteos`: Map de id → número. `soloCon`: solo los moteles que tienen algo. */
+export function ChipsMotel({ valor, onCambio, conteos = null, todas = 'Todas', unidades = null, soloCon = false }) {
   const { unidadesActivas } = useApp();
   const l = unidades || unidadesActivas;
   if (l.length <= 1) return null;
@@ -30,7 +30,7 @@ export function ChipsMotel({ valor, onCambio, conteos = null, todas = 'Todas', u
   return (
     <div className="chips chips-motel" role="group" aria-label="Motel">
       {todas && <button type="button" className="chip" aria-pressed={!valor} onClick={() => onCambio(null)}>{todas}{conteos && <span className="cuenta">{total}</span>}</button>}
-      {l.map((u) => (
+      {l.filter((u) => !soloCon || !conteos || conteos.get(u.id) || u.id === valor).map((u) => (
         <button type="button" key={u.id} className="chip chip-motel con-motel" style={estiloMotel(u.color)} aria-pressed={valor === u.id} onClick={() => onCambio(u.id)}>
           <i className="punto-motel" aria-hidden="true" />{u.nombre}{conteos && <span className="cuenta">{conteos.get(u.id) || 0}</span>}
         </button>

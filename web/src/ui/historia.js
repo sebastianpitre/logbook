@@ -16,6 +16,18 @@ function ajustar() {
   }, 0);
 }
 
+let bloqueos = 0;
+/**
+ * La página de atrás no se desplaza mientras haya una ficha o un formulario encima: queda una sola barra. Se cuentan, porque
+ * no siempre se cierran en el orden en que se abrieron (el buscador se cierra después de abrir la ficha). Devuelve cómo soltarla.
+ */
+export function bloquearPagina() {
+  bloqueos += 1;
+  document.documentElement.classList.add('pagina-quieta');
+  let suelta = false;
+  return () => { if (suelta) return; suelta = true; bloqueos -= 1; if (!bloqueos) document.documentElement.classList.remove('pagina-quieta'); };
+}
+
 /** Registra algo abierto. `cerrar` es lo que hace «Atrás». Devuelve la función para quitarlo. */
 export function abrirCapa(cerrar) {
   const c = { cerrar };

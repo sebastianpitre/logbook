@@ -4,6 +4,7 @@ import { api, qs } from '../api.js';
 import { useApp } from '../estado.jsx';
 import { EncabezadoImpreso } from '../ui/encabezadoImpreso.jsx';
 import { useFiltrosInforme, textoFiltros } from './Informes.jsx';
+import { EtiquetaUrgencia } from '../ui/urgencia.jsx';
 import { formatoFecha } from '@logica/fechas.js';
 import { horas, numero, pesos } from '../ui/componentes.jsx';
 import { plural } from '@logica/texto.js';
@@ -13,7 +14,7 @@ function Barras({ datos, formato = (v) => numero(v), max }) {
   return (
     <table><tbody>
       {datos.map((d) => (
-        <tr key={d.clave}><td style={{ width: '38%' }}>{d.nombre}</td>
+        <tr key={d.clave}><td style={{ width: '38%' }}>{d.urgencia && <EtiquetaUrgencia codigo={d.urgencia} />} {d.nombre}</td>
           <td><div style={{ background: '#e8edf2', height: 10, borderRadius: 5 }}><div style={{ width: `${Math.max(1, (100 * d.n) / tope)}%`, height: 10, borderRadius: 5, background: d.color || '#257de0', printColorAdjust: 'exact', WebkitPrintColorAdjust: 'exact' }} /></div></td>
           <td style={{ width: 90, textAlign: 'right', fontWeight: 700 }}>{formato(d.n)}</td></tr>
       ))}
@@ -43,7 +44,7 @@ export default function ImprimirInforme() {
       <EncabezadoImpreso titulo="Informe de gestión de mantenimiento" codigo="FMT-MTO-INF-01"
         unidad={`${filtros || 'Todas las unidades'} · ${formatoFecha(i.rango.desde)} a ${formatoFecha(i.rango.hasta)}`} />
       <div className="bloque cifras">
-        <div>Abiertos<strong>{i.resumen.abiertos}</strong>{i.resumen.porVerificar} por verificar</div>
+        <div>Abiertos<strong>{i.resumen.abiertos}</strong>{i.resumen.porVerificar} por revisar, aparte</div>
         <div>Vencidos<strong>{i.resumen.vencidos}</strong>hoy</div>
         <div>Cerrados este mes<strong>{i.resumen.cerradosMes}</strong>{i.resumen.cerrados} en el periodo</div>
         <div>Tiempo promedio de solución<strong>{horas(i.resumen.promedioSolucion)}</strong>mediana {horas(i.tiempos.solucion.mediana)}</div>
@@ -59,13 +60,13 @@ export default function ImprimirInforme() {
           <h3>Tiempos (horas)</h3>
           <table><thead><tr><th>Tiempo</th><th>Promedio</th><th>Mediana</th><th>Casos</th></tr></thead>
             <tbody>{[['Respuesta', i.tiempos.respuesta], ['Solución', i.tiempos.solucion], ['Total', i.tiempos.total]].map(([t, e]) => <tr key={t}><td>{t}</td><td>{horas(e.promedio)}</td><td>{horas(e.mediana)}</td><td>{e.n}</td></tr>)}</tbody></table>
-          <h3 style={{ marginTop: 10 }}>Cumplimiento por prioridad</h3>
-          <Barras max={100} formato={(v) => `${numero(v, 1)} %`} datos={i.cumplimiento.porPrioridad.filter((p) => p.n).map((p) => ({ clave: p.prioridad, nombre: `${p.nombre} (${p.cumplidos}/${p.n})`, n: p.pct ?? 0, color: p.color }))} />
+          <h3 style={{ marginTop: 10 }}>Cumplimiento por urgencia</h3>
+          <Barras max={100} formato={(v) => `${numero(v, 1)} %`} datos={i.cumplimiento.porPrioridad.filter((p) => p.n).map((p) => ({ clave: p.prioridad, urgencia: p.prioridad, nombre: `(${p.cumplidos}/${p.n})`, n: p.pct ?? 0, color: p.color }))} />
           <p>Retrabajo: <strong>{i.retrabajo.pct == null ? '—' : `${numero(i.retrabajo.pct, 1)} %`}</strong> ({i.retrabajo.reabiertos} de {i.retrabajo.terminados})</p>
         </div>
       </div>
       <div className="bloque" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-        <div><h3>Abiertos por prioridad</h3><Barras datos={i.abiertosPor.prioridad.map((x) => ({ ...x, color: color[x.clave] }))} /></div>
+        <div><h3>Abiertos por urgencia</h3><Barras datos={i.abiertosPor.prioridad.map((x) => ({ ...x, urgencia: x.clave, nombre: '', color: color[x.clave] }))} /></div>
         <div><h3>Abiertos por estado</h3><Barras datos={i.abiertosPor.estado} /></div>
         <div><h3>Antigüedad de lo pendiente</h3><Barras datos={i.antiguedad} /></div>
         <div><h3>Abiertos por categoría</h3><Barras datos={i.abiertosPor.categoria} /></div>

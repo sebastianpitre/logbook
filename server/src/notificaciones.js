@@ -5,11 +5,11 @@ import { entero } from './comun.js';
 import { tituloAviso, colorInicial } from './logic/unidades.js';
 
 /** 12.9 Tipos que se ven en la lista de Avisos (lo operativo). Los demás llegan solo al celular. */
-export const TIPOS_LISTA = new Set(['muy_urgente', 'asignado', 'vencido', 'sin_asignar', 'terminado', 'reabierto', 'compromiso',
+export const TIPOS_LISTA = new Set(['muy_urgente', 'asignado', 'vencido', 'sin_asignar', 'terminado', 'reabierto', 'devuelto', 'compromiso',
   'tarea_proxima', 'tarea_vencida', 'tarea_terminada', 'repuesto_bajo', 'herramienta_sin_devolver', 'calibracion', 'usuario_bloqueado', 'error_app', 'respaldo']);
 /** Grupos del filtro por tipo. */
 export const GRUPOS_AVISO = {
-  pendientes: ['muy_urgente', 'asignado', 'vencido', 'sin_asignar', 'terminado', 'reabierto', 'compromiso'],
+  pendientes: ['muy_urgente', 'asignado', 'vencido', 'sin_asignar', 'terminado', 'reabierto', 'devuelto', 'compromiso'],
   cronograma: ['tarea_proxima', 'tarea_vencida', 'tarea_terminada'],
   inventario: ['repuesto_bajo', 'herramienta_sin_devolver', 'calibracion'],
 };
@@ -25,8 +25,10 @@ export async function resolverAvisos(db, reporteId = null) {
   const { rowCount } = await db.query(`update notificaciones n set resuelta = true, leida = true, actualizado = now()
     from reportes r where r.id = n.reporte_id and not n.resuelta and ($1::int is null or r.id = $1)
       and (
-        (n.tipo in ('muy_urgente', 'asignado', 'vencido', 'reabierto', 'sin_asignar', 'compromiso') and r.estado in ('terminado', 'verificado', 'anulado'))
-        or (n.tipo = 'sin_asignar' and r.responsable_id is not null)
+        (n.tipo in ('muy_urgente', 'asignado', 'vencido', 'reabierto', 'devuelto', 'sin_asignar', 'compromiso') and r.estado in ('terminado', 'verificado', 'anulado'))
+        or (n.tipo in ('sin_asignar', 'devuelto') and r.responsable_id is not null)
+        -- Si lo devolvió a disponibles (o se reasignó), deja de ser suyo
+        or (n.tipo in ('asignado', 'reabierto') and r.responsable_id is distinct from n.usuario_id)
         -- §9.4 Vencido y sin responsable es un solo aviso, con los dos motivos
         or (n.tipo = 'vencido' and r.responsable_id is null and exists (select 1 from notificaciones o where o.usuario_id = n.usuario_id and o.reporte_id = n.reporte_id and o.tipo = 'sin_asignar' and not o.resuelta))
         or (n.tipo = 'compromiso' and r.estado <> 'en_espera')
@@ -144,7 +146,7 @@ export function rutasNotificaciones(app, { db, vapid }) {
          select n.*, (n.tipo = any($2) and ($3::int is null or n.unidad_id = $3)) as en_vista
            from notificaciones n where n.usuario_id = $1 and n.tipo = any($5))
        select b.id, b.reporte_id, b.enlace, b.tipo, b.titulo, b.texto, b.leida, b.resuelta, b.creado, coalesce(b.actualizado, b.creado) as actualizado, b.veces,
-          un.nombre as unidad, un.sigla, un.color, b.unidad_id, b.en_vista,
+          un.nombre as unidad, un.sigla, un.color, b.unidad_id, b.en_vista, (select r.prioridad from reportes r where r.id = b.reporte_id) as prioridad,
           (select count(*)::int from base where not leida and not resuelta) as total_no_leidas,
           (select count(*)::int from base where not leida and not resuelta and en_vista) as vista_no_leidas
         from base b left join unidades un on un.id = b.unidad_id
@@ -158,7 +160,7 @@ export function rutasNotificaciones(app, { db, vapid }) {
     }
     const { rows: unidades } = await db.query(`select distinct un.id, un.sigla, un.nombre from notificaciones n join unidades un on un.id = n.unidad_id where n.usuario_id = $1 order by un.nombre`, [req.usuario.id]);
     return { noLeidas: c.n, noLeidasVista: c.v, unidades, filas: rows.map((r) => ({ id: r.id, reporteId: r.reporte_id, enlace: r.enlace, tipo: r.tipo, titulo: r.titulo, texto: limpiarTexto(r.texto),
-      leida: r.leida, resuelta: r.resuelta, creado: r.creado, actualizado: r.actualizado, veces: r.veces, unidadId: r.unidad_id, unidad: r.unidad, sigla: r.sigla, color: r.color || (r.unidad ? colorInicial(r.unidad) : null) })) };
+      leida: r.leida, resuelta: r.resuelta, creado: r.creado, actualizado: r.actualizado, veces: r.veces, prioridad: r.prioridad, unidadId: r.unidad_id, unidad: r.unidad, sigla: r.sigla, color: r.color || (r.unidad ? colorInicial(r.unidad) : null) })) };
   });
 
   // §3.9 Número del ícono de la app: trabajos asignados sin iniciar

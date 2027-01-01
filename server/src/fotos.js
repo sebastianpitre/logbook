@@ -8,6 +8,12 @@ import { esJpeg, quitarMetadatos } from './logic/jpeg.js';
 import { invalido, noEncontrado, exigirUnidad, prohibido } from './auth.js';
 import { enviarFoto } from './miniaturas.js';
 
+/** Una foto suelta: se subió, pero no quedó en ningún pendiente, mantenimiento ni rutina. */
+const SUELTA = 'reporte_id is null and tarea_activo_id is null and rutina_id is null';
+async function borrarArchivos(dirFotos, filas) {
+  for (const f of filas) for (const rel of [f.archivo, f.miniatura]) if (rel) await fsp.rm(path.join(dirFotos, rel), { force: true }).catch(() => {});
+}
+
 export function rutasFotos(app, { db, dirFotos }) {
   app.post('/api/fotos', { config: { rateLimit: { max: 150, timeWindow: '10 minutes' } } }, async (req) => {
     if (!req.isMultipart()) throw invalido('Envíe la foto como archivo.');
@@ -32,6 +38,13 @@ export function rutasFotos(app, { db, dirFotos }) {
     const { rows } = await db.query('insert into reporte_fotos (archivo, miniatura, bytes, subido_por) values ($1, $2, $3, $4) returning id',
       [archivo, miniatura, limpio.length, req.usuario.id]);
     return { id: rows[0].id };
+  });
+
+  // Descartar un borrador borra también sus fotos: solo las que la persona subió y que no quedaron en ningún reporte
+  app.post('/api/fotos/descartar', { schema: { body: { type: 'object', required: ['ids'], additionalProperties: false, properties: { ids: { type: 'array', maxItems: 20, items: { type: 'integer' } } } } } }, async (req) => {
+    const { rows } = await db.query(`delete from reporte_fotos where id = any($1) and subido_por = $2 and ${SUELTA} returning archivo, miniatura`, [req.body.ids, req.usuario.id]);
+    await borrarArchivos(dirFotos, rows);
+    return { borradas: rows.length };
   });
 
   app.get('/api/fotos/:id', async (req, reply) => {
@@ -62,11 +75,9 @@ export async function adjuntarFotos(c, { ids, usuarioId, reporteId, tipo, coment
   if (rowCount !== lista.length) throw invalido('Alguna foto no es válida o ya se usó. Tómela de nuevo.');
 }
 
-/** Borra las fotos que se subieron pero nunca se adjuntaron (más de 24 h). */
+/** Borra las fotos que se subieron pero nunca se adjuntaron. Un borrador dura 7 días en el celular: mientras viva, su foto también. */
 export async function limpiarFotosSueltas(db, dirFotos) {
-  const { rows } = await db.query(`delete from reporte_fotos where reporte_id is null and tarea_activo_id is null and rutina_id is null and creado < now() - interval '24 hours' returning archivo, miniatura`);
-  for (const f of rows) {
-    for (const rel of [f.archivo, f.miniatura]) if (rel) await fsp.rm(path.join(dirFotos, rel), { force: true }).catch(() => {});
-  }
+  const { rows } = await db.query(`delete from reporte_fotos where ${SUELTA} and creado < now() - interval '8 days' returning archivo, miniatura`);
+  await borrarArchivos(dirFotos, rows);
   return rows.length;
 }

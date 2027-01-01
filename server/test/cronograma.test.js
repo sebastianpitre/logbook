@@ -168,7 +168,7 @@ describe('planes y tareas', () => {
     expect((await c.pedir(J, 'GET', `/api/planes?unidad=${hol.id}`)).json()[0]).toMatchObject({ nombre: 'Aires', alcance: 'todos' });
     const g = (await c.pedir(J, 'POST', '/api/cronograma/generar', { unidadId: ald.id, anio: anio + 1 })).json();
     // Desde noviembre el año siguiente ya se generó solo; volver a generar no duplica
-    expect(g.tareas).toBe(generarSiguiente(hoy) ? 0 : 4);
+    expect(g.tareas).toBe(generarSiguiente(hoy) ? 0 : 5); // 4 de «Aires» y 1 de «Lavado de tanques»
     expect((await c.pedir(J, 'GET', `/api/cronograma?unidad=${ald.id}&anio=${anio + 1}`)).json().tareas.filter((t) => t.planId === plan && !t.reprogramacionDe)).toHaveLength(4);
     expect((await c.pedir(O, 'GET', `/api/cronograma/pdf?unidad=${ald.id}&anio=${anio}`)).statusCode).toBe(403); // el técnico no exporta (9.3)
     const pdf = await c.pedir(A, 'GET', `/api/cronograma/pdf?unidad=${ald.id}&anio=${anio}`);

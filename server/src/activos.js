@@ -14,11 +14,11 @@ import { PENDIENTES } from './logic/constantes.js';
 import { esFechaValida, hoyBogota, sumarDias } from './logic/fechas.js';
 import { P } from './logic/permisos.js';
 import { normalizar } from './logic/importar.js';
-import { condiciones, SQL_TEXTO, SQL_LUGAR } from './logic/busqueda.js';
+import { condiciones, nombraClase, SQL_TEXTO, SQL_LUGAR } from './logic/busqueda.js';
 import { lugarCorto } from './logic/unidades.js';
 import { compararLugares } from './logic/orden.js';
 import {
-  CLASES_INICIALES, ESTADOS_ACTIVO, GRUPOS_ACTIVO, NOMBRE_ESTADO_ACTIVO, TIPOS_DOCUMENTO, codigoActivo, faltantes, indicadoresActivo,
+  CLASES_INICIALES, ESTADOS_ACTIVO, GRUPOS_ACTIVO, NOMBRE_ESTADO_ACTIVO, TIPOS_DOCUMENTO, codigoActivo, faltaIdentificar, faltantes, indicadoresActivo,
   limpiarDatosClase, siglaClaseValida, validarCampos, leerTablaActivos, validarActivos, CAMPOS_BASE, siglaNueva,
 } from './logic/activos.js';
 import { pdfEtiquetas } from './pdf.js';
@@ -112,6 +112,7 @@ export function mapActivo(r, { basico = false } = {}) {
     creado: r.creado, estadoAuto: r.estado_auto,
   };
   out.faltantes = faltantes(out, clase);
+  out.sinIdentificar = faltaIdentificar(out, clase);
   // Compatibilidad con pantallas viejas
   out.arreglos = out.fallas;
   return out;
@@ -374,17 +375,22 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
       filas.sort((a, b) => a.unidad.localeCompare(b.unidad, 'es') || Number(!a.ubicacionId) - Number(!b.ubicacionId)
         || (a.ubicacionId === b.ubicacionId ? 0 : compararLugares({ clase: a.ubicacionClase, nombre: a.ubicacion }, { clase: b.ubicacionClase, nombre: b.ubicacion })));
     }
+    // «television» trae también muebles y controles de TV: primero lo que es de esa clase, después lo demás
+    const esClase = q.q && !q.clase ? nombraClase(String(q.q)) : null;
+    const primeros = esClase ? filas.filter((a) => esClase(a.clase)).length : 0;
+    const conDivision = primeros > 0 && primeros < filas.length;
+    if (conDivision) filas.sort((a, b) => Number(esClase(b.clase)) - Number(esClase(a.clase)));
     const pagina = await completarFilas(db, filas.slice(desde, desde + limite), { costos: false });
     const resumen = (a) => ({ id: a.id, codigo: a.codigo, nombre: a.nombre, claseId: a.claseId, clase: a.clase, unidadId: a.unidadId, unidad: a.unidad, ubicacionId: a.ubicacionId, ubicacion: a.ubicacion,
       ubicacionClase: a.ubicacionClase, estado: a.estado, marca: a.marca, modelo: a.modelo, serie: a.serie, abiertos: a.abiertos, fotoId: a.foto_id, faltantes: a.faltantes || [], porConfirmar: a.porConfirmar });
-    const out = { total: filas.length, enTodos: todas.length, desde, filas: pagina.map(resumen) };
+    const out = { total: filas.length, enTodos: todas.length, primeros: conDivision ? primeros : null, desde, filas: pagina.map(resumen) };
     if (desde > 0) return out;
     const porUnidad = {}, lugares = new Map();
     for (const a of todas) porUnidad[a.unidadId] = (porUnidad[a.unidadId] || 0) + 1;
     for (const a of filas) {
       const k = `${a.unidadId}|${a.ubicacionId || 0}`;
       const x = lugares.get(k) || { unidadId: a.unidadId, ubicacionId: a.ubicacionId || null, activos: 0, sinOperar: 0, incompletos: 0 };
-      x.activos++; if (a.estado !== 'operativo') x.sinOperar++; if (incompleto(a)) x.incompletos++;
+      x.activos++; if (a.estado !== 'operativo') x.sinOperar++; if (a.sinIdentificar) x.incompletos++;
       lugares.set(k, x);
     }
     return { ...out, ids: filas.map((a) => a.id), porUnidad, incompletos: filas.filter(incompleto).length, lugares: [...lugares.values()] };
@@ -441,14 +447,14 @@ export function rutasActivos(app, { db, eventos, dirFotos, notificar }) {
     return listar(req, req.query);
   });
 
-  // §16.1 Cuántos activos hay en cada habitación o área y cuántos tienen datos por completar (selector de lugares)
+  // §16.1 Cuántos activos hay en cada habitación o área y a cuántos les falta la marca, el modelo o la serie (selector de lugares)
   app.get('/api/ubicaciones/conteos', async (req) => {
     if (!P.activos(req.usuario)) throw prohibido();
     const m = new Map();
     for (const a of await listar(req, {}, { detalle: false })) {
       if (!a.ubicacionId) continue;
       const x = m.get(a.ubicacionId) || { ubicacionId: a.ubicacionId, activos: 0, incompletos: 0 };
-      x.activos++; if (incompleto(a)) x.incompletos++;
+      x.activos++; if (a.sinIdentificar) x.incompletos++;
       m.set(a.ubicacionId, x);
     }
     return [...m.values()];

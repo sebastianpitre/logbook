@@ -1,21 +1,23 @@
-// §4 Reportar un daño en menos de 30 segundos: un paso por pantalla y avance solo al elegir.
-// 1 Motel · 2 Lugar · 3 Foto · 4 ¿Qué se dañó? · 5 Detalle. El QR de la habitación llena los dos primeros.
+// Reportar un daño: un paso por pantalla. 1 Motel · 2 Lugar · 3 Foto · 4 Qué se dañó y qué le pasa · 5 Revise y envíe.
+// Nada se abre solo, todo se puede corregir desde el resumen y nada se pierde sin preguntar (solicitud del 01/01/2027).
+// El QR de la habitación llena los dos primeros.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api, esSinConexion } from '../api.js';
 import { useApp, leerLocal, guardarLocal } from '../estado.jsx';
 import { Cabecera } from '../Marco.jsx';
 import Icon from '../ui/Icon.jsx';
-import { CampoFotos, Cargando, PillEstado, useAvisos, useFotos } from '../ui/componentes.jsx';
-import { guardarEnCola } from '../ui/cola.js';
+import { CampoFotos, Cargando, Modal, PillEstado, useAvisos, useFotos } from '../ui/componentes.jsx';
+import { guardarEnCola, listarCola, quitarDeCola } from '../ui/cola.js';
 import { useBorrador } from '../ui/borrador.js';
-import { borrarFotosBorrador, guardarFotoBorrador, leerFotosBorrador, tomarCompartidas } from '../ui/fotosGuardadas.js';
+import { borrarFotosBorrador, descartarFotos, fotosParaBorrador, fotosParaCola, guardarFotoBorrador, leerFotosBorrador, tomarCompartidas } from '../ui/fotosGuardadas.js';
 import { recientes, recordarLugar } from '../ui/recientes.js';
 import { BotonesMotel, PillMotel, estiloMotel } from '../ui/motel.jsx';
 import { RejillaLugares, nombreLugar } from '../ui/lugares.jsx';
 import { LectorQR, ubicacionDeQR } from '../ui/lectorQR.jsx';
 import { iconoClase } from '../ui/iconoClase.js';
-import { BarraAccion, BotonDictar, BotonGuardar, FilaEnlace, Frases, useCapa, vibrar } from '../ui/piezas.jsx';
+import { BarraAccion, BotonDictar, BotonGuardar, BotonesPaso, FilaEnlace, FilaResumen, Frases, Progreso, useCapa, vibrar } from '../ui/piezas.jsx';
+import { OpcionesUrgencia } from '../ui/urgencia.jsx';
 import { useAbrir } from '../ui/ventana.jsx';
 import { alLiberar } from '../ui/historia.js';
 import { activoUnico, clasesDeCategoria, frasesDano } from '@logica/frases.js';
@@ -23,8 +25,10 @@ import { lugarCorto } from '@logica/unidades.js';
 import { P } from '@logica/permisos.js';
 import { plural } from '@logica/texto.js';
 import { PRIORIDAD_FUERA_DE_SERVICIO } from '@logica/constantes.js';
+import { MINUTOS_DESHACER_ENVIO, tiempoCorto } from '@logica/urgencia.js';
+import { formatoHora } from '@logica/fechas.js';
 
-const RECIEN = 20 * 60000; // un reporte dejado hace menos de 20 minutos sigue solo donde iba
+const NOMBRE_PASO = { motel: 'Motel', lugar: 'Lugar', foto: 'Foto', que: 'Qué se dañó', revise: 'Revise y envíe' };
 const Capa = ({ onAtras }) => { useCapa(onAtras); return null; };
 
 export default function Reportar() {
@@ -38,6 +42,8 @@ export default function Reportar() {
     if (!u) return catalogo.ubicaciones.length ? <><Cabecera titulo="Reportar daño" volver="/" /><div className="contenido estrecho"><p className="suave">Ese código no corresponde a un lugar de sus moteles.</p></div></> : <Cargando />;
     return <MenuQr u={u} onReportar={() => setParams({ ubicacion: ubicacionId, nuevo: 1 }, { replace: true })} />;
   }
+  // Sin la lista de moteles no se sabe por qué paso se empieza
+  if (!catalogo.unidades.length) return <Cargando />;
   return <Pasos key={params.toString()} params={params} />;
 }
 
@@ -62,21 +68,18 @@ function MenuQr({ u, onReportar }) {
 function FilaPagina({ ruta, ...p }) { const nav = useNavigate(); return <FilaEnlace onClick={() => nav(ruta)} {...p} />; }
 
 function Pasos({ params }) {
-  const { usuario, catalogo, unidadesActivas: unidades, unidad: unidadDe, prioridad } = useApp();
+  const { usuario, catalogo, unidadesActivas: unidades, unidad: unidadDe, prioridad, ahora } = useApp();
   const nav = useNavigate();
   const abrirFicha = useAbrir();
   const avisar = useAvisos();
   const num = (k) => Number(params.get(k)) || null;
   const inicial = { ubicacion: num('ubicacion'), activo: num('activo'), rutina: num('rutina'), repite: num('repite'), categoria: num('categoria'), titulo: String(params.get('titulo') || '').slice(0, 80), compartida: params.has('compartida') };
   const eligeMotel = unidades.length > 1 && P.elegirUnidad(usuario);
-  const PASOS = useMemo(() => (eligeMotel ? ['motel', 'lugar', 'foto', 'que', 'detalle'] : ['lugar', 'foto', 'que', 'detalle']), [eligeMotel]);
+  const PASOS = useMemo(() => (eligeMotel ? ['motel', 'lugar', 'foto', 'que', 'revise'] : ['lugar', 'foto', 'que', 'revise']), [eligeMotel]);
 
-  // ---------- Borrador: si entra una llamada o se cierra la app, sigue donde iba
-  const borrador = useBorrador('reporte');
-  const conDatos = !!(inicial.ubicacion || inicial.titulo || inicial.compartida);
-  const [guardado] = useState(() => (conDatos ? null : borrador.leer()));
-  const seguirSolo = guardado && Date.now() - (guardado.t || 0) < RECIEN;
-  const [ofrecer, setOfrecer] = useState(() => !!guardado && !seguirSolo);
+  // ---------- Borrador: si entra una llamada o se cierra la app no se pierde nada, y al volver siempre pregunta
+  const borrador = useBorrador('reporte', true);
+  const [guardado, setGuardado] = useState(() => borrador.leer());
 
   // §4 Con varios moteles no hay ninguno elegido de antemano: la persona siempre lo toca
   const de = (id) => catalogo.ubicaciones.find((u) => u.id === id && u.activa) || null;
@@ -84,7 +87,9 @@ function Pasos({ params }) {
   const [unidadId, setUnidadId] = useState(() => uIni?.unidadId ?? (unidades.length === 1 ? unidades[0].id : null));
   const [ubicacionId, setUbicacionId] = useState(uIni?.id ?? null);
   const [paso, setPaso] = useState(() => (uIni ? 'foto' : PASOS[0]));
+  const [origen, setOrigen] = useState({ rutina: inicial.rutina, repite: inicial.repite });
   const [fotos, setFotos] = useState([]);
+  const [fotoDe, setFotoDe] = useState(null); // el lugar en que se tomaron las fotos
   const [categoriaId, setCategoriaId] = useState(inicial.categoria);
   const [equipoId, setEquipoId] = useState(inicial.activo);
   const [titulo, setTitulo] = useState(inicial.titulo);
@@ -97,8 +102,12 @@ function Pasos({ params }) {
   const [equipos, setEquipos] = useState([]);
   const [abiertos, setAbiertos] = useState([]);
   const [otroDano, setOtroDano] = useState(false);
+  const [cambiarQue, setCambiarQue] = useState(false); // vuelve a mostrar las categorías
+  const [sinSaber, setSinSaber] = useState(false); // «No sé cuál es»
+  const [volver, setVolver] = useState(false); // está corrigiendo un dato desde el resumen: al terminar vuelve allá
   const [enviando, setEnviando] = useState(false);
   const [fin, setFin] = useState(null);
+  const [pregunta, setPregunta] = useState(false);
   const [saliendo, setSaliendo] = useState(false);
   const [lector, setLector] = useState(false);
   const [areas, setAreas] = useState(false);
@@ -110,97 +119,127 @@ function Pasos({ params }) {
   const activo = equipos.find((x) => x.id === equipoId);
   const i = PASOS.indexOf(paso);
   const irA = useCallback((p) => { setPaso(p); window.scrollTo?.(0, 0); setTimeout(() => titulo1.current?.focus({ preventScroll: true }), 0); }, []);
-  const atras = () => { if (lector) return; if (i > 0) irA(PASOS[i - 1]); };
+  const textoLugar = (uniId, ubId) => { const u = de(ubId); const m = unidadDe(u?.unidadId ?? uniId); return [m?.nombre, u && nombreLugar(u, m)].filter(Boolean).join(', '); };
+  const lugarTexto = ubicacion ? nombreLugar(ubicacion, unidadDe(ubicacion.unidadId)) : '';
 
-  const aplicar = useCallback(async (b) => {
-    setOfrecer(false);
-    const ub = catalogo.ubicaciones.find((u) => u.id === b.ubicacionId && u.activa);
-    setUnidadId(ub?.unidadId ?? b.unidadId ?? null); setUbicacionId(ub?.id ?? null);
-    setCategoriaId(b.categoriaId || null); setEquipoId(b.equipoId || null); setTitulo(b.titulo || ''); setDescripcion(b.descripcion || ''); setVerDescripcion(!!b.descripcion); setPrio(b.prio || null);
-    const l = await leerFotosBorrador(b.fotos);
-    setFotos(l);
-    irA(!ub ? (b.unidadId ? 'lugar' : PASOS[0]) : !l.length ? 'foto' : PASOS.includes(b.paso) ? b.paso : 'que');
-  }, [catalogo.ubicaciones, irA, PASOS]);
-  const unaVez = useRef(false);
-  useEffect(() => { if (seguirSolo && !unaVez.current && catalogo.ubicaciones.length) { unaVez.current = true; aplicar(guardado); } }, [seguirSolo, guardado, aplicar, catalogo.ubicaciones.length]);
-  const algo = !!(ubicacionId || fotos.length || titulo.trim() || categoriaId);
+  // ---------- Guardar y retomar
+  const aplicar = async (b) => {
+    const l = await leerFotosBorrador(b.fotos, b.t);
+    const ub = de(b.ubicacionId);
+    setUnidadId(ub?.unidadId ?? b.unidadId ?? (unidades.length === 1 ? unidades[0].id : null)); setUbicacionId(ub?.id ?? null);
+    setCategoriaId(b.categoriaId || null); setEquipoId(ub ? b.equipoId || null : null); setTitulo(b.titulo || ''); setDescripcion(b.descripcion || ''); setVerDescripcion(!!b.descripcion);
+    setPrio(b.prio || null); setFuera(!!b.fuera); setMotivoPrioridad(b.motivoPrioridad || ''); setOrigen({ rutina: b.rutina || null, repite: b.repite || null }); setOtroDano(!!b.otroDano);
+    setFotos(l); setFotoDe(b.fotoDe || null); setGuardado(null);
+    irA(!ub ? (b.unidadId && PASOS.includes('motel') ? 'lugar' : PASOS[0]) : !l.length ? 'foto' : PASOS.includes(b.paso) ? b.paso : 'que');
+    if (inicial.compartida) { tomarCompartidas(); avisar('La foto que compartió no se agregó. Puede elegirla de la galería.'); }
+  };
+  /** Borra los datos y las fotos de un borrador, en el celular y en el servidor. */
+  const descartar = (lista) => { borrador.borrar(); descartarFotos(lista); };
+  const algo = !!(fotos.length || (ubicacionId && ubicacionId !== inicial.ubicacion) || titulo.trim() !== inicial.titulo.trim() || (categoriaId && categoriaId !== inicial.categoria && !inicial.activo));
+  const callar = !algo || !!fin || !!guardado || saliendo;
   useEffect(() => {
-    if (!algo || fin || ofrecer) return;
-    borrador.guardar({ t: Date.now(), paso, unidadId, ubicacionId, categoriaId, equipoId, titulo, descripcion, prio, fotos: fotos.map((f) => ({ clave: f.clave, id: f.id })) });
-  }, [algo, fin, ofrecer, paso, unidadId, ubicacionId, categoriaId, equipoId, titulo, descripcion, prio, fotos, borrador]);
+    if (!algo && !fin && !guardado && !saliendo) borrador.borrar(); // quitó lo que había puesto: no queda nada por retomar
+    if (callar) return;
+    borrador.guardar({ t: Date.now(), paso, unidadId, ubicacionId, categoriaId, equipoId, titulo, descripcion, prio, fuera, motivoPrioridad, fotoDe, otroDano, ...origen, fotos: fotosParaBorrador(fotos) });
+  }, [callar, algo, fin, guardado, saliendo, paso, unidadId, ubicacionId, categoriaId, equipoId, titulo, descripcion, prio, fuera, motivoPrioridad, fotoDe, otroDano, origen, fotos, borrador]);
   const guardadas = useRef(new Set());
-  useEffect(() => { for (const f of fotos) if (f.archivo && !guardadas.current.has(f.clave)) { guardadas.current.add(f.clave); guardarFotoBorrador(f); } }, [fotos]);
-  const olvidar = () => { borrador.borrar(); borrarFotosBorrador(); };
+  useEffect(() => { if (!fin) for (const f of fotos) if (f.archivo && !guardadas.current.has(f.clave)) { guardadas.current.add(f.clave); guardarFotoBorrador(f); } }, [fotos, fin]);
+
+  // ---------- La foto y el lugar van juntos: si cambia el lugar, hay que confirmarla
+  useEffect(() => { if (!fotos.length) { if (fotoDe) setFotoDe(null); } else if (!fotoDe && ubicacionId) setFotoDe(ubicacionId); }, [fotos.length, fotoDe, ubicacionId]);
+  const dudaFoto = fotos.length > 0 && !!fotoDe && !!ubicacionId && fotoDe !== ubicacionId;
 
   // Foto compartida desde WhatsApp
-  const { elegir: agregarFotos, subir } = useFotos(setFotos, 3, fotos.length);
-  useEffect(() => { if (inicial.compartida) tomarCompartidas().then((l) => { if (l.length) agregarFotos(l); else avisar('No llegó la foto. Tómela o búsquela en la galería.', 'error'); }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const { elegir: agregarFotos } = useFotos(setFotos, 3, fotos.length);
+  const pidioCompartida = useRef(false);
+  useEffect(() => {
+    if (!inicial.compartida || guardado || pidioCompartida.current) return;
+    pidioCompartida.current = true;
+    tomarCompartidas().then((l) => { if (l.length) agregarFotos(l); else if (!fotos.length) avisar('No llegó la foto. Tómela o búsquela en la galería.', 'error'); });
+  }, [guardado]); // eslint-disable-line react-hooks/exhaustive-deps
   // Un QR abierto antes de que llegara el catálogo
-  useEffect(() => { if (inicial.ubicacion && !ubicacionId && !unaVez.current) { const u = de(inicial.ubicacion); if (u) { unaVez.current = true; setUnidadId(u.unidadId); setUbicacionId(u.id); irA('foto'); } } }); // eslint-disable-line react-hooks/exhaustive-deps
+  const unaVez = useRef(false);
+  useEffect(() => { if (inicial.ubicacion && !ubicacionId && !guardado && !unaVez.current) { const u = de(inicial.ubicacion); if (u) { unaVez.current = true; setUnidadId(u.unidadId); setUbicacionId(u.id); irA('foto'); } } }); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Pendientes abiertos del lugar (para no repetir) y sus activos
   useEffect(() => {
-    setAbiertos([]); setEquipos([]); setOtroDano(false);
+    setAbiertos([]); setEquipos([]);
     if (!ubicacionId) return;
-    api.get(`/api/ubicaciones/${ubicacionId}/abiertos`).then(setAbiertos).catch(() => {});
-    api.get(`/api/activos?ubicacion=${ubicacionId}`).then((l) => setEquipos(l.filter((x) => x.estado !== 'dado_de_baja'))).catch(() => {});
+    let vivo = true;
+    api.get(`/api/ubicaciones/${ubicacionId}/abiertos`).then((l) => { if (vivo) setAbiertos(l); }).catch(() => {});
+    api.get(`/api/activos?ubicacion=${ubicacionId}`).then((l) => { if (vivo) setEquipos(l.filter((x) => x.estado !== 'dado_de_baja')); }).catch(() => {});
+    return () => { vivo = false; };
   }, [ubicacionId]);
   useEffect(() => { if (ubicacion && ubicacion.clase !== 'habitacion') setFuera(false); }, [ubicacion]);
   // El activo llega de la hoja de vida: su categoría queda puesta
   const categoriaDe = (a) => categorias.find((c) => clasesDeCategoria(c.nombre).includes(a.claseSigla));
   useEffect(() => { if (inicial.activo && activo && !categoriaId) setCategoriaId(categoriaDe(activo)?.id ?? null); }, [activo]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // ---------- Ir y volver. Anterior nunca borra lo ya llenado
+  const repetido = categoriaId && !otroDano && !origen.repite && !origen.rutina ? abiertos.find((r) => r.categoriaId === categoriaId) : null;
+  const hecho = { motel: !!unidadId, lugar: !!ubicacion, foto: fotos.length > 0, que: !!categoriaId && titulo.trim().length >= 3 && !repetido };
+  const avanzar = (h = hecho) => {
+    if (!volver) { irA(PASOS[i + 1]); return; }
+    const pendiente = PASOS.slice(0, -1).find((p) => !h[p]);
+    if (!pendiente) setVolver(false);
+    irA(pendiente || 'revise');
+  };
+  const anterior = () => {
+    if (volver && PASOS.slice(0, -1).every((p) => hecho[p])) { setVolver(false); irA('revise'); } else if (i > 0) irA(PASOS[i - 1]); else if (algo) setPregunta(true);
+  };
+  const corregir = (p) => { setVolver(true); irA(p); };
+  /** Un paso ya hecho (o al que solo le faltaba pasar) se puede tocar en la barra. */
+  const puedeIr = (p) => PASOS.slice(0, PASOS.indexOf(p)).every((x) => hecho[x]);
+  const irPaso = (p) => { if (p === 'revise') setVolver(false); irA(p); };
+
+  const elegirMotel = (id) => {
+    vibrar(10);
+    const mismo = id === ubicacion?.unidadId;
+    setUnidadId(id);
+    if (!mismo) { setUbicacionId(null); setEquipoId(null); setAreas(false); }
+    irA('lugar');
+  };
   const elegirLugar = (id) => {
     const u = de(id);
     if (!u) return;
     vibrar(10);
-    setUnidadId(u.unidadId); setUbicacionId(u.id); setEquipoId(null); setAreas(false);
+    setUnidadId(u.unidadId); setUbicacionId(u.id); setAreas(false);
+    if (id !== ubicacionId) { setEquipoId(null); setSinSaber(false); setOtroDano(false); }
     recordarLugar(usuario.id, u.id);
-    irA(fotos.length ? 'que' : 'foto');
+    if (volver) avanzar({ ...hecho, motel: true, lugar: true }); else irA('foto');
   };
   const deCategoria = (id) => equipos.filter((a) => clasesDeCategoria(categorias.find((c) => c.id === id)?.nombre || '').includes(a.claseSigla));
-  const repetido = categoriaId && !otroDano && !inicial.repite && !inicial.rutina ? abiertos.find((r) => r.categoriaId === categoriaId) : null;
-  const elegirCategoria = (id) => {
+  const ponerCategoria = (id, equipo) => {
     vibrar(10);
-    const c = categorias.find((x) => x.id === id);
-    const unico = activoUnico(equipos, c.nombre);
-    setCategoriaId(id); setOtroDano(false);
-    if (id !== categoriaId) { setTitulo((t) => (frasesDano(categoria?.nombre || '').includes(t) ? '' : t)); setEquipoId(unico?.id ?? null); }
-    const hayRepetido = !inicial.repite && !inicial.rutina && abiertos.some((r) => r.categoriaId === id);
-    if (!hayRepetido && deCategoria(id).length < 2) irA('detalle');
+    if (id !== categoriaId) { setTitulo((t) => (frasesDano(categoria?.nombre || '').includes(t) ? '' : t)); setOtroDano(false); }
+    setCategoriaId(id); setEquipoId(equipo); setSinSaber(false); setCambiarQue(false);
+    window.scrollTo?.(0, 0);
   };
-  const elegirActivo = (a) => {
-    vibrar(10);
-    setEquipoId(a.id);
-    const c = categoriaDe(a)?.id ?? categoriaId;
-    if (!c) return;
-    setCategoriaId(c);
-    if (inicial.repite || otroDano || !abiertos.some((r) => r.categoriaId === c)) irA('detalle');
-  };
+  const elegirCategoria = (id) => ponerCategoria(id, id === categoriaId ? equipoId : activoUnico(equipos, categorias.find((x) => x.id === id).nombre)?.id ?? null);
+  const elegirActivo = (a) => { const c = categoriaDe(a)?.id ?? categoriaId; if (c) ponerCategoria(c, a.id); else { setEquipoId(a.id); vibrar(10); } };
 
   // 6.1: fuera de servicio es «Muy urgente»; otra prioridad pide el motivo
   const pideMotivo = fuera && prio && prio !== PRIORIDAD_FUERA_DE_SERVICIO;
   const procesando = fotos.some((f) => ['procesando', 'subiendo'].includes(f.estado));
-  const falta = !unidadId ? 'Falta el motel.' : !ubicacion ? 'Falta el lugar.' : !fotos.length ? 'Falta la foto.' : !categoriaId ? 'Falta decir qué se dañó.'
-    : titulo.trim().length < 3 ? 'Toque una frase o escriba qué pasa.' : !prio ? 'Falta qué tan urgente es.'
-      : usuario.compartido && !nombre.trim() ? 'Falta su nombre.' : pideMotivo && motivoPrioridad.trim().length < 5 ? 'Falta por qué no es muy urgente.'
-        : fotos.some((f) => f.estado === 'error') ? 'Una foto no subió: tóquela para reintentar.' : procesando ? 'Subiendo la foto…' : null;
+  const faltaPaso = { motel: 'Elija el motel.', lugar: 'Elija el lugar.', foto: 'Falta la foto.', que: !categoriaId ? 'Elija qué se dañó.' : repetido ? 'Diga si es el mismo daño.' : 'Toque una frase o escriba qué le pasa.' };
+  const falta = faltaPaso[PASOS.slice(0, -1).find((p) => !hecho[p])] || (dudaFoto ? 'Confirme la foto.' : !prio ? 'Falta qué tan urgente es.'
+    : usuario.compartido && !nombre.trim() ? 'Falta su nombre.' : pideMotivo && motivoPrioridad.trim().length < 5 ? 'Falta por qué no es muy urgente.'
+      : fotos.some((f) => f.estado === 'error') ? 'Una foto no subió: toque Cambiar para verla.' : procesando ? 'Subiendo la foto…' : null);
 
-  const lugarTexto = ubicacion ? nombreLugar(ubicacion, unidadDe(ubicacion.unidadId)) : '';
   /** Fotos con su número; las que quedaron en el celular se intentan subir de una vez. */
   const idsAlDia = async () => {
     const ids = [];
     for (const f of fotos) { if (f.id) ids.push(f.id); else { const { id } = await api.foto(f); f.id = id; ids.push(id); } }
     return ids;
   };
-  const terminar = (f) => { olvidar(); setFin(f); vibrar(30); window.scrollTo?.(0, 0); };
+  const terminar = (f) => { borrador.borrar(); borrarFotosBorrador(fotos); guardadas.current.clear(); setVolver(false); setFin({ ...f, hasta: Date.now() + MINUTOS_DESHACER_ENVIO * 60000 }); vibrar(30); window.scrollTo?.(0, 0); };
   const enviar = async () => {
     if (falta || enviando) return;
     setEnviando(true);
     const datos = {
       unidadId, ubicacionId, categoriaId, titulo: titulo.trim(), descripcion: descripcion.trim() || null, prioridad: prio,
       fueraDeServicio: fuera, equipoId: equipoId || null, nombreReportante: usuario.compartido ? nombre.trim() : null,
-      motivoPrioridad: pideMotivo ? motivoPrioridad.trim() : null, ...(inicial.rutina ? { rutinaId: inicial.rutina } : {}), ...(inicial.repite ? { repiteId: inicial.repite } : {}),
+      motivoPrioridad: pideMotivo ? motivoPrioridad.trim() : null, ...(origen.rutina ? { rutinaId: origen.rutina } : {}), ...(origen.repite ? { repiteId: origen.repite } : {}),
     };
     if (usuario.compartido) guardarLocal('logbook:nombre-reportante', nombre.trim());
     try {
@@ -209,40 +248,82 @@ function Pasos({ params }) {
       terminar({ codigo: r.codigo, id: r.id });
     } catch (e) {
       if (e.offline || esSinConexion(e)) {
-        await guardarEnCola({ datos: { ...datos, capturadoEn: new Date().toISOString() }, fotos: fotos.map((f) => ({ id: f.id || null, archivo: f.archivo, miniatura: f.miniatura })), etiqueta: `${unidadDe(unidadId)?.nombre || ''} · ${lugarCorto({ ubicacion: ubicacion.nombre, ubicacionClase: ubicacion.clase })} · ${titulo.trim()}` });
-        terminar({ enCola: true });
+        const colaId = await guardarEnCola({ datos: { ...datos, capturadoEn: new Date().toISOString() }, fotos: fotosParaCola(fotos), etiqueta: `${unidadDe(unidadId)?.nombre || ''} · ${lugarCorto({ ubicacion: ubicacion.nombre, ubicacionClase: ubicacion.clase })} · ${titulo.trim()}` });
+        terminar({ colaId });
       } else avisar(e.message, 'error');
     } finally { setEnviando(false); }
+  };
+  // Lo guardado sin señal se envió mientras la persona seguía aquí: ya tiene número
+  useEffect(() => {
+    if (!fin?.colaId) return undefined;
+    const f = (e) => { if (e.detail.colaId === fin.colaId) setFin({ codigo: e.detail.codigo, id: e.detail.id, hasta: Date.now() + MINUTOS_DESHACER_ENVIO * 60000 }); };
+    window.addEventListener('logbook:cola-enviado', f);
+    return () => window.removeEventListener('logbook:cola-enviado', f);
+  }, [fin?.colaId]);
+  const deshacerEnvio = async () => {
+    setEnviando(true);
+    try {
+      if (fin.colaId) {
+        if (!(await listarCola()).some((x) => x.id === fin.colaId)) throw new Error('Se acaba de enviar. Intente de nuevo.');
+        await quitarDeCola(fin.colaId);
+      } else await api.post(`/api/reportes/${fin.id}/deshacer-envio`);
+      setFin(null); irA('revise');
+      avisar('Envío deshecho. Corrija y envíe otra vez, o toque la X para descartarlo.');
+    } catch (e) { avisar(e.message, 'error'); } finally { setEnviando(false); }
   };
   const [comentario, setComentario] = useState('');
   const comentar = async () => {
     setEnviando(true);
     try {
+      if (usuario.compartido) guardarLocal('logbook:nombre-reportante', nombre.trim());
       await api.post(`/api/reportes/${repetido.id}/comentarios`, { texto: comentario.trim() || 'Lo volvieron a reportar: sigue igual.', fotos: await idsAlDia(), ...(usuario.compartido ? { nombre: nombre.trim() } : {}) });
       terminar({ codigo: repetido.codigo, id: repetido.id, comentario: true });
     } catch (e) { avisar(e.message, 'error'); } finally { setEnviando(false); }
   };
 
-  const reiniciar = (conLugar) => {
-    olvidar(); setOfrecer(false);
-    setFotos([]); setCategoriaId(null); setEquipoId(null); setTitulo(''); setDescripcion(''); setVerDescripcion(false); setPrio(null); setFuera(false); setMotivoPrioridad(''); setComentario(''); setOtroDano(false); setFin(null);
-    if (conLugar) { api.get(`/api/ubicaciones/${ubicacionId}/abiertos`).then(setAbiertos).catch(() => {}); irA('foto'); } else { setUbicacionId(null); if (eligeMotel) setUnidadId(null); irA(PASOS[0]); }
+  /** Otro reporte desde cero: nunca lleva la foto ni los datos del anterior. */
+  const otroAqui = () => {
+    setFotos([]); setFotoDe(null); setCategoriaId(null); setEquipoId(null); setTitulo(''); setDescripcion(''); setVerDescripcion(false); setPrio(null); setFuera(false); setMotivoPrioridad(''); setComentario('');
+    setOtroDano(false); setSinSaber(false); setCambiarQue(false); setOrigen({ rutina: null, repite: null }); setFin(null);
+    api.get(`/api/ubicaciones/${ubicacionId}/abiertos`).then(setAbiertos).catch(() => {});
+    irA('foto');
   };
-  // La X deja el borrador guardado y vuelve a donde estaba
-  const salir = () => { setSaliendo(true); alLiberar(() => (window.history.state?.idx > 0 ? nav(-1) : nav('/', { replace: true }))); };
+  const salir = () => { setSaliendo(true); setPregunta(false); alLiberar(() => (window.history.state?.idx > 0 ? nav(-1) : nav('/', { replace: true }))); };
+  const resumen = `${[textoLugar(unidadId, ubicacionId), fotos.length ? `con ${plural(fotos.length, 'foto', 'fotos')}` : ''].filter(Boolean).join(', ')}`;
+
+  if (guardado) {
+    const donde = textoLugar(guardado.unidadId, guardado.ubicacionId);
+    return (
+      <div className="contenido estrecho paso-pantalla">
+        <h1 tabIndex={-1}>Tiene un reporte sin enviar</h1>
+        <div className="panel panel-cuerpo borrador-hallado">
+          <strong>{[donde, `hace ${tiempoCorto(ahora - (guardado.t || ahora))}`].filter(Boolean).join(', ')}</strong>
+          <span className="suave">{[guardado.titulo, guardado.fotos?.length ? `Con ${plural(guardado.fotos.length, 'foto', 'fotos')}` : 'Sin foto'].filter(Boolean).join(' · ')}</span>
+        </div>
+        <p className="tenue peq">Si empieza uno nuevo, este se borra con sus fotos.</p>
+        <BarraAccion>
+          <button className="btn" onClick={() => { descartar(guardado.fotos || []); setGuardado(null); }}>Empezar uno nuevo</button>
+          <button className="btn btn-primario" disabled={!catalogo.ubicaciones.length} onClick={() => aplicar(guardado)}>Continuar</button>
+        </BarraAccion>
+      </div>
+    );
+  }
 
   if (fin) {
+    const sePuede = !fin.comentario && ahora < fin.hasta;
     return (
       <div className="contenido estrecho paso-pantalla">
         <div className="fin-reporte">
-          <span className="marca-lista"><Icon n={fin.enCola ? 'nube' : 'check'} t={36} /></span>
-          <p className="suave">{fin.enCola ? 'Guardado en el celular. Se envía solo al volver la señal.' : fin.comentario ? `Se agregó al pendiente ${fin.codigo}` : `Reporte ${fin.codigo} enviado`}</p>
+          <span className="marca-lista"><Icon n={fin.colaId ? 'nube' : 'check'} t={36} /></span>
+          <p className="suave">{fin.colaId ? 'Por enviar: guardado en el celular. Se envía solo al volver la señal.' : fin.comentario ? `Se agregó al pendiente ${fin.codigo}` : `Reporte ${fin.codigo} enviado`}</p>
           <PillMotel id={unidadId} />
           <div className="lugar-fin">{lugarTexto}</div>
           <p>{fin.comentario ? '' : titulo}</p>
+          {sePuede && <><button className="btn" disabled={enviando} aria-busy={enviando} onClick={deshacerEnvio}><Icon n="deshacer" />Deshacer envío</button>
+            <p className="tenue peq">{fin.colaId ? 'Puede corregirlo mientras no se haya enviado.' : `Hasta las ${formatoHora(fin.hasta)}, mientras nadie lo haya tomado.`}</p></>}
         </div>
         <BarraAccion>
-          {inicial.rutina ? <button className="btn" onClick={() => nav(`/rutina/${inicial.rutina}`, { replace: true })}>Volver a la rutina</button> : <button className="btn" onClick={() => reiniciar(true)}>Reportar otro aquí</button>}
+          {origen.rutina ? <button className="btn" onClick={() => nav(`/rutina/${origen.rutina}`, { replace: true })}>Volver a la rutina</button> : <button className="btn" onClick={otroAqui}>Reportar otro aquí</button>}
           {fin.id ? <button className="btn btn-primario" onClick={() => abrirFicha(`/pendiente/${fin.id}`)}>Ver reporte</button> : <button className="btn btn-primario" onClick={() => nav('/', { replace: true })}>Listo</button>}
         </BarraAccion>
         <button className="btn btn-fantasma" onClick={() => nav('/', { replace: true })}>Ir al inicio</button>
@@ -250,11 +331,13 @@ function Pasos({ params }) {
     );
   }
 
-  const contexto = unidadId && paso !== 'motel' && (
+  const miniatura = (onClick) => <button type="button" className="foto-chica foto-paso" aria-label="Ver o cambiar la foto" onClick={onClick}>{fotos[0]?.vista && <img src={fotos[0].vista} alt="" />}</button>;
+  const contexto = unidadId && !['motel', 'revise'].includes(paso) && (
     <div className="paso-lugar">
       <PillMotel id={unidadId} />
       {ubicacion && paso !== 'lugar' && <strong>{lugarTexto}</strong>}
-      {!inicial.repite && !inicial.rutina && (eligeMotel || paso !== 'lugar') && <button className="btn btn-fantasma" style={{ marginLeft: 'auto' }} onClick={() => irA(paso === 'lugar' ? 'motel' : 'lugar')}>Cambiar</button>}
+      {paso === 'lugar' && eligeMotel && <button type="button" className="enlace" onClick={() => irA('motel')}>Cambiar motel</button>}
+      {paso === 'que' && fotos.length > 0 && <span className="paso-foto">{miniatura(() => irA('foto'))}<button type="button" className="enlace" aria-label="Cambiar foto" onClick={() => irA('foto')}>Cambiar</button></span>}
     </div>
   );
   const h1 = (t) => <h1 ref={titulo1} tabIndex={-1}>{t}</h1>;
@@ -265,31 +348,29 @@ function Pasos({ params }) {
     </button>
   );
   const suyos = categoriaId ? deCategoria(categoriaId) : [];
+  const queSeDano = activo ? `${activo.clase}${activo.marca ? ` ${activo.marca}` : ''}` : categoria?.nombre;
   const ultimos = recientes(usuario.id).map(de).filter((u) => u && (!unidadId || u.unidadId === unidadId)).slice(0, 4);
   const conQr = () => <button className="btn btn-bloque" onClick={() => setLector(true)}><Icon n="qr" />Escanear el QR de la puerta</button>;
+  const campoNombre = usuario.compartido && <label className="campo"><span>¿Quién reporta?</span>
+    <input className="entrada" value={nombre} onChange={(e) => setNombre(e.target.value)} placeholder="Su nombre" autoComplete="name" maxLength={80} /></label>;
+  const siguiente = <button className="btn btn-primario" disabled={!hecho[paso]} onClick={() => (paso === 'motel' ? irA('lugar') : avanzar())}>{volver && paso !== 'motel' ? 'Listo' : 'Siguiente'}</button>;
 
   return (
     <>
-      {i > 0 && !saliendo && <Capa key={paso} onAtras={atras} />}
+      {(i > 0 || algo) && !saliendo && !pregunta && <Capa key={paso} onAtras={() => { if (!lector) anterior(); }} />}
       <header className="pasos-cab">
         <div className="fila">
-          <button className="btn btn-icono btn-fantasma" onClick={salir} aria-label="Cerrar"><Icon n="cerrar" /></button>
-          <span className="pasos-progreso" aria-hidden="true">{PASOS.map((p, k) => <i key={p} className={k <= i ? 'listo' : ''} />)}</span>
-          <span className="tenue peq num">{i + 1} de {PASOS.length}</span>
+          <button className="btn btn-icono btn-fantasma" onClick={() => (algo ? setPregunta(true) : salir())} aria-label="Cerrar"><Icon n="cerrar" /></button>
+          <Progreso pasos={PASOS.map((p) => [p, NOMBRE_PASO[p]])} actual={i} puede={puedeIr} onIr={irPaso} />
         </div>
       </header>
       <div className="contenido estrecho paso-pantalla">
         {contexto}
-        {(inicial.repite || inicial.rutina) && <p className="tenue peq">{inicial.repite ? 'Volvió a fallar: queda unido al reporte anterior.' : 'Encontrado en una rutina.'}</p>}
-        {ofrecer && (
-          <div className="banda info" style={{ flexWrap: 'wrap' }}><Icon n="editar" /><span className="crece">Quedó un reporte sin enviar{guardado.titulo ? `: «${guardado.titulo}»` : ''}.</span>
-            <button className="btn" onClick={() => aplicar(guardado)}>Seguir</button><button className="btn btn-fantasma" onClick={() => { olvidar(); setOfrecer(false); }}>Descartar</button></div>
-        )}
-        {seguirSolo && algo && !ofrecer && paso !== PASOS[0] && <button className="btn btn-fantasma" style={{ alignSelf: 'flex-start', paddingLeft: 0 }} onClick={() => reiniciar(false)}>Empezar uno nuevo</button>}
+        {(origen.repite || origen.rutina) && <p className="tenue peq">{origen.repite ? 'Volvió a fallar: queda unido al reporte anterior.' : 'Encontrado en una rutina.'}</p>}
 
         {paso === 'motel' && <>
           {h1('¿En qué motel?')}
-          <BotonesMotel valor={unidadId} onCambio={(id) => { vibrar(10); setUnidadId(id); if (id !== ubicacion?.unidadId) setUbicacionId(null); irA('lugar'); }} />
+          <BotonesMotel valor={unidadId} onCambio={elegirMotel} />
           {conQr()}
         </>}
 
@@ -304,44 +385,50 @@ function Pasos({ params }) {
 
         {paso === 'foto' && <>
           {h1('Foto del daño')}
-          <CampoFotos fotos={fotos} setFotos={setFotos} max={3} min={1} abrirSola={!fotos.length} alAgregar={() => { vibrar(10); irA(categoriaId ? 'detalle' : 'que'); }} />
-          {fotos.length > 0 && <BarraAccion><button className="btn btn-primario" onClick={() => irA('que')}>Siguiente</button></BarraAccion>}
+          <CampoFotos fotos={fotos} setFotos={setFotos} max={3} min={1} />
         </>}
 
-        {paso === 'que' && <>
-          {h1(repetido ? 'Ya está reportado algo así' : '¿Qué se dañó?')}
-          {repetido ? <>
-            <FilaEnlace className="opcion-activo" onClick={() => abrirFicha(`/pendiente/${repetido.id}`)} icono={repetido.categoriaIcono} titulo={repetido.titulo} nota={<>{repetido.codigo} · {repetido.responsable || 'Sin asignar'}</>} der={<PillEstado estado={repetido.estado} />} />
-            <label className="campo"><span>¿Algo que agregar? (opcional)</span><textarea className="entrada" rows={2} maxLength={500} value={comentario} onChange={(e) => setComentario(e.target.value)} placeholder="Ej.: ahora gotea más" /></label>
-            <BarraAccion>
-              <button className="btn" onClick={() => { setOtroDano(true); if (suyos.length < 2) irA('detalle'); }}>Es otro daño</button>
-              <BotonGuardar texto="Agregar comentario" icono="chat" enviando={enviando} textoEnviando="Enviando…" falta={procesando ? 'Subiendo la foto…' : null} onClick={comentar} />
-            </BarraAccion>
-          </> : <>
+        {paso === 'que' && (repetido ? <>
+          {h1('Ya está reportado algo así')}
+          <FilaEnlace className="opcion-activo" onClick={() => abrirFicha(`/pendiente/${repetido.id}`)} icono={repetido.categoriaIcono} titulo={repetido.titulo} nota={<>{repetido.codigo} · {repetido.responsable || 'Sin asignar'}</>} der={<PillEstado estado={repetido.estado} />} />
+          <button className="btn btn-bloque" onClick={() => setOtroDano(true)}>Es otro daño</button>
+          <label className="campo"><span>¿Algo que agregar? (opcional)</span><textarea className="entrada" rows={2} maxLength={500} value={comentario} onChange={(e) => setComentario(e.target.value)} placeholder="Ej.: ahora gotea más" /></label>
+          {campoNombre}
+          <button className="btn btn-fantasma" onClick={() => { setCategoriaId(null); setEquipoId(null); }}>Elegir otra categoría</button>
+        </> : <>
+          {h1('¿Qué se dañó?')}
+          {categoriaId && !cambiarQue ? (
+            <div className="opcion-activo elegido"><span className="foto-equipo"><Icon n={activo ? iconoClase(activo.clase) : categoria?.icono} t={24} /></span><strong className="crece">{queSeDano}</strong><button type="button" className="enlace" onClick={() => setCambiarQue(true)}>Cambiar</button></div>
+          ) : <>
             <div className="categorias" role="radiogroup" aria-label="Categoría">
               {categorias.map((c) => <button key={c.id} role="radio" aria-checked={c.id === categoriaId} aria-pressed={c.id === categoriaId} onClick={() => elegirCategoria(c.id)}><Icon n={c.icono} t={26} />{c.nombre}</button>)}
             </div>
-            {categoriaId && suyos.length > 1 ? <><h2>¿Cuál de estos?</h2><div className="opciones-activo">{suyos.map(opcionActivo)}</div></>
-              : equipos.length > 0 && <><h2>Lo que hay en {lugarTexto}</h2><div className="opciones-activo">{equipos.map(opcionActivo)}</div></>}
-            {(categoriaId || equipoId) && <BarraAccion nota={!categoriaId ? 'Falta la categoría.' : null}><button className="btn btn-primario" disabled={!categoriaId} onClick={() => irA('detalle')}>{suyos.length > 1 && !equipoId ? 'No sé cuál es' : 'Siguiente'}</button></BarraAccion>}
+            {equipos.length > 0 && <><h2>Lo que hay en {lugarTexto}</h2><div className="opciones-activo">{equipos.map(opcionActivo)}</div></>}
           </>}
-        </>}
+          {categoriaId && !cambiarQue && <>
+            {suyos.length > 1 && !equipoId && !sinSaber && <><h2>¿Cuál de estos?</h2><div className="opciones-activo">{suyos.map(opcionActivo)}<button type="button" className="btn btn-fantasma" onClick={() => setSinSaber(true)}>No sé cuál es</button></div></>}
+            <h2 className="pregunta">¿Qué le pasa?</h2>
+            <Frases lista={frasesDano(categoria?.nombre || '')} elegida={titulo} onElegir={setTitulo} />
+            <div className="fila">
+              <input className="entrada crece" maxLength={80} placeholder="O escríbalo aquí" aria-label="Qué le pasa" value={titulo} onChange={(e) => setTitulo(e.target.value)} enterKeyHint="done" />
+              <BotonDictar onTexto={(t) => { setTitulo(t.slice(0, 80)); if (t.length > 80) { setDescripcion(t); setVerDescripcion(true); } }} />
+            </div>
+            {verDescripcion ? (
+              <label className="campo"><span>Más detalle (opcional)</span><textarea className="entrada" rows={3} maxLength={1000} value={descripcion} onChange={(e) => setDescripcion(e.target.value)} placeholder="Desde cuándo, qué se intentó…" /></label>
+            ) : <button className="btn btn-fantasma" style={{ alignSelf: 'flex-start', paddingLeft: 0 }} onClick={() => setVerDescripcion(true)}><Icon n="mas" />Agregar detalle</button>}
+          </>}
+        </>)}
 
-        {paso === 'detalle' && <>
-          {h1('¿Qué le pasa?')}
-          {categoria && <div className="paso-lugar suave"><Icon n={categoria.icono} t={20} /><span>{activo ? `${activo.clase}${activo.marca ? ` ${activo.marca}` : ''}` : categoria.nombre}</span><button className="btn btn-fantasma" style={{ marginLeft: 'auto' }} onClick={() => irA('que')}>Cambiar</button></div>}
-          <Frases lista={frasesDano(categoria?.nombre || '')} elegida={titulo} onElegir={setTitulo} />
-          <div className="fila">
-            <input className="entrada crece" maxLength={80} placeholder="O escríbalo aquí" aria-label="Qué le pasa" value={titulo} onChange={(e) => setTitulo(e.target.value)} enterKeyHint="done" />
-            <BotonDictar onTexto={(t) => { setTitulo(t.slice(0, 80)); if (t.length > 80) { setDescripcion(t); setVerDescripcion(true); } }} />
+        {paso === 'revise' && <>
+          {h1('Revise y envíe')}
+          <div className="resumen">
+            <FilaResumen etiqueta="Lugar" onCambiar={() => corregir('lugar')}>{textoLugar(unidadId, ubicacionId)}</FilaResumen>
+            <FilaResumen etiqueta="Foto" foto={miniatura(() => corregir('foto'))} onCambiar={() => corregir('foto')}>{plural(fotos.length, 'foto', 'fotos')}</FilaResumen>
+            <FilaResumen etiqueta="Qué se dañó" onCambiar={() => { setCambiarQue(true); corregir('que'); }}>{queSeDano}</FilaResumen>
+            <FilaResumen etiqueta="Qué le pasa" onCambiar={() => { setCambiarQue(false); corregir('que'); }}>{titulo}{descripcion.trim() && <small>{descripcion}</small>}</FilaResumen>
           </div>
-          {verDescripcion ? (
-            <label className="campo"><span>Más detalle (opcional)</span><textarea className="entrada" rows={3} maxLength={1000} value={descripcion} onChange={(e) => setDescripcion(e.target.value)} placeholder="Desde cuándo, qué se intentó…" /></label>
-          ) : <button className="btn btn-fantasma" style={{ alignSelf: 'flex-start', paddingLeft: 0 }} onClick={() => setVerDescripcion(true)}><Icon n="mas" />Agregar detalle</button>}
-          <h2>¿Qué tan urgente es?</h2>
-          <div className="prioridades" role="radiogroup" aria-label="Prioridad">
-            {catalogo.prioridades.map((p) => <button key={p.codigo} role="radio" aria-checked={prio === p.codigo} aria-pressed={prio === p.codigo} onClick={() => { vibrar(10); setPrio(p.codigo); }} style={{ '--pc': p.color }}><strong>{p.nombre}</strong><small>{p.uso}</small></button>)}
-          </div>
+          <h2 className="pregunta">¿Qué tan urgente es?</h2>
+          <OpcionesUrgencia valor={prio} onCambio={(p) => { vibrar(10); setPrio(p); }} />
           {ubicacion?.clase === 'habitacion' && P.fueraServicio(usuario) && (
             <label className="interruptor">
               <span><strong>¿Habitación fuera de servicio?</strong><span className="tenue peq" style={{ display: 'block' }}>Queda bloqueada hasta que se revise el arreglo.</span></span>
@@ -350,14 +437,33 @@ function Pasos({ params }) {
           )}
           {pideMotivo && <label className="campo"><span>La habitación queda fuera de servicio: ¿por qué no es «Muy urgente»?</span>
             <textarea className="entrada" rows={2} maxLength={300} value={motivoPrioridad} onChange={(e) => setMotivoPrioridad(e.target.value)} placeholder="Ej.: hay otras habitaciones libres" /></label>}
-          {usuario.compartido && <label className="campo"><span>¿Quién reporta?</span>
-            <input className="entrada" value={nombre} onChange={(e) => setNombre(e.target.value)} placeholder="Su nombre" autoComplete="name" maxLength={80} /></label>}
-          <div className="fotos-subir">{fotos.map((f) => <button key={f.clave} type="button" className="foto-chica foto-paso" onClick={() => (f.estado === 'error' ? subir(f) : irA('foto'))} aria-label="Ver o cambiar las fotos">{f.vista && <img src={f.vista} alt="" />}{f.estado === 'error' && <span className="estado-subida">Reintentar</span>}</button>)}</div>
-          <BarraAccion nota={!falta && prio ? `Tiempo objetivo: ${prioridad(prio)?.horasObjetivo} h` : null}>
-            <BotonGuardar clase="btn-accion" icono="subir" texto="Enviar reporte" textoEnviando="Enviando…" enviando={enviando} falta={falta} onClick={enviar} />
-          </BarraAccion>
+          {campoNombre}
         </>}
+
+        <BarraAccion nota={paso === 'revise' ? falta || `Tiempo objetivo: ${prioridad(prio)?.horasObjetivo} h` : paso === 'que' && repetido && usuario.compartido && !nombre.trim() ? 'Escriba su nombre.' : null}>
+          <BotonesPaso onAnterior={i > 0 || volver ? anterior : null}>
+            {paso === 'revise' ? <BotonGuardar clase="btn-accion" texto="Enviar reporte" textoEnviando="Enviando…" enviando={enviando} disabled={enviando || !!falta} onClick={enviar} />
+              : paso === 'que' && repetido ? <BotonGuardar texto="Agregar a ese reporte" enviando={enviando} textoEnviando="Enviando…" disabled={enviando || procesando || (usuario.compartido && !nombre.trim())} onClick={comentar} /> : siguiente}
+          </BotonesPaso>
+        </BarraAccion>
       </div>
+
+      {pregunta && (
+        <Modal titulo="¿Salir de este reporte?" sinPreguntar onCerrar={() => setPregunta(false)} descripcion={`${resumen ? `${resumen}. ` : ''}Todavía no se ha enviado.`}>
+          <div className="pila-chica opciones-salir">
+            <button className="btn btn-primario btn-bloque" data-foco onClick={() => setPregunta(false)}>Seguir con el reporte</button>
+            <button className="btn btn-bloque" onClick={() => { salir(); avisar('Guardado en este equipo. Lo encuentra al tocar Reportar daño.'); }}>Guardar para después</button>
+            <button className="btn btn-peligro btn-bloque" onClick={() => { descartar(fotos); salir(); avisar('Reporte descartado.'); }}>Descartar reporte</button>
+          </div>
+        </Modal>
+      )}
+      {dudaFoto && !pregunta && (
+        <Modal titulo="¿La foto sigue siendo de este lugar?" descripcion={`Ahora es ${textoLugar(unidadId, ubicacionId)}. La foto se tomó en ${textoLugar(null, fotoDe) || 'otro lugar'}.`} sinCerrar onCerrar={() => {}}
+          pie={<><button className="btn" onClick={() => { descartarFotos(fotos); setFotos([]); irA('foto'); }}>No, cambiarla</button><button className="btn btn-primario" data-foco onClick={() => setFotoDe(ubicacionId)}>Sí, es de aquí</button></>}>
+          <div className="foto-previa">{fotos[0].vista && <img src={fotos[0].vista} alt="Foto del reporte" />}</div>
+          {fotos.length > 1 && <p className="tenue peq">Son {fotos.length} fotos.</p>}
+        </Modal>
+      )}
       {lector && <LectorQR onCerrar={() => setLector(false)} onLeer={(t) => {
         const id = ubicacionDeQR(t);
         if (!id) return false;

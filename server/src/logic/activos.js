@@ -113,6 +113,16 @@ export function faltantes(activo, clase) {
   return (clase.obligatorios || []).filter((k) => vacio(valorCampo(activo, k))).map((k) => nombreObligatorio(k, clase));
 }
 
+/**
+ * §7 (01/01/2027) El punto del selector de habitaciones: solo si a un equipo importante le falta la marca, el modelo o la
+ * serie. Un equipo cuya clase no pide serie (jacuzzi) se marca solo por lo que sí pide.
+ */
+export function faltaIdentificar(activo, clase) {
+  if (!clase || activo.estado === 'dado_de_baja' || !CLASES_CON_FALTANTES.includes(clase.sigla)) return false;
+  const pide = clase.obligatorios || [];
+  return (pide.includes('serie') ? ['marca', 'modelo', 'serie'] : pide.filter((k) => ['marca', 'modelo'].includes(k))).some((k) => vacio(activo[k]));
+}
+
 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
 const fechaReal = (f) => { const d = new Date(`${f}T12:00:00Z`); return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === f; };
 

@@ -20,9 +20,9 @@ Después, para actualizar: `cd ~/logbook && sudo ./logbook.sh actualizar`.
 
 | Pantalla | Para qué sirve |
 |---|---|
-| **Tablero** | Exporta la lista filtrada a Excel o PDF. Tarjetas con foto, número, ubicación, prioridad, estado, responsable y semáforo. Orden por prioridad y antigüedad. Vistas rápidas (sin asignar, vencidos, en espera, por verificar, fuera de servicio, cerrados), filtros por unidad, estado, prioridad, categoría, ubicación, responsable, quién reportó y fechas, y búsqueda por texto o número. Se actualiza solo (en vivo). |
-| **Reportar daño** | Botón rojo siempre visible en el celular. Ubicación con botones grandes y buscador, foto (cámara o galería, se reduce a 1600 px y se le quita la ubicación GPS), categoría con íconos, título con sugerencias, prioridad y «fuera de servicio». Avisa si ya hay pendientes abiertos en esa ubicación. |
-| **Mis tareas** | Para el operador: lo suyo con botones de un toque (Iniciar, En espera, Terminar) y lo disponible para tomar. |
+| **Tablero** | Pestañas Por atender, Por revisar y Cerrados. Cuatro cajas de urgencia que filtran y la lista agrupada por urgencia (o por motel, a gusto de cada persona), con el tiempo en palabras. Arriba, lo muy urgente sin asignar y, para Recepción y el Administrador, lo que espera que digan si quedó bien. Filtros (sin asignar, vencidos, en espera, esperando repuesto, fuera de servicio, categoría, responsable, lugar, fechas), búsqueda, vista de tabla, Excel y PDF. Se actualiza solo (en vivo). |
+| **Reportar daño** | Cinco pasos: motel, lugar, foto, qué se dañó y qué le pasa, y «Revise y envíe» con la urgencia. Nada se abre solo; Anterior no borra; lo que queda a medias se retoma o se descarta con sus fotos; el envío se deshace durante 10 minutos. La foto se reduce a 1600 px y se le quita la ubicación GPS. Avisa si ya hay pendientes abiertos en ese lugar. |
+| **Mis tareas** | Para el operador: lo suyo en orden de urgencia, primero lo «Devuelto», con botones de un toque (Iniciar, En espera, Terminar) y lo disponible para tomar. Terminar funciona sin señal. |
 | **Detalle** | Fotos de antes y después lado a lado, datos, tiempos, acciones según el rol, línea de tiempo del historial y comentarios con fotos. |
 | **Historial por ubicación** | Todos los daños de una habitación o área y las fallas que se repiten en 90 días. |
 | **Fuera de servicio** | Habitaciones bloqueadas en vivo, con el tiempo que llevan así. |
@@ -68,13 +68,14 @@ Push de la PWA (Web Push, claves VAPID que crea `logbook.sh instalar`) y la mism
 
 - Nuevo **muy urgente** → jefe y operadores de esa unidad.
 - **Asignado** → el operador.
-- **Terminado** → quien reportó, administrador y recepción de esa unidad, para decir si quedó bien (nunca a quien hizo el arreglo).
+- **Terminado** → quien reportó; si en 4 horas no responde, también Recepción de turno y el Administrador del motel, con recordatorio a las 12 y a las 24 horas (nunca a quien hizo el arreglo).
+- **Devuelto a disponibles** → el Jefe de mantenimiento, con el motivo.
 - **Vencido** → jefe y gerencia (un solo aviso por pendiente).
 - **Fecha de compromiso vencida** de un pendiente en espera → jefe, gerencia y el responsable.
 
-### Semáforo y tiempos objetivo
+### Urgencia y tiempos objetivo
 
-Muy urgente 4 h · Urgente 24 h · Normal 72 h · Puede esperar 15 días (configurables por gerencia). El semáforo se calcula en horas corridas desde el reporte **sin contar el tiempo en espera**: mientras un pendiente está En espera, su reloj se pausa (el detalle muestra aparte el tiempo propio y el tiempo en espera), y el cumplimiento de los informes usa el tiempo propio. Poner en espera pide de quién se espera (un proveedor del directorio o una persona) y la fecha de compromiso; si pasa, el sistema avisa.
+Muy urgente 4 h · Urgente 24 h · Normal 72 h · Puede esperar 15 días (configurables por gerencia). El tiempo se calcula en horas corridas desde el reporte **sin contar el tiempo en espera**: mientras un pendiente está En espera, su reloj se pausa (el detalle muestra aparte el tiempo propio y el tiempo en espera), y el cumplimiento de los informes usa el tiempo propio. Poner en espera pide de quién se espera (un proveedor del directorio o una persona) y la fecha de compromiso; si pasa, el sistema avisa.
 
 Una habitación **fuera de servicio** es «Muy urgente»: al marcarla, la prioridad sube sola; para dejar otra hay que escribir por qué (queda en el historial). Bajar después la prioridad de una habitación que sigue bloqueada también pide el motivo. El tiempo de bloqueo se muestra solo en el pendiente que bloqueó la habitación; los demás de esa habitación dicen «Habitación bloqueada por ALD-0002».
 
@@ -260,6 +261,26 @@ Fase 3 (secciones 11 y 13), hecha. Decisiones:
 134. **Respaldos (13)**: el diario ya existía. El día 1 de cada mes a las 3:47 a. m. se restaura el último en una base aparte (`logbook_prueba`), se compara y se borra esa base. Se puede hacer cuando se quiera con `sudo ./logbook.sh probar-respaldo`. Si algo falla o se atrasa, el Superadministrador recibe un aviso.
 135. **Errores de la app (13)**: registro propio en Configuración › Estado del sistema, sin servicios de terceros. No guarda lo que la persona escribió; los repetidos se suman en uno.
 
+### Correcciones al ciclo del reporte (01/01/2027)
+
+Entregas 1, 2 y 3 (secciones 1 a 7), hechas. Decisiones:
+
+136. **Deshacer envío (2)**: el reporte no se borra; queda anulado con su número («Quien lo reportó deshizo el envío») y lo llenado vuelve a Reportar. Al enviarlo otra vez toma un número nuevo.
+137. **Borrador con fotos (2)**: uno por persona en cada dispositivo. Descartar borra los datos y las fotos del celular y del servidor; sin señal, las del servidor se borran al volver. Las fotos que nadie envió se borran solas a los 8 días; por eso, un borrador de más de 7 días solo recupera las que siguen en el celular.
+138. **Cambiar de lugar (2)**: si la foto ya no es de ese lugar, se quita y se pide otra. Cambiar de motel también borra el equipo elegido.
+139. **Urgencia (5.1)**: la palabra «prioridad» pasó a «urgencia» en toda la interfaz. Color, barras y orden están en `logic/urgencia.js`; en el código y en la base de datos el campo sigue llamándose `prioridad`.
+140. **Por atender (5.2)**: un terminado ya no cuenta como abierto en el Tablero, en los Informes ni en el Excel: va aparte, como «Por revisar».
+141. **Orden (5.2)**: dentro de cada urgencia, primero lo vencido, después lo que vence más pronto y al final lo que está en espera. En Mis tareas, lo devuelto va antes que todo.
+142. **Tabla (5.3)**: la vista de tabla está en «⋯» y se recuerda en ese dispositivo. En el celular la tarjeta no muestra el número: está en la ficha y se puede buscar.
+143. **Terminar sin señal (3)**: cuenta la hora en que se terminó, no la de envío; las 4, 12, 24 y 48 horas de la revisión corren desde que llega al servidor, para que quien revisa tenga su tiempo completo.
+144. **Deshacer (3)**: 10 segundos en la pantalla después de Tomar, Iniciar, Reanudar y Terminar. Después de eso queda «Devolver a disponibles», siempre con motivo.
+145. **¿A qué equipo? (3)**: se pregunta solo si el reporte no trae equipo y el lugar tiene activos registrados.
+146. **Quién revisa (4)**: con Alfil conectado se avisa a la Recepción que está de turno; sin Alfil, a las cuentas de Recepción de ese motel. «Quedó bien» es un solo toque; una cuenta compartida que no haya dicho quién la usa pide antes el nombre. Cambia la decisión 105: «Sigue dañado» ahora exige foto y motivo.
+147. **Informes (7)**: del 1 al 7 de cada mes abren en «Últimos 30 días»; después, en «Este mes» (cambia la decisión 126).
+148. **Auditoría (7)**: lo que hace el sistema sale como «Automático» y los cambios seguidos van en una sola línea, que se abre para verlos.
+149. **Ventana (7)**: la hoja de vida del activo usa el 90 % de la pantalla. Las demás fichas siguen con un tope de ancho, porque su contenido es una columna.
+150. **Datos por completar (7)**: el punto de la habitación mira solo marca, modelo y serie de los equipos importantes; la fecha de compra ya no cuenta.
+
 ## Desarrollo
 
 Requisitos: Node 22 y PostgreSQL 16.
@@ -299,7 +320,7 @@ Para trabajar: `npm --prefix server run dev` (API en :3000) y `npm --prefix web 
 
 ```
 server/src/
-  logic/        lógica pura compartida con la web (@logica): estados, semáforo, tiempos, indicadores, importación
+  logic/        lógica pura compartida con la web (@logica): estados, urgencia, tiempos, indicadores, importación
   app.js        arma el servidor (Fastify) y las rutas
   db.js         conexión y migraciones idempotentes
   auth.js       ingreso, sesiones por equipo, dos pasos y permisos
@@ -309,6 +330,7 @@ server/src/
   correo.js     aviso por correo de ingresos del Superadministrador
   catalogo.js   unidades, ubicaciones, categorías, prioridades, usuarios, importación
   reportes.js   pendientes, flujo de estados, comentarios, costos, historial por ubicación
+  revision.js   a quién se le pregunta si quedó bien y cuándo se le recuerda
   fotos.js      subida y entrega de fotos (solo con permiso)
   notificaciones.js  campanita y push (VAPID)
   informes.js   indicadores de gestión (los calcula logic/indicadores.js)

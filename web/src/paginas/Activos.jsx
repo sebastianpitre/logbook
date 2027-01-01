@@ -1,7 +1,7 @@
 // Activos de cada motel: equipos, mobiliario e instalaciones con su código, estado y hoja de vida.
 // En el celular, tarjetas; en el computador, tabla con columnas. Carga masiva por Excel y etiquetas QR en PDF.
 // §16.2 Los filtros van en la dirección y la hoja de vida se abre encima: al cerrarla, la lista sigue igual.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, qs } from '../api.js';
 import { useApp, useEvento, useUnidadPantalla } from '../estado.jsx';
@@ -95,6 +95,8 @@ export default function Activos() {
   const conteos = useMemo(() => (d ? new Map(Object.entries(d.porUnidad || {}).map(([k, v]) => [Number(k), v])) : null), [d]);
   const serie = useMemo(() => (d?.ids || []).map((id) => `/activos/${id}`), [d]);
   const conFaltas = d?.incompletos || 0;
+  // Al buscar «television» van primero los televisores; lo demás que también lo dice, después
+  const otros = d?.primeros ? `También dice «${f.q}» (${total - d.primeros})` : '';
   const puedeLote = puede('editarActivos') || puede('etiquetasActivo');
   const elegir = (id) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const completa = puede('valoresActivo');
@@ -166,14 +168,18 @@ export default function Activos() {
             : <Vacio icono="activo" titulo="Sin activos" texto="Registre aires, colchones, muebles, tanques y extintores (uno por uno o con la plantilla de Excel) para llevar su hoja de vida y pegarles su QR."
               accion={puede('crearActivos') ? <div className="fila envolver" style={{ justifyContent: 'center' }}><button className="btn btn-primario" onClick={() => setNuevo(true)}><Icon n="mas" />Nuevo activo</button><button className="btn" onClick={() => setImportar(true)}><Icon n="subir" />Importar activos</button></div> : null} />}</div>
         ) : agrupado ? <PorLugar lugares={d.lugares} unidad={unidad} onUnidad={setUnidadSel} onLugar={(id) => abrirLugar(id)} />
-          : porLugar ? <GruposUbicacion filas={filas} serie={serie} sel={sel} onElegir={elegir} />
+          : porLugar ? <>
+            <GruposUbicacion filas={d.primeros ? filas.slice(0, d.primeros) : filas} serie={serie} sel={sel} onElegir={elegir} />
+            {d.primeros > 0 && filas.length > d.primeros && <><h2 className="corte-busqueda">{otros}</h2><GruposUbicacion filas={filas.slice(d.primeros)} serie={serie} sel={sel} onElegir={elegir} /></>}
+          </>
           : (
           <section className="panel tabla-envoltura">
             <table className="tabla">
               <thead><tr>{puedeLote && <th className="celda-elegir"><label><input type="checkbox" checked={!!sel?.size && filas.every((a) => sel.has(a.id))} onChange={(e) => setSel(e.target.checked ? new Set(filas.map((a) => a.id)) : null)} aria-label="Elegir los que se ven" /></label></th>}{!unidad && <th>Motel</th>}<th>Lugar</th><th>Equipo</th><th>Serie</th><th>Código</th><th /></tr></thead>
               <tbody>
-                {filas.map((a) => (
-                  <tr key={a.id} className={`${a.estado === 'dado_de_baja' ? 'inactivo' : ''} ${sel?.has(a.id) ? 'elegida' : ''}`} onClick={() => abrir(`/activos/${a.id}`, serie)} style={{ cursor: 'pointer' }}>
+                {filas.map((a, i) => (<Fragment key={a.id}>
+                  {i > 0 && i === d.primeros && <tr className="corte-busqueda"><td colSpan={7}>{otros}</td></tr>}
+                  <tr className={`${a.estado === 'dado_de_baja' ? 'inactivo' : ''} ${sel?.has(a.id) ? 'elegida' : ''}`} onClick={() => abrir(`/activos/${a.id}`, serie)} style={{ cursor: 'pointer' }}>
                     {puedeLote && <td className="celda-elegir" onClick={(e) => e.stopPropagation()}><label><input type="checkbox" checked={!!sel?.has(a.id)} onChange={() => elegir(a.id)} aria-label={`Elegir ${a.codigo}`} /></label></td>}
                     {!unidad && <td><NombreMotel id={a.unidadId} nombre={a.unidad} /></td>}
                     <td>{lugarActivo(a)}</td>
@@ -182,7 +188,7 @@ export default function Activos() {
                     <td><Enlace to={`/activos/${a.id}`} serie={serie} className="codigo-activo">{a.codigo}</Enlace></td>
                     <td><span className="fila envolver">{a.estado !== 'operativo' && <PillEstadoActivo estado={a.estado} />}{a.abiertos > 0 && <span className="peq texto-alta">{plural(a.abiertos, 'daño abierto', 'daños abiertos')}</span>}</span></td>
                   </tr>
-                ))}
+                </Fragment>))}
               </tbody>
             </table>
           </section>

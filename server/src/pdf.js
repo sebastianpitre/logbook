@@ -1,6 +1,7 @@
 // PDF en el servidor (pdfkit): estándar de documentos de Logbook (sección 12.6). Todos los documentos (hojas de vida,
 // listas, formatos, cronograma, etiquetas) comparten encabezado, títulos, tablas, etiquetas de estado, firmas y pie.
 // Letras Inter e Inter Display incrustadas. Medidas en puntos: 1 cm = 28,35 pt. Hoja carta, márgenes de 15 mm.
+import { URGENCIAS } from './logic/urgencia.js';
 import PDFDocument from 'pdfkit';
 import qrcode from 'qrcode-generator';
 import path from 'node:path';
@@ -17,11 +18,11 @@ export const COLOR = {
   tinta: '#11313A', tinta2: '#3E5961', tenue: '#6B7F86', vacio: '#A9B6BB', linea: '#D8E1E3', suave: '#E3F1F2', alterna: '#F6F9F9',
   acento: '#0E6B75', alta: '#C62828', urgente: '#E06A00', bien: '#24784A', media: '#9A5800', coral: '#D2452A',
 };
-/** Etiquetas redondeadas de estado y prioridad: [texto, fondo]. */
+/** Etiquetas redondeadas de estado y prioridad: [texto, fondo, barras de la urgencia]. */
 export const ETIQUETAS = {
   reportado: ['#0A535B', '#E3F1F2'], asignado: ['#3E5961', '#E9EEF0'], en_proceso: ['#9A5800', '#FCF0DC'], en_espera: ['#6B4FA0', '#EEE8F7'],
   terminado: ['#24784A', '#E2F2E8'], verificado: ['#1B5E38', '#D5EDDD'], reabierto: ['#B42D23', '#FBE9E7'], anulado: ['#6B7F86', '#EEF2F3'],
-  muy_urgente: ['#FFFFFF', '#C62828'], urgente: ['#FFFFFF', '#E06A00'], normal: ['#5A4300', '#F7E7A6'], puede_esperar: ['#3E5961', '#E9EEF0'],
+  ...Object.fromEntries(URGENCIAS.map((u) => [u.codigo, [u.letra, u.fondo, u.nivel]])),
   operativo: ['#24784A', '#E2F2E8'], en_reparacion: ['#9A5800', '#FCF0DC'], fuera_de_servicio: ['#B42D23', '#FBE9E7'], de_baja: ['#6B7F86', '#EEF2F3'],
   realizado: ['#24784A', '#E2F2E8'], observacion: ['#9A5800', '#FCF0DC'], no_realizado: ['#B42D23', '#FBE9E7'],
   programada: ['#0A535B', '#E3F1F2'], en_ejecucion: ['#9A5800', '#FCF0DC'], terminada: ['#24784A', '#E2F2E8'], verificada: ['#1B5E38', '#D5EDDD'], vencida: ['#B42D23', '#FBE9E7'],
@@ -173,12 +174,21 @@ export function tituloSeccion(doc, texto, x, y) {
 
 /** Etiqueta redondeada (estado o prioridad). `clave` busca los colores en ETIQUETAS. Devuelve el ancho. */
 export function pastilla(doc, texto, x, y, clave = 'neutro', { tam = 7 } = {}) {
-  const [color, fondo] = ETIQUETAS[clave] || ETIQUETAS.neutro;
+  const [color, fondo, nivel] = ETIQUETAS[clave] || ETIQUETAS.neutro;
   doc.font(F.sb).fontSize(tam);
   const t = txt(texto);
-  const w = doc.widthOfString(t) + 9, h = tam + 5;
-  doc.save().roundedRect(x, y, w, h, h / 2).fill(fondo).restore();
-  doc.font(F.sb).fontSize(tam).fillColor(color).text(t, x + 4.5, y + 2.4, { lineBreak: false });
+  // La urgencia lleva sus barras (1 a 4), como en la pantalla: se reconoce también en blanco y negro
+  const barras = nivel ? tam * 1.45 : 0;
+  const w = doc.widthOfString(t) + 9 + barras, h = tam + 5;
+  doc.save().roundedRect(x, y, w, h, nivel ? 3 : h / 2).fill(fondo).restore();
+  if (nivel) {
+    const a = tam * 0.2, paso = tam * 0.3, base = y + 2.5 + tam;
+    for (let i = 0; i < 4; i++) {
+      const alto = tam * (0.3 + 0.2 * i);
+      doc.save().fillOpacity(i < nivel ? 1 : 0.35).rect(x + 4.5 + i * paso, base - alto, a, alto).fill(color).restore();
+    }
+  }
+  doc.font(F.sb).fontSize(tam).fillColor(color).text(t, x + 4.5 + barras, y + 2.4, { lineBreak: false });
   return w;
 }
 
@@ -245,7 +255,7 @@ export function tabla(doc, { x, y, columnas, filas, limite, nuevaPagina, tam = 8
     columnas.forEach((c, i) => {
       const v = f[i];
       if (v && typeof v === 'object' && v.pastilla != null) {
-        if (v.pastilla !== '') pastilla(doc, v.pastilla, c.al === 'right' ? cx + c.w - 4 - (doc.font(F.sb).fontSize(7).widthOfString(txt(v.pastilla)) + 9) : cx + 4, y + 3.5, v.clave);
+        if (v.pastilla !== '') pastilla(doc, v.pastilla, c.al === 'right' ? cx + c.w - 4 - (doc.font(F.sb).fontSize(7).widthOfString(txt(v.pastilla)) + 9 + (ETIQUETAS[v.clave]?.[2] ? 7 * 1.45 : 0)) : cx + 4, y + 3.5, v.clave);
       } else {
         const t = txt(textoDe(v));
         const fuerte = v && typeof v === 'object' && v.fuerte != null;

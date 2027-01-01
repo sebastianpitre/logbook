@@ -869,6 +869,28 @@ create index if not exists errores_app_ultimo on errores_app(ultimo desc);
 -- §13 Las listas consultan por activo, por unidad y por fecha: sin estos índices se recorría toda la tabla
 create index if not exists reportes_equipo on reportes(equipo_id) where equipo_id is not null;
 create index if not exists equipos_unidad on equipos(unidad_id);
+-- Solicitud 01/01/2027. §3 y §4: lo devuelto («Sigue dañado»), cuándo llegó un cierre hecho sin señal, a quién ya se le
+-- pidió revisar (0 a quien reportó, 1 Recepción y Administrador, 2 y 3 recordatorios) y «No aplica» en el equipo
+alter table reportes add column if not exists devuelto boolean not null default false;
+alter table reportes add column if not exists recibido_en timestamptz;
+alter table reportes add column if not exists etapa_revision int not null default 0;
+alter table reportes add column if not exists sin_equipo boolean not null default false;
+-- §3.5 Cómo estaba el pendiente antes de la última acción, para poder deshacerla unos segundos después
+create table if not exists acciones_deshacer (
+  reporte_id int primary key references reportes(id) on delete cascade,
+  historial_id int not null,
+  usuario_id int not null references usuarios(id) on delete cascade,
+  accion text not null,
+  antes jsonb not null,
+  creado timestamptz not null default now()
+);
+-- §5.1 Colores y textos nuevos de la urgencia, solo donde siguen los de fábrica
+update prioridades p set color = n.color, uso = n.uso
+  from (values ('muy_urgente', '#C62828', '#C1272D', 'Hay riesgo o no se puede vender.', 'Riesgo para personas%'),
+    ('urgente', '#E06A00', '#B84E00', 'Molesta al cliente, pero se puede usar.', 'Afecta la comodidad%'),
+    ('normal', '#D9A400', '#D9A400', 'Daño menor que no afecta la venta.', 'Daño menor que no afecta la venta'),
+    ('puede_esperar', '#7A8494', '#87979D', 'Pintura, mejoras y detalles.', 'Mejoras, pintura%')) as n(codigo, antes, color, uso, uso_antes)
+  where p.codigo = n.codigo and upper(p.color) = n.antes and p.uso like n.uso_antes;
 `;
 
 /** Lo que la migración hace con lógica de la aplicación (idempotente, dentro del mismo candado). */

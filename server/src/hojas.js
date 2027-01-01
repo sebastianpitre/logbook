@@ -6,7 +6,7 @@ import { P } from './logic/permisos.js';
 import { NOMBRE_ESTADO, PENDIENTES, ABIERTOS } from './logic/constantes.js';
 import { NOMBRE_ESTADO_ACTIVO } from './logic/activos.js';
 import { NOMBRE_RESULTADO } from './logic/cronograma.js';
-import { semaforo, NOMBRE_SEMAFORO } from './logic/tiempos.js';
+import { tiempoEnPalabras } from './logic/urgencia.js';
 import { formatoFecha, formatoFechaHora, hoyBogota, duracion } from './logic/fechas.js';
 import { documentoEstandar, pesos, F, COLOR, cortar } from './pdf.js';
 import { registrarDocumento, quienGenera, nombreArchivo } from './formatos.js';
@@ -135,7 +135,7 @@ export function rutasHojas(app, { db, dirFotos }) {
         { pastilla: e.nombreEstado, clave: e.estado === 'dado_de_baja' ? 'de_baja' : e.estado }, e.ultimoMantenimiento ? formatoFecha(e.ultimoMantenimiento) : { tenue: 'Sin dato' },
         e.proximoMantenimiento ? formatoFecha(e.proximoMantenimiento) : { tenue: 'Sin dato' }]) });
       if (h.abiertos.length) {
-        ctx.tabla({ titulo: 'Daños abiertos', tam: 8, columnas: [{ t: 'Número', w: 66 }, { t: 'Daño', w: ancho - 66 - 80 - 90 - 70 }, { t: 'Prioridad', w: 80 }, { t: 'Estado', w: 90 }, { t: 'Reportado', w: 70 }],
+        ctx.tabla({ titulo: 'Daños abiertos', tam: 8, columnas: [{ t: 'Número', w: 66 }, { t: 'Daño', w: ancho - 66 - 80 - 90 - 70 }, { t: 'Urgencia', w: 84 }, { t: 'Estado', w: 86 }, { t: 'Reportado', w: 70 }],
           filas: h.abiertos.map((a) => [a.codigo, a.titulo, { pastilla: nPri[a.prioridad] || a.prioridad, clave: a.prioridad }, { pastilla: NOMBRE_ESTADO[a.estado], clave: a.estado }, formatoFecha(a.creado)]) });
       }
       const total = h.historial.reduce((s, x) => s + (x.costo || 0), 0);
@@ -169,14 +169,14 @@ export function rutasHojas(app, { db, dirFotos }) {
     const w = ctx.ancho;
     const { rows: pr } = await db.query('select codigo, nombre from prioridades');
     const nPri = Object.fromEntries(pr.map((p) => [p.codigo, p.nombre]));
-    ctx.tabla({ tam: 8, columnas: [{ t: 'Lugar', w: 96 }, { t: 'Daño', w: w - 62 - 96 - 76 - 76 - 100 - 86 - 60 - 90 }, { t: 'Prioridad', w: 76 }, { t: 'Estado', w: 76 },
-      { t: 'Responsable', w: 100 }, { t: 'Reportado', w: 86 }, { t: 'Tiempo', w: 60, al: 'right' }, { t: 'Semáforo', w: 90 }, { t: 'Número', w: 62 }],
+    ctx.tabla({ tam: 8, columnas: [{ t: 'Lugar', w: 96 }, { t: 'Daño', w: w - 96 - 76 - 62 - 80 - 80 - 52 - 90 - 54 }, { t: 'Urgencia', w: 76 }, { t: 'Estado', w: 62 },
+      { t: 'Responsable', w: 80 }, { t: 'Reportado', w: 80 }, { t: 'Abierto', w: 52, al: 'right' }, { t: 'Tiempo', w: 90 }, { t: 'Número', w: 54 }],
     filas: filas.map((r) => {
-      const s = semaforo(r, ahora);
+      const t = tiempoEnPalabras(r, ahora);
       const fila = [`${unidades.length > 1 ? `${r.unidad.toUpperCase()}\n` : ''}${r.ubicacionClase === 'habitacion' ? `Hab. ${r.ubicacion}` : r.ubicacion}${r.fueraDeServicio && PENDIENTES.includes(r.estado) ? ' (F. S.)' : ''}`,
         `${r.titulo}${r.categoria ? `\n${r.categoria}` : ''}`, { pastilla: nPri[r.prioridad] || r.prioridad, clave: r.prioridad }, { pastilla: NOMBRE_ESTADO[r.estado], clave: r.estado },
         r.responsable || { tenue: 'Sin asignar' }, formatoFechaHora(r.creado), duracion((r.terminadoEn ? new Date(r.terminadoEn).getTime() : ahora) - new Date(r.creado).getTime()),
-        s ? { pastilla: NOMBRE_SEMAFORO[s.estado], clave: { vencido: 'vencida', fuera_de_tiempo: 'vencida', por_vencer: 'en_ejecucion' }[s.estado] || 'terminada' } : '', r.codigo];
+        t ? (t.resaltar ? { pastilla: t.texto, clave: t.resaltar === 'vencido' ? 'vencida' : 'en_ejecucion' } : { tenue: t.texto }) : '', r.codigo];
       fila.color = empresa.colores[r.unidad];
       return fila;
     }) });

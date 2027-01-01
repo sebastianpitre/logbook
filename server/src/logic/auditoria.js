@@ -58,7 +58,7 @@ const CAMPOS = {
   obligatorios: 'datos importantes', grupo: 'grupo', vidaUtilAnos: 'vida útil', frecuencia: 'frecuencia', inicio: 'fecha de inicio', cadaDias: 'cada cuántos días', fechasManual: 'fechas',
   duracionDias: 'duración', diasAviso: 'días de aviso', responsableTipo: 'responsable', responsableId: 'responsable', plantillaId: 'formato', costoEstimado: 'costo estimado', alcance: 'alcance',
   activos: 'activos', actividades: 'actividades', mediciones: 'mediciones', categoriaId: 'categoría', equipoId: 'activo', cada: 'cada cuánto', unidadTiempo: 'cada cuánto', proxima: 'próxima fecha',
-  lista: 'lista de pasos', prioridad: 'prioridad', minimo: 'existencia mínima', unidadMedida: 'unidad de medida', ubicacionBodega: 'lugar en la bodega', bodega: 'bodega', foto: 'foto',
+  lista: 'lista de pasos', prioridad: 'urgencia', minimo: 'existencia mínima', unidadMedida: 'unidad de medida', ubicacionBodega: 'lugar en la bodega', bodega: 'bodega', foto: 'foto',
   codigo: 'código', costo: 'costo', precio: 'precio', compatiblesClases: 'clases en que sirve', ultimaCalibracion: 'última calibración', proximaCalibracion: 'próxima calibración', estado: 'estado', texto: 'texto',
 };
 const nombreCampo = (k) => CAMPOS[k] || String(k).replace(/([A-Z])/g, ' $1').replace(/_/g, ' ').toLowerCase();

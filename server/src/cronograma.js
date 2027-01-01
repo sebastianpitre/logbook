@@ -102,10 +102,12 @@ export async function generarTareas(c, planId, anio, hoy = hoyBogota()) {
   return cambios;
 }
 
-/** Genera el año en curso y, desde noviembre, el siguiente. */
+/** Genera el año en curso y el siguiente: desde noviembre, o antes si ya se había generado a mano (para que los cambios del plan también le lleguen). */
 export async function regenerarPlan(c, planId, hoy = hoyBogota()) {
   let n = await generarTareas(c, planId, anioDe(hoy), hoy);
-  if (generarSiguiente(hoy)) n += await generarTareas(c, planId, anioDe(hoy) + 1, hoy);
+  const siguiente = anioDe(hoy) + 1;
+  const yaTiene = async () => (await c.query('select 1 from tareas_programadas where plan_id = $1 and extract(year from fecha_original) = $2 limit 1', [planId, siguiente])).rowCount > 0;
+  if (generarSiguiente(hoy) || await yaTiene()) n += await generarTareas(c, planId, siguiente, hoy);
   return n;
 }
 
@@ -585,7 +587,7 @@ export function rutasCronograma(app, { db, eventos, dirFotos, notificar }) {
     if (!e) throw noEncontrado('El activo no existe o fue eliminado.');
     if (!e.ubicacion_id) throw invalido('El activo no tiene ubicación: asígnele una para poder reportar el daño.');
     const { rows: [pri] } = await db.query('select codigo from prioridades where codigo = $1', [b.prioridad]);
-    if (!pri) throw invalido('Elija una prioridad válida.');
+    if (!pri) throw invalido('Elija qué tan urgente es.');
     const fuera = !!b.fueraDeServicio && e.ubicacion_clase === 'habitacion';
     const creado = await tx(db, async (c) => {
       const r = await crearReporte(c, { unidadId: t.unidad_id, ubicacionId: e.ubicacion_id, categoriaId: b.categoriaId, equipoId: e.id, titulo: b.titulo.trim(), descripcion: b.descripcion?.trim(),

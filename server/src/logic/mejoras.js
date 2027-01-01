@@ -47,3 +47,11 @@ export function textoTurno(t) {
   const h = (x) => (x ? String(x).slice(0, 5).replace(/^0/, '') : '');
   return `De turno · ${t.turno || 'Turno'}${t.inicio ? ` ${h(t.inicio)}–${h(t.fin)}` : ''}`;
 }
+
+/** ¿El turno está corriendo a esta hora ('HH:MM' en Colombia)? Sin horas registradas vale todo el día; puede pasar de medianoche. */
+export function enTurnoAhora(t, hora) {
+  const i = /^\d{1,2}:\d{2}/.exec(t?.inicio || '')?.[0].padStart(5, '0'), f = /^\d{1,2}:\d{2}/.exec(t?.fin || '')?.[0].padStart(5, '0');
+  if (!t) return false;
+  if (!i || !f || i === f) return true;
+  return i < f ? hora >= i && hora < f : hora >= i || hora < f;
+}

@@ -10,15 +10,16 @@ export const ACCIONES = {
   esperar: { nombre: 'En espera', de: ['asignado', 'en_proceso', 'reabierto'], permiso: 'pendientes.trabajar' },
   reanudar: { nombre: 'Reanudar', de: ['en_espera'], permiso: 'pendientes.trabajar' },
   terminar: { nombre: 'Terminar', de: ['asignado', 'en_proceso', 'en_espera', 'reabierto'], permiso: 'pendientes.trabajar' },
+  devolver: { nombre: 'Devolver a disponibles', de: ['asignado', 'en_proceso', 'en_espera', 'reabierto'], permiso: 'pendientes.trabajar' },
   verificar: { nombre: 'Verificar', de: ['terminado'], permiso: 'pendientes.verificar' },
   reabrir: { nombre: 'Reabrir', de: ['terminado', 'verificado'], permiso: 'pendientes.reabrir' },
   anular: { nombre: 'Anular', de: ABIERTOS, permiso: 'pendientes.anular' },
-  prioridad: { nombre: 'Cambiar prioridad', de: PENDIENTES, permiso: 'pendientes.prioridad' },
+  prioridad: { nombre: 'Cambiar urgencia', de: PENDIENTES, permiso: 'pendientes.prioridad' },
   comentar: { nombre: 'Comentar', de: null, permiso: 'pendientes.comentar' },
 };
 
 /** Acciones que un operador solo puede hacer si el pendiente es suyo. */
-const SOLO_RESPONSABLE = ['esperar', 'reanudar', 'terminar'];
+const SOLO_RESPONSABLE = ['esperar', 'reanudar', 'terminar', 'devolver'];
 
 /** El usuario es quien tiene el trabajo a cargo o quien lo terminó. */
 export const esSuTrabajo = (reporte, usuario) => !!usuario && [reporte.responsableId, reporte.terminadoPorId].includes(usuario.id);
@@ -43,6 +44,7 @@ export function motivoNoPuede(accion, reporte, usuario) {
     && !tiene(String(usuario.rol), a.permiso); // si su rol lo trae de fábrica y no lo tiene, es porque se lo quitaron: se respeta
   if (!usuario || !(tiene(usuario, a.permiso) || esReportante)) return 'No tiene permiso para esta acción.';
   if (a.de && !a.de.includes(reporte.estado)) return `No se puede «${a.nombre.toLowerCase()}» un pendiente en estado ${reporte.estado.replace('_', ' ')}.`;
+  if (accion === 'devolver' && !reporte.responsableId) return 'Este pendiente no lo tiene nadie.';
   // Quien no asigna (técnico) solo trabaja lo suyo o lo que nadie tiene
   if (!tiene(usuario, 'pendientes.asignar')) {
     const esSuyo = reporte.responsableId === usuario.id;
@@ -80,6 +82,7 @@ export function siguienteEstado(accion, estado) {
     case 'verificar': return 'verificado';
     case 'reabrir': return 'reabierto';
     case 'anular': return 'anulado';
+    case 'devolver': return 'reportado';
     default: return estado;
   }
 }
@@ -122,17 +125,24 @@ export function validarAccion(accion, reporte, usuario, datos = {}) {
       if (!responsableId) responsableId = usuario.id;
       break;
     case 'reabrir':
-      // «Sigue dañado» (al revisar lo terminado) pide una foto; reabrir algo ya cerrado pide escribir el motivo
-      if (reporte.estado === 'terminado') { if (!datos.fotos?.length) return { error: 'Tome una foto de cómo está el daño.' }; } else if (!texto(datos.comentario)) return { error: 'Escriba por qué se reabre.' };
+      // «Sigue dañado» (al revisar lo terminado) pide foto y motivo; reabrir algo ya cerrado pide escribir el motivo
+      if (reporte.estado === 'terminado') {
+        if (!datos.fotos?.length) return { error: 'Tome una foto de cómo está el daño.' };
+        if (!texto(datos.comentario)) return { error: 'Escriba qué sigue dañado.' };
+      } else if (!texto(datos.comentario)) return { error: 'Escriba por qué se reabre.' };
+      break;
+    case 'devolver':
+      if (!texto(datos.motivo)) return { error: 'Escriba por qué lo devuelve.' };
+      responsableId = null;
       break;
     case 'anular':
       if (!texto(datos.motivo)) return { error: 'Escriba el motivo de la anulación.' };
       break;
     case 'prioridad':
-      if (!datos.prioridad) return { error: 'Elija la nueva prioridad.' };
-      if (datos.prioridad === reporte.prioridad) return { error: 'El pendiente ya tiene esa prioridad.' };
+      if (!datos.prioridad) return { error: 'Elija la nueva urgencia.' };
+      if (datos.prioridad === reporte.prioridad) return { error: 'El pendiente ya tiene esa urgencia.' };
       if (reporte.fueraDeServicio && datos.prioridad !== PRIORIDAD_FUERA_DE_SERVICIO && texto(datos.comentario).length < 5) {
-        return { error: 'La habitación está fuera de servicio: escriba por qué se baja la prioridad.' };
+        return { error: 'La habitación está fuera de servicio: escriba por qué se baja la urgencia.' };
       }
       break;
     case 'comentar':

@@ -40,6 +40,7 @@ export function mapReporte(r) {
     esperaQuien: r.espera_quien ?? null, esperaProveedorId: r.espera_proveedor_id ?? null, esperaCompromiso: r.espera_compromiso ?? null,
     motivoPrioridad: r.motivo_prioridad ?? null, terminadoPorId: r.terminado_por ?? null, terminadoPor: r.terminado_por_nombre ?? null,
     inicioDeclarado: !!r.inicio_declarado, usoRepuestos: r.uso_repuestos ?? null, rutinaId: r.rutina_id ?? null, rutina: r.rutina_codigo ?? null, repiteId: r.repite_id ?? null,
+    devuelto: !!r.devuelto, recibidoEn: r.recibido_en ?? null, etapaRevision: r.etapa_revision ?? 0, sinEquipo: !!r.sin_equipo,
   };
 }
 

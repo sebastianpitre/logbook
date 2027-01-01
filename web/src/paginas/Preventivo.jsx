@@ -115,7 +115,7 @@ function FormPreventivo({ d0, onCerrar, onListo }) {
         <label className="campo"><span>Periodo</span>
           <select className="entrada" value={d.unidadTiempo} onChange={(e) => setD({ ...d, unidadTiempo: e.target.value })}><option value="dias">días</option><option value="semanas">semanas</option><option value="meses">meses</option></select></label>
         <label className="campo"><span>Próxima fecha</span><input className="entrada" type="date" value={d.proxima} onChange={(e) => setD({ ...d, proxima: e.target.value })} /></label>
-        <label className="campo"><span>Prioridad</span>
+        <label className="campo"><span>Urgencia</span>
           <select className="entrada" value={d.prioridad} onChange={(e) => setD({ ...d, prioridad: e.target.value })}>{catalogo.prioridades.map((p) => <option key={p.codigo} value={p.codigo}>{p.nombre}</option>)}</select></label>
         <label className="campo"><span>Responsable</span>
           <select className="entrada" value={d.responsableId} onChange={(e) => setD({ ...d, responsableId: e.target.value })}><option value="">Sin asignar</option>

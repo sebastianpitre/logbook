@@ -37,14 +37,10 @@ export const ABIERTOS = [...PENDIENTES, 'terminado'];
 export const CERRADOS = ['verificado', 'anulado'];
 
 export const PRIORIDADES_INICIALES = [
-  { codigo: 'muy_urgente', nombre: 'Muy urgente', color: '#C62828', horas: 4, orden: 1,
-    uso: 'Riesgo para personas, sin agua o energía, fuga grave, habitación fuera de servicio' },
-  { codigo: 'urgente', nombre: 'Urgente', color: '#E06A00', horas: 24, orden: 2,
-    uso: 'Afecta la comodidad o la operación, pero la habitación se puede usar' },
-  { codigo: 'normal', nombre: 'Normal', color: '#D9A400', horas: 72, orden: 3,
-    uso: 'Daño menor que no afecta la venta' },
-  { codigo: 'puede_esperar', nombre: 'Puede esperar', color: '#7A8494', horas: 360, orden: 4,
-    uso: 'Mejoras, pintura, detalles estéticos' },
+  { codigo: 'muy_urgente', nombre: 'Muy urgente', color: '#C1272D', horas: 4, orden: 1, uso: 'Hay riesgo o no se puede vender.' },
+  { codigo: 'urgente', nombre: 'Urgente', color: '#B84E00', horas: 24, orden: 2, uso: 'Molesta al cliente, pero se puede usar.' },
+  { codigo: 'normal', nombre: 'Normal', color: '#D9A400', horas: 72, orden: 3, uso: 'Daño menor que no afecta la venta.' },
+  { codigo: 'puede_esperar', nombre: 'Puede esperar', color: '#87979D', horas: 360, orden: 4, uso: 'Pintura, mejoras y detalles.' },
 ];
 
 export const CATEGORIAS_INICIALES = [

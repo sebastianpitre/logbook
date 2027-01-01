@@ -64,7 +64,7 @@ export function rutasCatalogo(app, { db, eventos, alfil = null }) {
     nombre: { type: 'string', minLength: 2, maxLength: 80 }, sigla: { type: 'string', minLength: 2, maxLength: 5 }, activa: { type: 'boolean' }, color: { type: 'string', maxLength: 7 } } };
   const validarColor = (c) => {
     if (c == null) return null;
-    if (!colorUnidadValido(c)) throw invalido(`Elija uno de los colores de la lista (${COLORES_UNIDAD.map((x) => x.nombre.toLowerCase()).join(', ')}): el rojo, el naranja, el amarillo y el verde ya indican prioridad y estado.`);
+    if (!colorUnidadValido(c)) throw invalido(`Elija uno de los colores de la lista (${COLORES_UNIDAD.map((x) => x.nombre.toLowerCase()).join(', ')}): el rojo, el naranja, el amarillo y el verde ya indican urgencia y estado.`);
     return c.toUpperCase();
   };
 

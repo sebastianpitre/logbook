@@ -23,10 +23,13 @@ export const RANGOS = [
 ];
 const SERIES = [{ clave: 'reportados', nombre: 'Reportados', color: 'var(--serie-1)' }, { clave: 'cerrados', nombre: 'Cerrados', color: 'var(--serie-2)' }];
 
+/** Los primeros 7 días del mes todavía no dicen nada: se abre en los últimos 30 días. */
+const rangoInicial = () => RANGOS[Number(hoyBogota().slice(8)) <= 7 ? 1 : 0].r();
+
 /** Filtros del informe guardados en la dirección (?desde&hasta&unidad…). */
 export function useFiltrosInforme() {
   const [p, setP] = useSearchParams();
-  const [d0, h0] = RANGOS[0].r();
+  const [d0, h0] = rangoInicial();
   const f = { desde: p.get('desde') || d0, hasta: p.get('hasta') || h0, unidad: p.get('unidad') || '', categoria: p.get('categoria') || '', prioridad: p.get('prioridad') || '', operador: p.get('operador') || '', agrupacion: p.get('agrupacion') || '' };
   const fijar = (c) => setP((x) => { const n = new URLSearchParams(x); for (const [k, v] of Object.entries(c)) { if (v) n.set(k, v); else n.delete(k); } return n; }, { replace: true });
   return [f, fijar];
@@ -72,7 +75,7 @@ function ResumenMoteles({ filas, anterior, onElegir }) {
         return (
           <button key={x.unidadId} type="button" className="motel-resumen con-motel" style={estiloMotel(unidad(x.unidadId)?.color)} onClick={() => onElegir(x.unidadId)} title={`Ver solo ${x.unidad}`}>
             <strong className="motel-resumen-nombre">{x.unidad}</strong>
-            <span className="motel-resumen-cifras"><span><b className="num">{x.abiertos}</b> {x.abiertos === 1 ? 'abierto' : 'abiertos'}</span>{x.vencidos > 0 && <span className="texto-alta"><b className="num">{x.vencidos}</b> {x.vencidos === 1 ? 'vencido' : 'vencidos'}</span>}</span>
+            <span className="motel-resumen-cifras"><span><b className="num">{x.abiertos}</b> {x.abiertos === 1 ? 'abierto' : 'abiertos'}</span>{x.porVerificar > 0 && <span><b className="num">{x.porVerificar}</b> por revisar</span>}{x.vencidos > 0 && <span className="texto-alta"><b className="num">{x.vencidos}</b> {x.vencidos === 1 ? 'vencido' : 'vencidos'}</span>}</span>
             <span className="motel-resumen-linea"><span>{plural(x.reportados, 'reportado', 'reportados')}</span><Cambio ahora={x.reportados} antes={a.reportados} mejor="bajo" previo={nombrePrevio(anterior)} /></span>
             <span className="motel-resumen-linea"><span>{x.cumplimiento == null ? 'Cumplimiento: sin cierres' : `Cumplimiento ${pc(x.cumplimiento)}`}</span>{x.cumplimiento != null && <Cambio ahora={x.cumplimiento} antes={a.cumplimiento} mejor="alto" formato={(v) => `${numero(v, 0)} puntos`} previo={nombrePrevio(anterior)} />}</span>
           </button>
@@ -128,7 +131,8 @@ export default function Informes() {
           <>
             {i.comparativo?.length > 1 && !f.unidad && <ResumenMoteles filas={i.comparativo} anterior={i.anterior} onElegir={(id) => fijar({ unidad: String(id) })} />}
             <div className="indicadores">
-              <Indicador etiqueta="Pendientes abiertos" valor={numero(i.resumen.abiertos)} nota={`${i.resumen.porVerificar} por verificar`} onClick={() => ver('Pendientes abiertos', 'abiertos')} />
+              <Indicador etiqueta="Pendientes abiertos" valor={numero(i.resumen.abiertos)} nota="Por atender, igual que en el Tablero" onClick={() => ver('Pendientes abiertos', 'abiertos')} />
+              <Indicador etiqueta="Por revisar" valor={numero(i.resumen.porVerificar)} nota="Terminados: falta decir si quedaron bien" onClick={() => ver('Por revisar', 'porVerificar')} />
               <Indicador etiqueta="Vencidos hoy" valor={numero(i.resumen.vencidos)} estado={i.resumen.vencidos ? 'malo' : 'bueno'} onClick={() => ver('Vencidos hoy', 'vencidos')} />
               <Indicador etiqueta="Reportados" valor={numero(i.resumen.reportados)} nota={<Cambio ahora={i.resumen.reportados} antes={previo.reportados} mejor="bajo" previo={nombrePrevio(i.anterior)} />} onClick={() => ver('Reportados', 'reportados')} />
               <Indicador etiqueta="Cerrados" valor={numero(i.resumen.cerrados)} nota={<Cambio ahora={i.resumen.cerrados} antes={previo.cerrados} mejor="alto" previo={nombrePrevio(i.anterior)} />} onClick={() => ver('Cerrados', 'cerrados')} />
@@ -156,9 +160,9 @@ export default function Informes() {
                   </tbody>
                 </table></div>
               </Panel>
-              <Panel titulo="Cumplimiento por prioridad" nota={`${i.cumplimiento.cumplidos} de ${plural(i.cumplimiento.n, 'resuelto', 'resueltos')} dentro de su tiempo objetivo (sin contar el tiempo en espera)`}>
+              <Panel titulo="Cumplimiento por urgencia" nota={`${i.cumplimiento.cumplidos} de ${plural(i.cumplimiento.n, 'resuelto', 'resueltos')} dentro de su tiempo objetivo (sin contar el tiempo en espera)`}>
                 <BarrasLista max={100} formato={(v) => `${numero(v, 1)} %`} onAbrir={(d) => ver(`${d.nombre}: dentro del tiempo objetivo`, 'cumplidos', d.clave)}
-                  datos={i.cumplimiento.porPrioridad.filter((p) => p.n).map((p) => ({ clave: p.prioridad, nombre: p.nombre, n: p.pct ?? 0, color: p.color, detalle: `${p.nombre}: ${p.cumplidos} de ${p.n}` }))} />
+                  datos={i.cumplimiento.porPrioridad.filter((p) => p.n).map((p) => ({ clave: p.prioridad, urgencia: p.prioridad, nombre: p.nombre, n: p.pct ?? 0, color: p.color, detalle: `${p.nombre}: ${p.cumplidos} de ${p.n}` }))} />
                 <p className="peq suave" style={{ marginTop: '.75rem' }}><Icon n="deshacer" t={14} /> Retrabajo: <strong>{i.retrabajo.pct == null ? '—' : `${numero(i.retrabajo.pct, 1)} %`}</strong> <button className="enlace" onClick={() => ver('Reabiertos', 'reabiertos')}>reabiertos ({i.retrabajo.reabiertos} de {i.retrabajo.terminados})</button></p>
               </Panel>
               <Panel titulo="Quién revisó los arreglos" nota="De lo cerrado en el periodo">
@@ -176,8 +180,8 @@ export default function Informes() {
               <Panel titulo="Pendientes abiertos por estado">
                 <BarrasLista onAbrir={barra('estado')} datos={i.abiertosPor.estado} vacio="No hay pendientes abiertos." />
               </Panel>
-              <Panel titulo="Abiertos por prioridad">
-                <BarrasLista onAbrir={barra('prioridad')} datos={i.abiertosPor.prioridad.map((x) => ({ ...x, color: colorPri[x.clave] }))} vacio="No hay pendientes abiertos." />
+              <Panel titulo="Abiertos por urgencia">
+                <BarrasLista onAbrir={barra('prioridad')} datos={i.abiertosPor.prioridad.map((x) => ({ ...x, urgencia: x.clave, color: colorPri[x.clave] }))} vacio="No hay pendientes abiertos." />
               </Panel>
               {catalogo.unidades.length > 1 && !f.unidad && <Panel titulo="Abiertos por motel"><BarrasLista onAbrir={barra('unidad')} datos={i.abiertosPor.unidad} vacio="No hay pendientes abiertos." /></Panel>}
               <Panel titulo="Abiertos por categoría"><BarrasLista onAbrir={barra('categoria')} datos={i.abiertosPor.categoria} vacio="No hay pendientes abiertos." /></Panel>
@@ -257,7 +261,7 @@ export default function Informes() {
             <select className="entrada" value={f.unidad} onChange={(e) => fijar({ unidad: e.target.value })}><option value="">Todos</option>{catalogo.unidades.map((u) => <option key={u.id} value={u.id}>{u.nombre}</option>)}</select></label>}
           <label className="campo"><span>Categoría</span>
             <select className="entrada" value={f.categoria} onChange={(e) => fijar({ categoria: e.target.value })}><option value="">Todas</option>{catalogo.categorias.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}</select></label>
-          <label className="campo"><span>Prioridad</span>
+          <label className="campo"><span>Urgencia</span>
             <select className="entrada" value={f.prioridad} onChange={(e) => fijar({ prioridad: e.target.value })}><option value="">Todas</option>{catalogo.prioridades.map((p) => <option key={p.codigo} value={p.codigo}>{p.nombre}</option>)}</select></label>
           <label className="campo"><span>Técnico</span>
             <select className="entrada" value={f.operador} onChange={(e) => fijar({ operador: e.target.value })}><option value="">Todos</option>{(i?.operadoresFiltro || []).map((o) => <option key={o.id} value={o.id}>{o.nombre}</option>)}</select></label>
@@ -301,11 +305,12 @@ function Comparativo({ filas, ver }) {
     { k: 'reportados', t: 'Reportados', f: (v) => numero(v) },
     { k: 'cerrados', t: 'Cerrados', f: (v) => numero(v), mejor: 'alto' },
     { k: 'abiertos', t: 'Abiertos', f: (v) => numero(v), mejor: 'bajo' },
+    { k: 'porVerificar', t: 'Por revisar', f: (v) => numero(v), mejor: 'bajo' },
     { k: 'vencidos', t: 'Vencidos', f: (v) => numero(v), mejor: 'bajo' },
     { k: 'cumplimiento', t: 'Cumplimiento', f: (v) => (v == null ? '—' : `${numero(v, 1)} %`), mejor: 'alto' },
     { k: 'promedioSolucion', t: 'Solución prom.', f: (v) => horas(v), mejor: 'bajo' },
     { k: 'reabiertos', t: 'Reabiertos', f: (v) => numero(v), mejor: 'bajo' },
-    { k: 'horasFueraServicio', t: 'Horas fuera de serv.', f: (v) => `${numero(v, 1)} h`, mejor: 'bajo' },
+    { k: 'horasFueraServicio', t: 'Fuera de serv.', f: (v) => `${numero(v, 1)} h`, mejor: 'bajo' },
     ...(filas.some((x) => x.ventaPerdida != null) ? [{ k: 'ventaPerdida', t: 'Venta perdida', f: pesos, mejor: 'bajo' }] : []),
     ...(filas.some((x) => x.costo != null) ? [{ k: 'costo', t: 'Costo', f: pesos }] : []),
   ];
@@ -318,9 +323,9 @@ function Comparativo({ filas, ver }) {
   };
   return (
     <Panel titulo="Comparación entre moteles" nota="Verde: el mejor de la columna · rojo: el que más necesita atención">
-      <div className="tabla-envoltura"><table className="tabla">
+      <div className="tabla-envoltura"><table className="tabla apretada">
         <thead><tr><th>Motel</th>{COLS.map((c) => <th key={c.k} className="der">{c.t}</th>)}</tr></thead>
-        <tbody>{filas.map((x) => <tr key={x.unidadId}><td><NombreMotel id={x.unidadId} nombre={x.unidad} /></td>{COLS.map((c) => <td key={c.k} className={`der num ${marca(c, x[c.k])}`}>{['reportados', 'cerrados', 'abiertos', 'vencidos', 'reabiertos'].includes(c.k) && x[c.k] > 0 ? <button className="enlace" onClick={() => ver(`${x.unidad}: ${c.t.toLowerCase()}`, c.k, null, { unidad: x.unidadId })}>{c.f(x[c.k])}</button> : c.f(x[c.k])}</td>)}</tr>)}</tbody>
+        <tbody>{filas.map((x) => <tr key={x.unidadId}><td><NombreMotel id={x.unidadId} nombre={x.unidad} /></td>{COLS.map((c) => <td key={c.k} className={`der num ${marca(c, x[c.k])}`}>{['reportados', 'cerrados', 'abiertos', 'porVerificar', 'vencidos', 'reabiertos'].includes(c.k) && x[c.k] > 0 ? <button className="enlace" onClick={() => ver(`${x.unidad}: ${c.t.toLowerCase()}`, c.k, null, { unidad: x.unidadId })}>{c.f(x[c.k])}</button> : c.f(x[c.k])}</td>)}</tr>)}</tbody>
       </table></div>
     </Panel>
   );

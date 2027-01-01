@@ -135,12 +135,12 @@ describe('§6 verificación, tiempos y costos', () => {
     expect(mal.statusCode).toBe(400);
     expect(mal.json().error).toMatch(/propio trabajo/);
     const n = (await c.pedir(R, 'GET', '/api/notificaciones')).json().filas.find((x) => x.reporteId === r.id && x.tipo === 'terminado');
-    expect(n).toMatchObject({ titulo: 'HOLLYWOOD · Hab. 29 · Fuga en el lavamanos', texto: `Terminado: revise si quedó bien · ${r.codigo}`, color: '#B8327F' });
-    // «Sigue dañado» con foto: queda como comentario y vuelve al responsable
-    const s = (await accion(R, r.id, 'reabrir', { nombre: 'Jenny', fotos: [await c.foto(R)] })).json();
-    expect(s).toMatchObject({ estado: 'reabierto', responsableId: J.id, terminadoPorId: null });
+    expect(n).toMatchObject({ titulo: 'HOLLYWOOD · Hab. 29: arreglaron «Fuga en el lavamanos»', texto: `¿Quedó bien? ${r.codigo}`, prioridad: 'normal', color: '#B8327F' });
+    // «Sigue dañado» con foto y motivo: queda como comentario y vuelve al responsable, marcado como devuelto
+    const s = (await accion(R, r.id, 'reabrir', { nombre: 'Jenny', comentario: 'Sigue goteando', fotos: [await c.foto(R)] })).json();
+    expect(s).toMatchObject({ estado: 'reabierto', responsableId: J.id, terminadoPorId: null, devuelto: true });
     const d = (await c.pedir(R, 'GET', `/api/reportes/${r.id}`)).json();
-    expect(d.comentarios[0]).toMatchObject({ texto: 'Sigue dañado.', usuario: 'Jenny · Recepción' });
+    expect(d.comentarios[0]).toMatchObject({ texto: 'Sigue goteando', usuario: 'Jenny · Recepción' });
     expect(d.comentarios[0].fotos).toHaveLength(1);
     await accion(J, r.id, 'terminar', { nota: 'Quedó', fotos: [await c.foto(J)] });
     expect((await accion(R, r.id, 'verificar', { nombre: 'Jenny' })).json().estado).toBe('verificado');

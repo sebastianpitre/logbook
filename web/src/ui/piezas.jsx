@@ -85,6 +85,32 @@ export function BarraAccion({ children, nota = null }) {
   return <div className="barra-accion">{nota && <p className="barra-nota">{nota}</p>}<div className="barra-accion-fila">{children}</div></div>;
 }
 
+/** Barra de pasos: los ya hechos se pueden tocar. `pasos`: [[clave, nombre]]; `puede(clave)`: si se puede ir a ese. */
+export function Progreso({ pasos, actual, puede, onIr }) {
+  return (
+    <>
+      <span className="pasos-progreso">{pasos.map(([k, t], i) => {
+        const va = i !== actual && puede(k);
+        return <button key={k} type="button" className={i <= actual ? 'listo' : ''} disabled={!va} aria-current={i === actual ? 'step' : undefined} aria-label={va ? `Ir a ${t}` : t} title={t} onClick={() => onIr(k)}><i /></button>;
+      })}</span>
+      <span className="tenue peq num">{actual + 1} de {pasos.length}</span>
+    </>
+  );
+}
+/** Anterior y Siguiente, siempre los dos y en el mismo sitio. */
+export const BotonesPaso = ({ onAnterior, textoAnterior = 'Anterior', children }) => <><button type="button" className="btn btn-anterior" disabled={!onAnterior} onClick={onAnterior || undefined}>{textoAnterior}</button>{children}</>;
+
+/** Un dato del resumen, con «Cambiar» al lado. */
+export function FilaResumen({ etiqueta, children, foto = null, onCambiar }) {
+  return (
+    <div className="fila-resumen">
+      {foto}
+      <div className="crece"><span>{etiqueta}</span><strong>{children}</strong></div>
+      {onCambiar && <button type="button" className="enlace" aria-label={`Cambiar ${etiqueta.toLowerCase()}`} onClick={onCambiar}>Cambiar</button>}
+    </div>
+  );
+}
+
 /** §13 Al llegar al final de la lista se pide el resto. El botón queda por si el equipo no avisa. */
 export function CargarAlBajar({ onVer, ocupado = false, texto = 'Ver más' }) {
   const ref = useRef(null);

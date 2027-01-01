@@ -61,7 +61,7 @@ export function DialogoRutina({ r, onCerrar, onListo }) {
         <div key={p.clave} className="fila-entre punto-rutina"><strong>{p.texto}</strong>
           <div className="segmentado" role="radiogroup" aria-label={p.texto}><button aria-pressed={v[p.clave] === true} onClick={() => setV({ ...v, [p.clave]: true })}>Bien</button><button aria-pressed={v[p.clave] === false} onClick={() => setV({ ...v, [p.clave]: false })}>No</button></div></div>
       )))}
-      <div><strong className="peq">Foto{pideFoto ? '' : ' (opcional)'}</strong><CampoFotos fotos={fotos} setFotos={setFotos} max={3} min={pideFoto ? 1 : 0} /></div>
+      <div><strong className="peq">Foto{pideFoto ? '' : ' (opcional)'}</strong><CampoFotos compacto fotos={fotos} setFotos={setFotos} max={3} min={pideFoto ? 1 : 0} /></div>
       <label className="campo"><span>{malo ? '¿Qué no quedó bien?' : 'Observación (opcional)'}</span><textarea className="entrada" rows={2} maxLength={500} value={obs} onChange={(e) => setObs(e.target.value)} /></label>
       {usuario.compartido && <label className="campo"><span>Su nombre</span><input className="entrada" value={nombre} onChange={(e) => setNombre(e.target.value)} maxLength={80} /></label>}
       {falta && <p className="tenue peq">{falta}</p>}

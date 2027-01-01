@@ -9,6 +9,7 @@ import { cerrarPedidos, comprasDe, pedirCompra } from './compras.js';
 import { moverInventario, valorarMateriales, liberarReservas } from './inventario.js';
 import { ABIERTOS, PENDIENTES, ESTADOS, codigoReporte, PRIORIDAD_FUERA_DE_SERVICIO } from './logic/constantes.js';
 import { ACCIONES, accionesDisponibles, validarAccion } from './logic/flujo.js';
+import { ACCIONES_DESHACER, MARGEN_DESHACER, MINUTOS_DESHACER_ENVIO, SEGUNDOS_DESHACER, compararTareas, compararUrgencia, cumpleSolo, revisionDesde } from './logic/urgencia.js';
 import { esFechaValida, inicioDia, finDia, hoyBogota, formatoFecha } from './logic/fechas.js';
 import { P, tiene } from './logic/permisos.js';
 import { lugarCorto } from './logic/unidades.js';
@@ -30,8 +31,26 @@ export async function leerReporte(db, id) {
 }
 
 async function historial(c, { reporteId, usuarioId, nombre = null, accion, de = null, a = null, comentario = null, datos = {} }) {
-  await c.query(`insert into reporte_historial (reporte_id, usuario_id, nombre_actor, accion, de_estado, a_estado, comentario, datos)
-    values ($1, $2, $3, $4, $5, $6, $7, $8)`, [reporteId, usuarioId, nombre, accion, de, a, comentario, JSON.stringify(datos)]);
+  const { rows: [h] } = await c.query(`insert into reporte_historial (reporte_id, usuario_id, nombre_actor, accion, de_estado, a_estado, comentario, datos)
+    values ($1, $2, $3, $4, $5, $6, $7, $8) returning id`, [reporteId, usuarioId, nombre, accion, de, a, comentario, JSON.stringify(datos)]);
+  return h.id;
+}
+
+/** §3.5 Cómo está el pendiente antes de una acción que se puede deshacer: la fila, lo que usó, lo pedido y lo reservado. */
+async function fotografiar(c, r, fotos) {
+  const { rows: [x] } = await c.query(`select to_jsonb(r) as fila,
+      (select coalesce(jsonb_agg(jsonb_build_object('descripcion', m.descripcion, 'cantidad', m.cantidad, 'valorUnitario', m.valor_unitario, 'repuestoId', m.repuesto_id, 'instalado', m.instalado) order by m.id), '[]') from materiales m where m.reporte_id = r.id) as materiales,
+      (select coalesce(jsonb_agg(p.id), '[]') from compras_pedidas p where p.reporte_id = r.id and p.estado = 'pedida') as pedidos,
+      (select coalesce(jsonb_agg(v.id), '[]') from repuesto_reservas v where v.reporte_id = r.id and v.liberada is null) as reservas
+    from reportes r where r.id = $1`, [r.id]);
+  return { ...x, fotos: fotos || [] };
+}
+
+/** La hora real de algo hecho sin señal: entre el reporte y ahora, y de hace dos semanas como mucho. Null si no viene o no vale. */
+function horaReal(v, r) {
+  const t = v ? Date.parse(v) : NaN;
+  if (Number.isNaN(t) || t < Date.now() - 14 * 24 * 3600e3) return null;
+  return new Date(Math.min(Date.now(), Math.max(t, new Date(r.capturado_en || r.creado).getTime())));
 }
 
 /** Libera la habitación si ningún otro pendiente la tiene bloqueada. */
@@ -151,17 +170,31 @@ export async function listarReportes(db, u, q) {
   val.push(limite);
   const { rows } = await db.query(`${SQL_REPORTE} where ${cond.join(' and ')} order by ${orden} limit $${val.length}`, val);
   const { rows: [t] } = await db.query(`select count(*)::int as n from reportes r join ubicaciones ub on ub.id = r.ubicacion_id join unidades u on u.id = r.unidad_id join categorias c on c.id = r.categoria_id where ${cond.join(' and ')}`, val.slice(0, -1));
-  return { total: t.n, filas: rows.map(mapReporte) };
+  let filas = rows.map(mapReporte);
+  if (q.solo) { const ahora = Date.now(); filas = filas.filter((r) => cumpleSolo(r, q.solo, ahora)); t.n = filas.length; }
+  // §5.2 En cada urgencia: lo vencido, lo que vence antes y al final lo que está en espera
+  if (q.orden !== 'recientes') { const ahora = Date.now(); filas.sort((a, b) => compararUrgencia(a, b, ahora)); }
+  return { total: t.n, filas };
 }
 
-export function rutasReportes(app, { db, eventos, notificar }) {
+export function rutasReportes(app, { db, eventos, notificar, revision }) {
   const emitir = (rep) => eventos.emitir({ tipo: 'reporte', unidadId: rep.unidadId, id: rep.id });
 
   // ---------- Tablero y búsquedas
   app.get('/api/reportes', async (req) => {
     if (!P.tablero(req.usuario)) throw prohibido();
-    return listarReportes(db, req.usuario, req.query);
+    const r = await listarReportes(db, req.usuario, req.query);
+    await revision.ponerQuienRevisa(r.filas);
+    return { ...r, arriba: await loDeArriba(req.usuario) };
   });
+  /** Lo que va siempre arriba del Tablero, sin importar los filtros: lo muy urgente que nadie ha tomado y lo que espera mi revisión. */
+  async function loDeArriba(u) {
+    const visible = '($1::boolean or r.unidad_id = any($2))';
+    const { rows: sin } = await db.query(`${SQL_REPORTE} where ${visible} and r.prioridad = 'muy_urgente' and r.responsable_id is null and r.estado = any($3) order by r.creado`, [u.todas, u.unidades, PENDIENTES]);
+    const { rows: rev } = ['recepcion', 'admin'].includes(u.rol) ? await db.query(`${SQL_REPORTE} where ${visible} and r.estado = 'terminado' order by coalesce(r.recibido_en, r.terminado_en) limit 200`, [u.todas, u.unidades]) : { rows: [] };
+    const revisar = rev.map(mapReporte).filter((r) => accionesDisponibles(r, u).includes('verificar'));
+    return { sinAsignar: sin.map(mapReporte), revisar: { n: revisar.length, desde: revisar[0] ? new Date(revisionDesde(revisar[0])) : null, filas: revisar.slice(0, 3) } };
+  }
 
   app.get('/api/mis-tareas', async (req) => {
     const u = req.usuario;
@@ -174,7 +207,10 @@ export function rutasReportes(app, { db, eventos, notificar }) {
     const { rows: rev } = await db.query(`${SQL_REPORTE} where r.estado = 'terminado' and r.responsable_id is distinct from $1 and ($2::boolean or r.unidad_id = any($3)) order by r.terminado_en limit 100`,
       [u.id, u.todas, u.unidades]);
     const porRevisar = rev.map(mapReporte).filter((r) => accionesDisponibles(r, u).includes('verificar') && (r.reportadoPorId === u.id || ['recepcion', 'admin'].includes(u.rol)));
-    return { mias: mias.map(mapReporte), disponibles: libres.map(mapReporte), porVerificar: hechas.map(mapReporte), porRevisar };
+    // §5.2 Lo devuelto va primero; después, el mismo orden por urgencia del Tablero. §4.6 Lo que ya terminó dice a quién se espera
+    const ahora = Date.now();
+    const ordenar = (l) => l.map(mapReporte).sort((a, b) => compararTareas(a, b, ahora));
+    return { mias: ordenar(mias), disponibles: ordenar(libres), porVerificar: await revision.ponerQuienRevisa(hechas.map(mapReporte)), porRevisar };
   });
 
   // ---------- Detalle
@@ -182,6 +218,7 @@ export function rutasReportes(app, { db, eventos, notificar }) {
     const rep = await leerReporte(db, Number(req.params.id) || 0);
     if (!rep) throw noEncontrado('El pendiente no existe o fue eliminado.');
     exigirUnidad(req, rep.unidadId);
+    await revision.ponerQuienRevisa([rep]);
     const [fotos, hist, coms, mats, equipo, bloqueo] = await Promise.all([
       db.query('select id, tipo, comentario_id, creado from reporte_fotos where reporte_id = $1 order by id', [rep.id]),
       db.query(`select h.*, u.nombre as usuario, rl.nombre as rol from reporte_historial h left join usuarios u on u.id = h.usuario_id left join roles rl on rl.codigo = u.rol where h.reporte_id = $1 order by h.id`, [rep.id]),
@@ -228,6 +265,7 @@ export function rutasReportes(app, { db, eventos, notificar }) {
       segundosBloqueo: propios.filter((b) => b.hasta).reduce((t, b) => t + (new Date(b.hasta) - new Date(b.desde)) / 1000, 0),
       bloqueadaPor: abiertoPropio ? [] : [...new Map(otros.map((b) => [b.reporte_id, { id: b.reporte_id, codigo: b.codigo }])).values()],
       acciones: accionesDisponibles(rep, req.usuario),
+      deshacerEnvioHasta: puedeDeshacerEnvio(rep, req.usuario) ? new Date(new Date(rep.creado).getTime() + MINUTOS_DESHACER_ENVIO * 60e3) : null,
       puedeCostos: P.materiales(req.usuario) && rep.estado !== 'anulado' && (tiene(req.usuario, 'pendientes.asignar') || rep.responsableId === req.usuario.id),
     };
   });
@@ -250,7 +288,7 @@ export function rutasReportes(app, { db, eventos, notificar }) {
     const { rows: [cat] } = await db.query('select activa from categorias where id = $1', [b.categoriaId]);
     if (!cat?.activa) throw invalido('Elija una categoría válida.');
     const { rows: [pri] } = await db.query('select codigo from prioridades where codigo = $1', [b.prioridad]);
-    if (!pri) throw invalido('Elija una prioridad válida.');
+    if (!pri) throw invalido('Elija qué tan urgente es.');
     if (b.fueraDeServicio && ub.clase !== 'habitacion') throw invalido('Solo una habitación puede quedar fuera de servicio.');
     const nombre = nombreActor(u, b.nombreReportante);
     if (u.compartido && !nombre) throw invalido('Escriba el nombre de quien reporta.');
@@ -318,7 +356,69 @@ export function rutasReportes(app, { db, eventos, notificar }) {
     nombre: { type: ['string', 'null'], maxLength: 80 }, materiales: { type: 'array', maxItems: 40 }, contratista: { type: ['string', 'null'], maxLength: 120 },
     costoContratista: { type: ['number', 'null'] }, costoManoObra: { type: ['number', 'null'] }, quien: { type: ['string', 'null'], maxLength: 120 }, proveedorId: { type: ['integer', 'null'] },
     repuesto: { type: ['object', 'null'], additionalProperties: false, properties: { repuestoId: { type: ['integer', 'null'] }, descripcion: { type: ['string', 'null'], maxLength: 120 }, cantidad: { type: 'number', exclusiveMinimum: 0, maximum: 1e6 } } },
-    compromiso: { type: ['string', 'null'], maxLength: 10 }, inicioEn: { type: ['string', 'null'], maxLength: 40 }, usoRepuestos: { type: ['boolean', 'null'] } } };
+    compromiso: { type: ['string', 'null'], maxLength: 10 }, inicioEn: { type: ['string', 'null'], maxLength: 40 }, usoRepuestos: { type: ['boolean', 'null'] },
+    equipoId: { type: ['integer', 'null'] }, sinEquipo: { type: 'boolean' }, terminadoEn: { type: ['string', 'null'], maxLength: 40 } } };
+
+  // §3.5 Deshacer la última acción (Tomar, Iniciar, Reanudar o Terminar), unos segundos después y solo si nada más pasó
+  app.post('/api/reportes/:id/deshacer', { schema: { body: { type: 'object', additionalProperties: false, properties: {} } } }, async (req) => {
+    const u = req.usuario;
+    const hecho = await tx(db, async (c) => {
+      const { rows: [r] } = await c.query('select * from reportes where id = $1 for update', [Number(req.params.id) || 0]);
+      if (!r) throw noEncontrado('El pendiente no existe o fue eliminado.');
+      exigirUnidad(req, r.unidad_id);
+      const { rows: [d] } = await c.query(`select d.*, d.creado > now() - make_interval(secs => $3) as a_tiempo,
+          (select max(h.id) from reporte_historial h where h.reporte_id = d.reporte_id) = d.historial_id as es_lo_ultimo
+        from acciones_deshacer d where d.reporte_id = $1 and d.usuario_id = $2`, [r.id, u.id, SEGUNDOS_DESHACER + MARGEN_DESHACER]);
+      if (!d || !d.a_tiempo || !d.es_lo_ultimo) throw invalido('Ya no se puede deshacer.');
+      const { fila, materiales, pedidos, reservas, fotos } = d.antes;
+      if (d.accion === 'terminar') {
+        await guardarCostos(c, r.id, u.id, { materiales, contratista: fila.contratista, costoContratista: fila.costo_contratista, costoManoObra: fila.costo_mano_obra }, nombreActor(u));
+        await c.query(`update repuesto_reservas set liberada = null, motivo_liberada = null where id = any($1) and motivo_liberada = 'usada'`, [reservas]);
+        // Las fotos vuelven a quedar sueltas: así el borrador de Terminar las conserva
+        await c.query('update reporte_fotos set reporte_id = null where id = any($1) and reporte_id = $2', [fotos, r.id]);
+      }
+      if (pedidos.length) await c.query(`update compras_pedidas set estado = 'pedida', cerrada_en = null, cerrada_por = null where id = any($1)`, [pedidos]);
+      await c.query(`update reportes r set (estado, responsable_id, asignado_en, iniciado_en, inicio_declarado, espera_desde, segundos_espera, terminado_en, terminado_por, uso_repuestos, nota_cierre,
+          devuelto, recibido_en, etapa_revision, sin_equipo, equipo_id, actualizado)
+        = (select x.estado, x.responsable_id, x.asignado_en, x.iniciado_en, x.inicio_declarado, x.espera_desde, x.segundos_espera, x.terminado_en, x.terminado_por, x.uso_repuestos, x.nota_cierre,
+          x.devuelto, x.recibido_en, x.etapa_revision, x.sin_equipo, x.equipo_id, now() from jsonb_populate_record(null::reportes, $2) x) where r.id = $1`, [r.id, JSON.stringify(fila)]);
+      await historial(c, { reporteId: r.id, usuarioId: u.id, nombre: nombreActor(u), accion: 'deshacer', de: r.estado, a: fila.estado, datos: { accion: d.accion } });
+      await c.query('delete from acciones_deshacer where reporte_id = $1', [r.id]);
+      return { id: r.id, equipoId: r.equipo_id };
+    });
+    const rep = await leerReporte(db, hecho.id);
+    for (const e of new Set([hecho.equipoId, rep.equipoId])) await actualizarEstadoPorReportes(db, e);
+    emitir(rep);
+    eventos.emitir({ tipo: 'inventario', unidadId: rep.unidadId });
+    await resolverAvisos(db, rep.id);
+    return rep;
+  });
+
+  /** §2 Quien reportó puede deshacer el envío durante 10 minutos, mientras nadie lo haya tomado. */
+  const puedeDeshacerEnvio = (r, u) => r.estado === 'reportado' && !r.responsableId && r.reportadoPorId === u.id && P.reportar(u)
+    && Date.now() - new Date(r.creado).getTime() < MINUTOS_DESHACER_ENVIO * 60e3;
+  app.post('/api/reportes/:id/deshacer-envio', { schema: { body: { type: 'object', additionalProperties: false, properties: {} } } }, async (req) => {
+    const u = req.usuario;
+    const rep = await tx(db, async (c) => {
+      const { rowCount } = await c.query('select 1 from reportes where id = $1 for update', [Number(req.params.id) || 0]);
+      if (!rowCount) throw noEncontrado('El pendiente no existe o fue eliminado.');
+      const r = await leerReporte(c, Number(req.params.id));
+      exigirUnidad(req, r.unidadId);
+      if (r.reportadoPorId !== u.id) throw prohibido('Solo quien reportó puede deshacer el envío.');
+      if (!puedeDeshacerEnvio(r, u)) throw invalido(r.responsableId || r.estado !== 'reportado' ? 'Ya lo tomaron: pida que lo anulen si no era.' : `Ya pasaron ${MINUTOS_DESHACER_ENVIO} minutos: pida que lo anulen si no era.`);
+      // No se borra: queda anulado con su número. Las fotos vuelven a quedar sueltas, para corregir el reporte y enviarlo de nuevo
+      const { rows: fotos } = await c.query(`update reporte_fotos set reporte_id = null where reporte_id = $1 and tipo = 'antes' and subido_por = $2 returning id`, [r.id, u.id]);
+      const motivo = 'Quien lo reportó deshizo el envío.';
+      await c.query(`update reportes set estado = 'anulado', anulado_en = now(), motivo_anulacion = $2, actualizado = now() where id = $1`, [r.id, motivo]);
+      await liberarBloqueos(c, r.id);
+      await historial(c, { reporteId: r.id, usuarioId: u.id, nombre: nombreActor(u), accion: 'anular', de: r.estado, a: 'anulado', comentario: motivo, datos: { deshizoEnvio: true } });
+      return { ...r, fotos: fotos.map((f) => f.id) };
+    });
+    await actualizarEstadoPorReportes(db, rep.equipoId);
+    emitir(rep);
+    await resolverAvisos(db, rep.id);
+    return { ok: true, fotos: rep.fotos };
+  });
 
   app.post('/api/reportes/:id/:accion', { schema: { body: esquemaAccion } }, async (req) => {
     const accion = req.params.accion;
@@ -373,7 +473,11 @@ export function rutasReportes(app, { db, eventos, notificar }) {
       const set = (sql, x) => { val.push(x); sets.push(sql.replace('?', `$${val.length}`)); };
       let comentario = null;
       const datos = {};
-      const salirDeEspera = () => { if (r.estado === 'en_espera' && r.espera_desde) sets.push(`segundos_espera = segundos_espera + extract(epoch from now() - espera_desde)::int, espera_desde = null`); };
+      const antes = ACCIONES_DESHACER.includes(accion) ? await fotografiar(c, r, b.fotos) : null;
+      const salirDeEspera = (hasta = null) => {
+        if (r.estado !== 'en_espera' || !r.espera_desde) return;
+        set('segundos_espera = segundos_espera + greatest(0, extract(epoch from coalesce(?::timestamptz, now()) - espera_desde))::int', hasta); sets.push('espera_desde = null');
+      };
 
       switch (accion) {
         case 'asignar': {
@@ -408,19 +512,31 @@ export function rutasReportes(app, { db, eventos, notificar }) {
           break;
         }
         case 'reanudar': salirDeEspera(); await cerrarPedidos(c, r.id, u.id); break;
-        case 'terminar':
+        case 'terminar': {
           // §5.5 Lo que estaba en espera se puede terminar directo
-          salirDeEspera(); await cerrarPedidos(c, r.id, u.id);
-          sets.push('terminado_en = now()');
+          // §3.3 Lo que se terminó sin señal llega después: vale la hora real en que se terminó; la espera de la revisión cuenta desde ahora
+          const fin = horaReal(b.terminadoEn, r);
+          salirDeEspera(fin); await cerrarPedidos(c, r.id, u.id);
+          if (fin) { set('terminado_en = ?', fin); datos.capturadoSinSenal = fin.toISOString(); } else sets.push('terminado_en = now()');
+          sets.push(`recibido_en = ${fin ? 'now()' : 'null'}`, 'etapa_revision = 0', 'devuelto = false');
           set('terminado_por = ?', u.id);
+          // §3.7 El equipo al que se le hizo el trabajo, o «No aplica»
+          if (b.equipoId) {
+            const { rows: [eq] } = await c.query('select id, codigo, nombre from equipos where id = $1 and activo and unidad_id = $2', [b.equipoId, r.unidad_id]);
+            if (!eq) throw invalido('Ese equipo no es de este motel.');
+            set('equipo_id = ?', eq.id); sets.push('sin_equipo = false');
+            datos.equipoId = eq.id; datos.equipo = `${eq.codigo} · ${eq.nombre}`;
+            await c.query('update reportes set equipo_id = $2 where id = $1', [r.id, eq.id]); // los repuestos que salgan quedan en su hoja de vida
+          } else if (b.sinEquipo) { sets.push('sin_equipo = true'); datos.sinEquipo = true; }
           // §6.3 La hora real en que empezó, si la persona la corrigió (nunca antes del reporte ni en el futuro)
           if (b.inicioEn) {
             const t = Date.parse(b.inicioEn);
             if (Number.isNaN(t) || t > Date.now() + 60000) throw invalido('Revise la hora en que empezó.');
-            const inicio = new Date(Math.min(Date.now(), Math.max(t, new Date(r.capturado_en || r.creado).getTime())));
+            const inicio = new Date(Math.min(fin?.getTime() ?? Date.now(), Math.max(t, new Date(r.capturado_en || r.creado).getTime())));
             set('iniciado_en = ?', inicio); sets.push('inicio_declarado = true');
             datos.inicio = inicio.toISOString();
-          } else sets.push('iniciado_en = coalesce(iniciado_en, now())');
+          } else if (fin) set('iniciado_en = least(iniciado_en, ?)', fin);
+          else sets.push('iniciado_en = coalesce(iniciado_en, now())');
           // §6.4 «No» es distinto de «no se registró»
           if (typeof b.usoRepuestos === 'boolean' || limpiarMateriales(b.materiales).length) {
             datos.usoRepuestos = limpiarMateriales(b.materiales).length > 0 || b.usoRepuestos;
@@ -433,11 +549,19 @@ export function rutasReportes(app, { db, eventos, notificar }) {
             datos.materiales = limpiarMateriales(b.materiales).length;
           }
           break;
+        }
+        case 'devolver':
+          // §3.4 Queda como recién reportado, para que otro lo tome. Si esperaba un repuesto, el pedido sigue en la Lista de compras
+          salirDeEspera(); sets.push('asignado_en = null', 'iniciado_en = null', 'inicio_declarado = false');
+          comentario = b.motivo.trim(); datos.anterior = r.responsable_id;
+          break;
         case 'verificar': sets.push('verificado_en = now()', 'verificacion_auto = false'); set('verificado_por = ?', u.id); await liberarBloqueos(c, r.id); await liberarReservas(c, r.id, 'pendiente verificado'); break;
         case 'reabrir':
           sets.push('veces_reabierto = veces_reabierto + 1', 'terminado_en = null', 'verificado_en = null', 'verificado_por = null', 'verificacion_auto = false', 'aviso_vencido_en = null');
-          sets.push('terminado_por = null', 'inicio_declarado = false');
-          comentario = b.comentario?.trim() || 'Sigue dañado.';
+          sets.push('terminado_por = null', 'inicio_declarado = false', 'recibido_en = null', 'etapa_revision = 0');
+          // §4.5 «Sigue dañado» vuelve al mismo técnico, de primero en su lista
+          if (r.estado === 'terminado') sets.push('devuelto = true');
+          comentario = b.comentario.trim();
           if (b.fotos?.length) {
             const { rows: [k] } = await c.query('insert into comentarios (reporte_id, usuario_id, nombre_actor, texto) values ($1, $2, $3, $4) returning id', [r.id, u.id, nombre, comentario]);
             await adjuntarFotos(c, { ids: b.fotos, usuarioId: u.id, reporteId: r.id, tipo: 'comentario', comentarioId: k.id });
@@ -450,7 +574,7 @@ export function rutasReportes(app, { db, eventos, notificar }) {
           break;
         case 'prioridad': {
           const { rows: [p] } = await c.query('select codigo, nombre, horas_objetivo from prioridades where codigo = $1', [b.prioridad]);
-          if (!p) throw invalido('Prioridad desconocida.');
+          if (!p) throw invalido('Urgencia desconocida.');
           set('prioridad = ?', p.codigo); set('horas_objetivo = ?', p.horas_objetivo); sets.push('aviso_vencido_en = null');
           datos.de = r.prioridad; datos.a = p.codigo; comentario = b.comentario?.trim() || null;
           break;
@@ -458,12 +582,14 @@ export function rutasReportes(app, { db, eventos, notificar }) {
         default:
       }
       await c.query(`update reportes set ${sets.join(', ')} where id = $1`, val);
-      await historial(c, { reporteId: r.id, usuarioId: u.id, nombre, accion, de: r.estado, a: v.estado, comentario, datos });
+      const h = await historial(c, { reporteId: r.id, usuarioId: u.id, nombre, accion, de: r.estado, a: v.estado, comentario, datos });
+      await c.query('delete from acciones_deshacer where reporte_id = $1', [r.id]);
+      if (antes && !b.terminadoEn) await c.query('insert into acciones_deshacer (reporte_id, historial_id, usuario_id, accion, antes) values ($1, $2, $3, $4, $5)', [r.id, h, u.id, accion, JSON.stringify(antes)]);
       return { id: r.id, anterior: r };
     });
 
     const rep = await leerReporte(db, resultado.id);
-    if (['verificar', 'anular', 'reabrir'].includes(accion)) await actualizarEstadoPorReportes(db, rep.equipoId);
+    if (['verificar', 'anular', 'reabrir'].includes(accion) || rep.equipoId !== resultado.anterior.equipo_id) await actualizarEstadoPorReportes(db, rep.equipoId);
     emitir(rep);
     if (b.repuesto || resultado.anterior.estado === 'en_espera') eventos.emitir({ tipo: 'inventario', unidadId: rep.unidadId });
     // Avisos: los que ya no aplican (se cerró, ya tiene responsable…) quedan resueltos
@@ -474,9 +600,11 @@ export function rutasReportes(app, { db, eventos, notificar }) {
       }
     }
     if (accion === 'terminar') {
-      // §6.1 Le llega a quien reportó, a Recepción y al Administrador del motel; nunca a quien hizo el trabajo
-      const revisan = [...(await usuariosDeUnidad(db, rep.unidadId, ['admin', 'recepcion'])).map((x) => x.id), rep.reportadoPorId].filter((id) => id && id !== rep.responsableId);
-      await notificar({ usuarios: revisan, excepto: u.id, reporte: rep, tipo: 'terminado', motivo: 'Terminado: revise si quedó bien' });
+      // §4.1 Primero a quien reportó; a las 4 horas sin respuesta, a Recepción de turno y al Administrador (ver revision.js)
+      await revision.alTerminar(rep, u.id);
+    }
+    if (accion === 'devolver') {
+      await notificar({ usuarios: await usuariosDeUnidad(db, rep.unidadId, ['jefe']), excepto: u.id, reporte: rep, tipo: 'devuelto', motivo: `${nombre || u.nombre} lo devolvió a disponibles`, detalle: b.motivo.trim() });
     }
     if (accion === 'reabrir' && rep.responsableId) {
       await notificar({ usuarios: [rep.responsableId], excepto: u.id, reporte: rep, tipo: 'reabierto', motivo: resultado.anterior.estado === 'terminado' ? 'Sigue dañado' : 'Reabierto', detalle: b.comentario?.trim() || null });
@@ -485,6 +613,7 @@ export function rutasReportes(app, { db, eventos, notificar }) {
       await notificar({ usuarios: await usuariosDeUnidad(db, rep.unidadId, ['jefe', 'operador']), excepto: u.id, reporte: rep, tipo: 'muy_urgente',
         motivo: 'Ahora es muy urgente' });
     }
+    await revision.ponerQuienRevisa([rep]);
     return rep;
   }
 
