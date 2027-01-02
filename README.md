@@ -295,6 +295,7 @@ Reemplaza lo dicho antes sobre «Mis tareas» para el Jefe de mantenimiento y lo
 158. **Repuesto vencido**: «Repuesto: venció 28 dic» va en rojo y de primero entre lo que espera, pero después de lo que sí se puede atender ya.
 159. **Espacio en el celular**: la franja roja de lo muy urgente sin asignar se quita cuando ese daño ya es lo primero de la lista; si no, es un renglón que lleva a él. La invitación a activar los avisos está en Míos. Caben tres daños completos en 360 × 740; en celulares más bajos pueden caber dos si son habitaciones fuera de servicio.
 160. **Salir**: al cerrar sesión se vuelve al inicio, para que la siguiente persona no entre a la última página que vio la anterior.
+161. **Borrar todos los reportes**: `sudo ./logbook.sh borrar-reportes`, para empezar de cero después de las pruebas. Muestra cuántos hay por motel y cuáles son, pide escribir BORRAR, saca un respaldo que no se reemplaza (`respaldos/antes-de-borrar-reportes-…`) y borra solo los que mostró: con sus fotos, comentarios, historial, avisos, costos, pedidos de compra y bloqueos de habitación. Lo que se había descontado de la bodega vuelve, los activos «En reparación» por esos daños quedan «Operativo» y la numeración vuelve a 0001. No toca usuarios, moteles, habitaciones, activos, cronograma, rutinas, repuestos, configuración ni la unidad de presentación (PRU). Solo se hace desde el servidor: en la app no hay botón.
 
 ## Desarrollo
 

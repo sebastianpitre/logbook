@@ -299,4 +299,52 @@ describe('limpieza de datos de prueba (12.10)', () => {
     expect(au).toHaveLength(1);
     expect(au[0].detalle.pendientes.sort()).toEqual(codigos.sort());
   });
+  it('«borrar todos» deja usuarios, habitaciones y activos como estaban, y respeta lo que llegó después del resumen', async () => {
+    const { eliminarReportes, resumenReportes } = await import('../src/limpieza.js');
+    const { borrarFoto } = await import('../src/miniaturas.js');
+    const { describirAuditoria, nombreAccion } = await import('../src/logic/auditoria.js');
+    const q = async (sql, p) => (await app.db.query(sql, p)).rows;
+    const J2 = await ingresar('jefe.s', CLAVE, { ua: PC });
+    const claseId = cat.clasesActivo.find((x) => x.sigla === 'SC').id;
+    const eq = (await c.pedir(Ge, 'POST', '/api/activos', { unidadId: hab.unidadId, ubicacionId: hab.id, claseId, nombre: 'Secadora de prueba' })).json();
+    expect(eq.id, JSON.stringify(eq)).toBeTruthy();
+    const nuevo = async (d = {}) => (await pedir(J2, 'POST', '/api/reportes', { ubicacionId: hab.id, categoriaId: cat.categorias[0].id, titulo: 'Ejemplo', prioridad: 'normal', fotos: [await c.foto(J2)], ...d })).json();
+    const a = await nuevo({ equipoId: eq.id, fueraDeServicio: true, prioridad: 'muy_urgente' }), b = await nuevo();
+    await pedir(J2, 'POST', `/api/reportes/${a.id}/tomar`, {});
+    await pedir(J2, 'POST', `/api/reportes/${a.id}/comentarios`, { texto: 'Falta una pieza' });
+    expect((await q('select estado from equipos where id = $1', [eq.id]))[0].estado).toBe('en_reparacion');
+    const quedan = async () => (await q(`select (select count(*) from usuarios)::int as u, (select count(*) from ubicaciones)::int as l, (select count(*) from equipos)::int as e,
+      (select count(*) from rutinas)::int as r, (select count(*) from unidades)::int as m, (select count(*) from repuestos)::int as p`))[0];
+    const antes = await quedan();
+
+    const res = await resumenReportes(app.db);
+    expect(res.total).toBe((await q('select count(*)::int as n from reportes'))[0].n);
+    expect(res.ultimo).toBe(b.id);
+    const despues = await nuevo(); // llega mientras la persona confirma
+    await expect(eliminarReportes(app.db, { todos: true })).rejects.toThrow('hasta cuál');
+    const r = await eliminarReportes(app.db, { todos: true, hasta: res.ultimo });
+    expect(r.borrados).toHaveLength(res.total);
+    expect((await q('select id from reportes')).map((x) => x.id)).toEqual([despues.id]);
+    expect((await pedir(J2, 'GET', `/api/reportes/${despues.id}`)).statusCode).toBe(200);
+
+    await eliminarReportes(app.db, { todos: true, hasta: despues.id });
+    expect(await resumenReportes(app.db)).toMatchObject({ total: 0, ultimo: 0, filas: [] });
+    for (const t of ['reportes', 'bloqueos', 'comentarios', 'reporte_historial', 'materiales', 'acciones_deshacer']) expect((await q(`select count(*)::int as n from ${t}`))[0].n, t).toBe(0);
+    expect(await quedan()).toEqual(antes);
+    expect((await q('select estado from equipos where id = $1', [eq.id]))[0].estado).toBe('operativo');
+    expect(await q(`select descripcion from activo_historial where equipo_id = $1 and datos->>'automatico' = 'true'`, [eq.id])).toEqual([]);
+    expect((await nuevo()).codigo).toBe('ALD-0001');
+
+    const { rows: [au] } = await app.db.query(`select detalle from auditoria where accion = 'datos_prueba_eliminados' order by id desc limit 1`);
+    expect(nombreAccion('datos_prueba_eliminados')).toBe('Borró datos de ejemplo');
+    expect(describirAuditoria('datos_prueba_eliminados', au.detalle)).toContain('Todos los reportes de daños hasta ese momento: 1');
+
+    // Del disco se van la foto y sus versiones pequeñas; nada por fuera de la carpeta
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'logbook-borrar-'));
+    const archivos = ['2027/x.jpg', 'miniaturas/2027/x.jpg', 'miniaturas/media/2027/x.jpg', 'miniaturas/tarjeta/2027/x.jpg', '2027/y.jpg'];
+    for (const f of archivos) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), 'x'); }
+    await borrarFoto(dir, '2027/x.jpg');
+    await borrarFoto(path.join(dir, 'miniaturas'), '../2027/y.jpg');
+    expect(archivos.filter((f) => fs.existsSync(path.join(dir, f)))).toEqual(['2027/y.jpg']);
+  });
 });

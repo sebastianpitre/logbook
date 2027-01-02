@@ -54,6 +54,7 @@ El Tablero es el inicio de Jefe de mantenimiento y operarios: «Míos» (`/?ver=
 - Toda escritura lleva la cabecera `x-logbook: 1` (CSRF). La lógica pura va en `server/src/logic/` y la web la importa como `@logica/…`: no se duplica.
 - Nunca subir datos reales del cliente (nombres, cédulas, salarios, Excel). Pruebas y demo, solo con datos ficticios.
 - En el servidor, **nunca** `docker compose down -v`, ni otro contenedor en 80/443, ni `default_server` en nginx.
+- Borrar datos solo con los comandos de `logbook.sh` que piden confirmación y respaldan antes (`borrar-reportes`, `limpiar-prueba`; lógica en `limpieza.js`), nunca al actualizar.
 - El motel siempre con su color **y** su nombre (`PillMotel`, `NombreMotel`). Cada pantalla tiene su propio filtro (`useUnidadPantalla`); no hay unidad global.
 - Enlaces a fichas con `<Enlace>`, no `<Link>`: se abren en ventana. Cambios de dirección al cerrar un modal, con `alLiberar`.
 - Una sola acción principal por pantalla: `Cabecera principal={…}` o `BarraAccion` (fija abajo en el celular); lo demás en `mas` (⋯). Chips para filtrar, `Pestanas` para cambiar de sección. Seis tamaños de letra: 12, 14, 16, 20, 24 y 28.

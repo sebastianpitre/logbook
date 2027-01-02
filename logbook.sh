@@ -9,6 +9,7 @@
 #   sudo ./logbook.sh restaurar <archivo> vuelve a un respaldo (pide confirmación y respalda antes)
 #   sudo ./logbook.sh puertos [...]      control de puertos del servidor (también queda como comando «puertos»)
 #   sudo ./logbook.sh limpiar-prueba      elimina los pendientes de prueba ALD-0001 a ALD-0004 (o los códigos que se le den) y reinicia la numeración
+#   sudo ./logbook.sh borrar-reportes     borra TODOS los reportes de daños (no usuarios, habitaciones ni activos): los muestra, pide confirmación y respalda antes
 #   sudo ./logbook.sh presentacion        crea o deja como nueva la unidad de prueba PRU y su usuario «presentacion» (aislados de la operación real); --borrar la quita
 #   sudo ./logbook.sh superadmin          crea o recupera la cuenta oculta del Superadministrador (clave nueva y dos pasos desde cero)
 #   sudo ./logbook.sh apk                 compila la app de Android (APK firmada) y la publica en /descargas
@@ -398,6 +399,33 @@ limpiar_prueba() {
   "${COMPOSE[@]}" exec -T app node src/limpiar.js "$@"
 }
 
+# Empezar de cero con los reportes de daños. Muestra cuáles son, pide confirmación, respalda y borra solo los que mostró (si entra uno
+# nuevo mientras tanto, se queda). Usuarios, habitaciones, activos, cronograma, rutinas, repuestos y configuración no se tocan.
+borrar_reportes() {
+  requiere_root borrar-reportes
+  requiere_docker
+  app_corriendo || error "Logbook no está corriendo. Use: sudo ./logbook.sh actualizar"
+  paso "Reportes de daños que se van a borrar"
+  local hasta r archivo copia
+  hasta="$("${COMPOSE[@]}" exec -T app node src/limpiar.js --resumen </dev/null)"
+  [[ "$hasta" =~ ^[0-9]+$ ]] || return 0
+  echo
+  aviso "Se borran todos esos reportes con sus fotos, y la numeración vuelve a 0001."
+  aviso "NO se tocan: usuarios, moteles, habitaciones, activos, cronograma, rutinas, repuestos ni configuración."
+  read -r -p "Escriba BORRAR para continuar: " r
+  [[ "$r" == "BORRAR" ]] || error "Cancelado. No se borró nada."
+  paso "Respaldo antes de borrar"
+  respaldo
+  # Con otro nombre, para que los respaldos de todos los días no lo reemplacen (es el mismo archivo: no ocupa más espacio)
+  archivo="$(ls -1t respaldos/logbook-*.tar.gz | head -1)"
+  copia="respaldos/antes-de-borrar-reportes-$(date +%Y%m%d-%H%M%S).tar.gz"
+  ln "$archivo" "$copia" 2>/dev/null || cp -p "$archivo" "$copia"
+  paso "Borrando"
+  "${COMPOSE[@]}" exec -T app node src/limpiar.js --todos --hasta="$hasta" </dev/null
+  ok "Listo. En cada equipo, recargue con Ctrl+Shift+R."
+  echo "  Si hay que devolverlo: sudo ./logbook.sh restaurar $copia"
+}
+
 # Presentación: unidad de prueba y usuario aislados (no se ven en la operación real ni la operación real se ve desde ahí)
 presentacion() {
   requiere_root presentacion
@@ -456,10 +484,11 @@ case "${1:-}" in
   superadmin) shift; superadmin "$@" ;;
   apk)        shift; apk "$@" ;;
   limpiar-prueba) shift; limpiar_prueba "$@" ;;
+  borrar-reportes) borrar_reportes ;;
   presentacion) shift; presentacion "$@" ;;
   consola)    requiere_docker; "${COMPOSE[@]}" exec db psql -U logbook logbook ;;
   demo)       demo ;;
   *)
-    sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
     exit 1 ;;
 esac

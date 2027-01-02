@@ -33,6 +33,16 @@ async function crear(origen, destino, { lado, calidad, cuadro = false, tope = In
   } catch { await fsp.rm(temporal, { force: true }).catch(() => {}); return false; }
 }
 
+/** Borra del disco una foto y todas sus versiones pequeñas. */
+export async function borrarFoto(dirFotos, rel) {
+  const raiz = path.resolve(dirFotos);
+  const minis = Object.values(TAMANOS).map((t) => path.join(DIR_MINIATURAS, t.sub, `${rel.replace(/\.[a-z]+$/i, '')}.jpg`));
+  for (const x of [rel, ...minis]) {
+    const abs = path.resolve(raiz, x);
+    if (abs.startsWith(raiz + path.sep)) await fsp.rm(abs, { force: true }).catch(() => {});
+  }
+}
+
 /** Envía la versión pequeña de una imagen guardada en `dirFotos`; si no se puede hacer, la original (nunca en las tarjetas: ahí va el ícono). */
 export async function enviarFoto(reply, dirFotos, rel, m = '1') {
   const tam = TAMANOS[m] || TAMANOS[1];

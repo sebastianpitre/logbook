@@ -23,7 +23,7 @@ export const TIPOS_AUDITORIA = [
     activos_importados: 'Importó activos desde Excel', clase_activo_creada: 'Creó una clase de activo', clase_activo_editada: 'Editó una clase de activo',
     clases_unidas: 'Unió dos clases de activo', marcas_unidas: 'Unió o corrigió una marca', nombres_ordenados: 'Ordenó nombres repetidos (automático)',
     equipo_creado: 'Creó un activo', equipo_editado: 'Editó un activo' } },
-  { k: 'pendientes', t: 'Pendientes', acciones: { pendientes_lote: 'Cambió varios pendientes a la vez' } },
+  { k: 'pendientes', t: 'Pendientes', acciones: { pendientes_lote: 'Cambió varios pendientes a la vez', datos_prueba_eliminados: 'Borró datos de ejemplo' } },
   { k: 'cronograma', t: 'Cronograma y rutinas', acciones: {
     plan_creado: 'Creó un plan de mantenimiento', plan_editado: 'Editó un plan de mantenimiento', cronograma_generado: 'Generó el cronograma', cronograma_copiado: 'Copió el cronograma a otro motel',
     tarea_movida: 'Movió la fecha de un mantenimiento', tarea_terminada: 'Terminó un mantenimiento programado', tarea_verificada: 'Verificó un mantenimiento programado',
@@ -121,6 +121,8 @@ export function describirAuditoria(accion, d, ctx = {}) {
     case 'repuesto_reservado': return [d.repuesto, d.cantidad && plural(d.cantidad, 'unidad', 'unidades'), d.reporte && `para ${d.reporte}`].filter(Boolean).join(' · ');
     case 'herramienta_entregada': return [d.codigo, d.a && `a ${d.a}`].filter(Boolean).join(' · ');
     case 'herramienta_calibrada': return [d.codigo, d.fecha && `el ${fecha(d.fecha)}`, d.proxima && `la próxima, el ${fecha(d.proxima)}`].filter(Boolean).join(' · ');
+    case 'datos_prueba_eliminados': return [d.todos ? `Todos los reportes de daños hasta ese momento: ${d.cuantos}` : d.pendientes?.length ? `${plural(d.pendientes.length, 'pendiente', 'pendientes')}: ${d.pendientes.slice(0, 8).join(', ')}${d.pendientes.length > 8 ? '…' : ''}` : d.activo && `Activo ${d.activo}`,
+      d.por].filter(Boolean).join(' · ');
     case 'empresa_editada': return d.logo ? 'Cambió el logo' : d.razonSocial || '';
     case 'whatsapp_editado': return d.avisos ? 'Los activó' : 'Los desactivó';
     case 'persona_cuenta': return d.persona || '';
